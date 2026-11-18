@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sem-boundcheck"
+dynamic = ["version"]
+description = "Find allocation/guard mismatches in binary drivers via Ghidra + semgrep + Z3"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{name = "totekuh", email = "totekuh@protonmail.com"}]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
+dependencies = [
+    "click",
+    "z3-solver",
+    "semgrep",
+    "ghidra-decomp",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff>=0.9",
+]
+
+[project.scripts]
+sem-boundcheck = "sem_boundcheck.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/totekuh/sem-boundcheck"
+Repository = "https://github.com/totekuh/sem-boundcheck"
+Issues = "https://github.com/totekuh/sem-boundcheck/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sem_boundcheck"]
+
+[tool.hatch.version]
+path = "src/sem_boundcheck/__init__.py"

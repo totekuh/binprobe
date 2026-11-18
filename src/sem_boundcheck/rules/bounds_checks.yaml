@@ -1,0 +1,64 @@
+rules:
+  - id: bound-leq-add-const
+    patterns:
+      - pattern: |
+          if ($X <= $Y + $CONST) { ... }
+    message: "bound_check: $X <= $Y + $CONST"
+    languages: [c]
+    severity: INFO
+
+  - id: bound-lt-const
+    patterns:
+      - pattern: |
+          if ($X < $CONST) { ... }
+    message: "bound_check: $X < $CONST"
+    languages: [c]
+    severity: INFO
+
+  - id: bound-leq-const
+    patterns:
+      - pattern: |
+          if ($X <= $CONST) { ... }
+    message: "bound_check: $X <= $CONST"
+    languages: [c]
+    severity: INFO
+
+  - id: bound-add-leq-const
+    patterns:
+      - pattern: |
+          if ($X + $Y <= $CONST) { ... }
+    message: "bound_check: $X + $Y <= $CONST"
+    languages: [c]
+    severity: INFO
+
+  - id: bound-add-lt-const
+    patterns:
+      - pattern: |
+          if ($X + $Y < $CONST) { ... }
+    message: "bound_check: $X + $Y < $CONST"
+    languages: [c]
+    severity: INFO
+
+  - id: bound-leq-add-const-rev
+    patterns:
+      - pattern: |
+          if ($Y + $CONST >= $X) { ... }
+    message: "bound_check: $Y + $CONST >= $X"
+    languages: [c]
+    severity: INFO
+
+  - id: bound-gt-const-bail
+    patterns:
+      - pattern: |
+          if ($X > $CONST) { ... }
+    message: "bound_check: $X > $CONST (bail)"
+    languages: [c]
+    severity: INFO
+
+  - id: bound-geq-const-bail
+    patterns:
+      - pattern: |
+          if ($X >= $CONST) { ... }
+    message: "bound_check: $X >= $CONST (bail)"
+    languages: [c]
+    severity: INFO

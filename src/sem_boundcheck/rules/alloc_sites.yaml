@@ -1,0 +1,163 @@
+rules:
+  - id: alloc-malloc
+    patterns:
+      - pattern: malloc($SIZE)
+    message: "allocation: malloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-calloc
+    patterns:
+      - pattern: calloc($N, $SIZE)
+    message: "allocation: calloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-realloc
+    patterns:
+      - pattern: realloc($PTR, $SIZE)
+    message: "allocation: realloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-kmalloc
+    patterns:
+      - pattern: kmalloc($SIZE, ...)
+    message: "allocation: kmalloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-kzalloc
+    patterns:
+      - pattern: kzalloc($SIZE, ...)
+    message: "allocation: kzalloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-kcalloc
+    patterns:
+      - pattern: kcalloc($N, $SIZE, ...)
+    message: "allocation: kcalloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-krealloc
+    patterns:
+      - pattern: krealloc($PTR, $SIZE, ...)
+    message: "allocation: krealloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-vmalloc
+    patterns:
+      - pattern: vmalloc($SIZE)
+    message: "allocation: vmalloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-vzalloc
+    patterns:
+      - pattern: vzalloc($SIZE)
+    message: "allocation: vzalloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-kvmalloc
+    patterns:
+      - pattern: kvmalloc($SIZE, ...)
+    message: "allocation: kvmalloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-kvzalloc
+    patterns:
+      - pattern: kvzalloc($SIZE, ...)
+    message: "allocation: kvzalloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-kmemdup
+    patterns:
+      - pattern: kmemdup($SRC, $SIZE, ...)
+    message: "allocation: kmemdup($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-dev-alloc-skb
+    patterns:
+      - pattern: dev_alloc_skb($SIZE)
+    message: "allocation: dev_alloc_skb($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-alloc-skb
+    patterns:
+      - pattern: alloc_skb($SIZE, ...)
+    message: "allocation: alloc_skb($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-netdev-alloc-skb
+    patterns:
+      - pattern: netdev_alloc_skb($DEV, $SIZE)
+    message: "allocation: netdev_alloc_skb($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-skb-copy-expand
+    patterns:
+      - pattern: skb_copy_expand($SKB, $HEAD, $SIZE, ...)
+    message: "allocation: skb_copy_expand($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-devm-kmalloc
+    patterns:
+      - pattern: devm_kmalloc($DEV, $SIZE, ...)
+    message: "allocation: devm_kmalloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-devm-kzalloc
+    patterns:
+      - pattern: devm_kzalloc($DEV, $SIZE, ...)
+    message: "allocation: devm_kzalloc($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-dma-alloc-coherent
+    patterns:
+      - pattern: dma_alloc_coherent($DEV, $SIZE, ...)
+    message: "allocation: dma_alloc_coherent($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-generic-1arg
+    patterns:
+      - pattern: $FN($SIZE)
+      - metavariable-regex:
+          metavariable: $FN
+          regex: "(?i).*[Aa]lloc.*"
+    message: "allocation: $FN($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-generic-2arg
+    patterns:
+      - pattern: $FN($X, $SIZE)
+      - metavariable-regex:
+          metavariable: $FN
+          regex: "(?i).*[Aa]lloc.*"
+    message: "allocation: $FN($SIZE)"
+    languages: [c]
+    severity: INFO
+
+  - id: alloc-generic-3arg
+    patterns:
+      - pattern: $FN($X, $Y, $SIZE)
+      - metavariable-regex:
+          metavariable: $FN
+          regex: "(?i).*[Aa]lloc.*"
+    message: "allocation: $FN($SIZE)"
+    languages: [c]
+    severity: INFO
