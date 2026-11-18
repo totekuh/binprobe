@@ -3,12 +3,11 @@
 import hashlib
 import json
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from sem_boundcheck.cache import (
-    BUF_SIZE,
     HASH_ALGO,
     MANIFEST_NAME,
     decompile_to_cache,
@@ -39,6 +38,7 @@ def fake_binary_alt(tmp_path):
 def cache_home(tmp_path, monkeypatch):
     cache_dir = tmp_path / ".cache" / "sem-boundcheck"
     import sem_boundcheck.cache as cache_mod
+
     monkeypatch.setattr(cache_mod, "CACHE_DIR", cache_dir)
     return cache_dir
 
@@ -62,7 +62,9 @@ class TestHashFile:
         assert all(c in "0123456789abcdef" for c in h)
 
     def test_real_binary(self):
-        mt_wifi = Path("data/mt_wifi.ko")
+        mt_wifi = Path(
+            "/home/witchtape/bug-bounty/tp-link-router/decompiled/mt_wifi.ko"
+        )
         if mt_wifi.exists():
             h = hash_file(mt_wifi)
             assert len(h) == 64
@@ -86,7 +88,7 @@ class TestGetCachedDecomp:
         decomp_dir = cache_home / file_hash
         (decomp_dir / "functions").mkdir(parents=True)
         # Empty functions dir = cache miss
-        result, h = get_cached_decomp(fake_binary)
+        result, _h = get_cached_decomp(fake_binary)
         assert result is None
 
     def test_cache_hit(self, cache_home, fake_binary):
@@ -95,14 +97,19 @@ class TestGetCachedDecomp:
         functions_dir = decomp_dir / "functions"
         functions_dir.mkdir(parents=True)
         (functions_dir / "some_func.c").write_text("int foo() { return 0; }")
+        (functions_dir / "some_func.pcode.json").write_text("{}")
 
         manifest = decomp_dir / MANIFEST_NAME
-        manifest.write_text(json.dumps({
-            "hash_algo": HASH_ALGO,
-            "hash": file_hash,
-            "binary": str(fake_binary),
-            "binary_name": fake_binary.name,
-        }))
+        manifest.write_text(
+            json.dumps(
+                {
+                    "hash_algo": HASH_ALGO,
+                    "hash": file_hash,
+                    "binary": str(fake_binary),
+                    "binary_name": fake_binary.name,
+                }
+            )
+        )
 
         result, h = get_cached_decomp(fake_binary)
         assert result == decomp_dir
@@ -117,13 +124,17 @@ class TestGetCachedDecomp:
 
         # Write manifest with wrong hash
         manifest = decomp_dir / MANIFEST_NAME
-        manifest.write_text(json.dumps({
-            "hash_algo": HASH_ALGO,
-            "hash": "wrong_hash_value",
-            "binary": str(fake_binary),
-        }))
+        manifest.write_text(
+            json.dumps(
+                {
+                    "hash_algo": HASH_ALGO,
+                    "hash": "wrong_hash_value",
+                    "binary": str(fake_binary),
+                }
+            )
+        )
 
-        result, h = get_cached_decomp(fake_binary)
+        result, _h = get_cached_decomp(fake_binary)
         assert result is None
 
     def test_cache_miss_no_manifest(self, cache_home, fake_binary):
@@ -132,8 +143,9 @@ class TestGetCachedDecomp:
         functions_dir = decomp_dir / "functions"
         functions_dir.mkdir(parents=True)
         (functions_dir / "some_func.c").write_text("int foo() { return 0; }")
+        (functions_dir / "some_func.pcode.json").write_text("{}")
         # No manifest file = cache miss
-        result, h = get_cached_decomp(fake_binary)
+        result, _h = get_cached_decomp(fake_binary)
         assert result is None
 
 
@@ -147,8 +159,8 @@ class TestDecompileToCache:
             decomp_dir = cache_home / file_hash
             functions_dir = decomp_dir / "functions"
             functions_dir.mkdir(parents=True)
-            (functions_dir / "func1.c").write_text("int f() {}")
-            (functions_dir / "func2.c").write_text("int g() {}")
+            (functions_dir / "func1.pcode.json").write_text("{}")
+            (functions_dir / "func2.pcode.json").write_text("{}")
 
             result_dir, n = decompile_to_cache(fake_binary, file_hash)
 
@@ -156,6 +168,7 @@ class TestDecompileToCache:
             cmd = mock_run.call_args[0][0]
             assert cmd[0] == "ghidra-decomp"
             assert "--combined" in cmd
+            assert "--pcode" in cmd
             assert str(fake_binary) in cmd
 
             assert result_dir == decomp_dir
@@ -181,16 +194,21 @@ class TestEnsureDecomp:
         functions_dir = decomp_dir / "functions"
         functions_dir.mkdir(parents=True)
         (functions_dir / "f.c").write_text("int f() {}")
+        (functions_dir / "f.pcode.json").write_text("{}")
 
         manifest = decomp_dir / MANIFEST_NAME
-        manifest.write_text(json.dumps({
-            "hash_algo": HASH_ALGO,
-            "hash": file_hash,
-            "binary": str(fake_binary),
-            "binary_name": fake_binary.name,
-        }))
+        manifest.write_text(
+            json.dumps(
+                {
+                    "hash_algo": HASH_ALGO,
+                    "hash": file_hash,
+                    "binary": str(fake_binary),
+                    "binary_name": fake_binary.name,
+                }
+            )
+        )
 
-        result_dir, h, cached, n = ensure_decomp(fake_binary)
+        result_dir, _h, cached, n = ensure_decomp(fake_binary)
         assert cached is True
         assert result_dir == decomp_dir
         assert n == 1
@@ -204,11 +222,13 @@ class TestEnsureDecomp:
             functions_dir.mkdir(parents=True)
             (functions_dir / "f.c").write_text("int f() {}")
 
-            result_dir, h, cached, n = ensure_decomp(fake_binary)
+            _result_dir, _h, cached, _n = ensure_decomp(fake_binary)
             assert cached is False
             mock_run.assert_called_once()
 
-    def test_different_binary_different_cache(self, cache_home, fake_binary, fake_binary_alt):
+    def test_different_binary_different_cache(
+        self, cache_home, fake_binary, fake_binary_alt
+    ):
         h1 = hash_file(fake_binary)
         h2 = hash_file(fake_binary_alt)
         assert h1 != h2
@@ -225,18 +245,31 @@ class TestCacheWithRealFixtures:
         functions_dir.mkdir(parents=True)
 
         # Copy real fixture into cache
-        fixture = FIXTURES_DIR / "functions" / "00087514_402ecb59197465e04c75977f_RTMPDeFragmentDataFrame.c"
+        fixture = (
+            FIXTURES_DIR
+            / "functions"
+            / "00087514_402ecb59197465e04c75977f_RTMPDeFragmentDataFrame.c"
+        )
+        pcode_fixture = fixture.with_suffix(".pcode.json")
         if fixture.exists():
             (functions_dir / fixture.name).write_text(fixture.read_text())
+            if pcode_fixture.exists():
+                (functions_dir / pcode_fixture.name).write_text(
+                    pcode_fixture.read_text()
+                )
 
             manifest = decomp_dir / MANIFEST_NAME
-            manifest.write_text(json.dumps({
-                "hash_algo": HASH_ALGO,
-                "hash": file_hash,
-                "binary": str(fake_binary),
-                "binary_name": fake_binary.name,
-            }))
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "hash_algo": HASH_ALGO,
+                        "hash": file_hash,
+                        "binary": str(fake_binary),
+                        "binary_name": fake_binary.name,
+                    }
+                )
+            )
 
-            result, h = get_cached_decomp(fake_binary)
+            result, _h = get_cached_decomp(fake_binary)
             assert result is not None
             assert (result / "functions" / fixture.name).exists()

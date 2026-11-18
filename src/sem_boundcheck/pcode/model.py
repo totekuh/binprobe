@@ -1,0 +1,109 @@
+"""Load one ``*.pcode.json`` (schema_version 7) into an indexed model.
+
+The exporter emits one JSON object per function with keys: ``schema_version``,
+``function``, ``entry``, ``arch``, ``body_ranges``, ``ops``, ``varnodes``,
+``blocks``, ``calls``, ``locals``, ``rodata``.
+
+Confirmed shapes this loader relies on:
+- ``ops`` is in program order and ``ops[i]["seq"] == i``.
+- An op input is either a varnode ref ``{"vn","size","space"[,"addr"]}`` or an
+  inlined constant ``{"const","size"}`` (no ``vn``).
+- A CALL op's ``inputs[0]`` is the call target; ``calls[].args`` has it stripped.
+- Addresses are bare hex strings with no ``0x`` prefix.
+- Dominance is NOT precomputed; ``block.ops`` is not sorted by seq.
+"""
+
+import json
+from dataclasses import dataclass, field
+
+
+def input_vn(inp):
+    """Varnode id of an op/call input, or None if it is an inlined constant."""
+    return inp.get("vn")
+
+
+def input_const(inp):
+    """Constant value of an op/call input, or None if it is a varnode ref."""
+    return inp.get("const")
+
+
+def op_output_vn(op):
+    out = op.get("output")
+    return out.get("vn") if out else None
+
+
+@dataclass
+class Func:
+    name: str
+    entry: str
+    arch: str
+    schema_version: int
+    ops: list  # raw op dicts, indexable by seq
+    varnodes: dict  # vn id -> varnode dict
+    blocks: list  # raw block dicts
+    blocks_by_id: dict  # block id -> block dict
+    calls: list  # raw call dicts
+    locals: list  # raw local dicts
+    rodata: dict  # addr (hex str) -> value (int)
+    defmap: dict = field(default_factory=dict)  # output vn -> defining seq
+    block_of_seq: dict = field(default_factory=dict)  # seq -> block id
+    path: str = ""
+
+    @classmethod
+    def load(cls, path):
+        with open(path) as fh:
+            d = json.load(fh)
+        return cls.from_dict(d, path=str(path))
+
+    @classmethod
+    def from_dict(cls, d, path=""):
+        ops = d.get("ops", [])
+        varnodes = {v["vn"]: v for v in d.get("varnodes", [])}
+        blocks = d.get("blocks", [])
+        blocks_by_id = {b["block"]: b for b in blocks}
+        rodata = {r["addr"]: r["value"] for r in d.get("rodata", [])}
+
+        defmap = {}
+        for op in ops:
+            vn = op_output_vn(op)
+            if vn is not None:
+                defmap[vn] = op["seq"]
+
+        block_of_seq = {}
+        for b in blocks:
+            for seq in b.get("ops", []):
+                block_of_seq[seq] = b["block"]
+
+        return cls(
+            name=d.get("function", ""),
+            entry=d.get("entry", ""),
+            arch=d.get("arch", ""),
+            schema_version=d.get("schema_version", 0),
+            ops=ops,
+            varnodes=varnodes,
+            blocks=blocks,
+            blocks_by_id=blocks_by_id,
+            calls=d.get("calls", []),
+            locals=d.get("locals", []),
+            rodata=rodata,
+            defmap=defmap,
+            block_of_seq=block_of_seq,
+            path=path,
+        )
+
+    def op(self, seq):
+        """Op at a sequence id (ops[seq] holds for schema v7)."""
+        return self.ops[seq]
+
+    def def_op(self, vn):
+        """Op that defines varnode ``vn``, or None if it has no in-function def."""
+        seq = self.defmap.get(vn)
+        return self.ops[seq] if seq is not None else None
+
+    def varnode_size(self, vn):
+        v = self.varnodes.get(vn)
+        return v.get("size") if v else None
+
+    def highvar(self, vn):
+        v = self.varnodes.get(vn)
+        return v.get("highvar") if v else None

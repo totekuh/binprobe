@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "sem-boundcheck"
 dynamic = ["version"]
-description = "Find allocation/guard mismatches in binary drivers via Ghidra + semgrep + Z3"
+description = "Find allocation/guard mismatches in binary drivers via Ghidra high-pcode data-flow + Z3"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
@@ -24,12 +24,8 @@ classifiers = [
 dependencies = [
     "click",
     "z3-solver",
-    "semgrep",
     "ghidra-decomp",
 ]
-
-[project.optional-dependencies]
-symbolic = ["angr>=9.2"]
 
 [dependency-groups]
 dev = [

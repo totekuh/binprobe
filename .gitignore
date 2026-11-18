@@ -26,7 +26,7 @@ CLAUDE.md
 
 # Runtime data
 results/
-data/
+*-results/
 
 # OS
 .DS_Store

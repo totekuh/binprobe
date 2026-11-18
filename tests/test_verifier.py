@@ -1,90 +1,76 @@
-"""Unit tests for the Z3 verifier module."""
+"""Unit tests for the thin Z3 verdict layer."""
 
-import pytest
-
-from sem_boundcheck.verifier import (
-    verify_all,
-    verify_candidate,
-    verify_multi_write,
-    verify_single_write,
-)
+from sem_boundcheck.verifier import verify_all, verify_candidate, verify_overflow
 
 
-class TestVerifySingleWrite:
+class TestVerifyOverflow:
     def test_overflow_possible(self):
-        result = verify_single_write(0x800, 0x92a)
+        result = verify_overflow(0x800, 0x92A)
         assert result is not None
         assert result["status"] == "sat"
         assert result["overflow_bytes"] > 0
         assert result["data_size"] > 0x800
-        assert result["data_size"] <= 0x92a
+        assert result["data_size"] <= 0x92A
 
     def test_no_overflow_when_equal(self):
-        result = verify_single_write(0x800, 0x800)
-        assert result is None
+        assert verify_overflow(0x800, 0x800) is None
 
     def test_no_overflow_when_guard_smaller(self):
-        result = verify_single_write(0x1000, 0x800)
-        assert result is None
+        assert verify_overflow(0x1000, 0x800) is None
 
-    def test_large_gap(self):
-        result = verify_single_write(31, 65535)
+    def test_exclusive_compare_excludes_bound(self):
+        # With a strict "<" guard, length is capped at guard-1.
+        result = verify_overflow(0x800, 0x801, inclusive=False)
+        # guard-1 == 0x800 == capacity, so no strictly-greater length passes.
+        assert result is None
+        result2 = verify_overflow(0x800, 0x802, inclusive=False)
+        assert result2 is not None
+
+    def test_signed_guard_allows_negative_wrap(self):
+        # A signed guard with a tiny positive bound still admits a negative
+        # length, which the unsigned sink reads as a huge copy.
+        result = verify_overflow(0x800, 0x10, signed=True)
         assert result is not None
         assert result["overflow_bytes"] > 0
-
-
-class TestVerifyMultiWrite:
-    def test_multi_write_overflow(self):
-        result = verify_multi_write(0x800, 0x92a)
-        assert result is not None
-        assert result["status"] == "sat"
-        assert result["n_writes"] >= 2
-        assert sum(result["write_sizes"]) > 0x800
-        assert sum(result["write_sizes"]) <= 0x92a
-
-    def test_no_multi_write_when_equal(self):
-        result = verify_multi_write(0x800, 0x800)
-        assert result is None
 
 
 class TestVerifyCandidate:
-    def test_cve_2026_79062(self):
-        candidate = {
-            "function": "RTMPDeFragmentDataFrame",
-            "alloc_size": 0x800,
-            "guard_const": 0x92a,
-        }
-        result = verify_candidate(candidate)
+    def _cand(self, **extra):
+        c = {"function": "f", "alloc_size": 0x800, "guard_const": 0x92A}
+        c.update(extra)
+        return c
+
+    def test_golden_sat(self):
+        result = verify_candidate(self._cand())
         assert result["status"] == "sat"
-        assert result["gap"] == 0x92a - 0x800
+        assert result["gap"] == 0x92A - 0x800
+        assert result["gap"] == 298
         assert result["overflow_bytes"] > 0
 
-    def test_no_gap(self):
-        candidate = {
-            "function": "safe_func",
-            "alloc_size": 0x1000,
-            "guard_const": 0x800,
-        }
-        result = verify_candidate(candidate)
-        assert result["status"] == "no_gap"
-
-    def test_gap_298_bytes(self):
-        candidate = {
-            "function": "RTMPDeFragmentDataFrame",
-            "alloc_size": 0x800,
-            "guard_const": 0x92a,
-        }
-        result = verify_candidate(candidate)
-        assert result["gap"] == 298
+    def test_unsat_when_guard_not_above_capacity(self):
+        result = verify_candidate(self._cand(alloc_size=0x1000, guard_const=0x800))
+        assert result["status"] == "unsat"
 
 
 class TestVerifyAll:
     def test_separates_confirmed_and_unconfirmed(self):
         candidates = [
-            {"function": "vuln", "alloc_size": 0x800, "alloc_hex": "0x800",
-             "guard_const": 0x92a, "guard_hex": "0x92a", "gap": 298},
-            {"function": "safe", "alloc_size": 0x1000, "alloc_hex": "0x1000",
-             "guard_const": 0x800, "guard_hex": "0x800", "gap": -2048},
+            {
+                "function": "vuln",
+                "alloc_size": 0x800,
+                "alloc_hex": "0x800",
+                "guard_const": 0x92A,
+                "guard_hex": "0x92a",
+                "gap": 298,
+            },
+            {
+                "function": "safe",
+                "alloc_size": 0x1000,
+                "alloc_hex": "0x1000",
+                "guard_const": 0x800,
+                "guard_hex": "0x800",
+                "gap": -2048,
+            },
         ]
         results = verify_all(candidates)
         assert results["summary"]["confirmed_overflows"] == 1

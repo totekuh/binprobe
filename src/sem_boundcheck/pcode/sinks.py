@@ -1,0 +1,69 @@
+"""Write-sink identification from the resolved ``calls`` array.
+
+v1 covers *call* sinks only: library copies whose length operand is a positional
+argument. Loop / ``STORE``-under-back-edge sinks are a documented follow-up.
+
+``SINK_SPECS`` maps a callee name to the positional index of its length/size
+argument (0-based, as it appears in ``calls[].args`` with the call target already
+stripped). ``None`` marks a sink whose copied length is not a simple positional
+count (e.g. ``strcpy`` copies until NUL); we still record it but cannot bound it
+by a length operand yet.
+"""
+
+SINK_SPECS = {
+    "memcpy": 2,
+    "memmove": 2,
+    "__memcpy": 2,
+    "__memmove": 2,
+    "_memcpy": 2,
+    "_memmove": 2,
+    "memset": 2,
+    "copy_from_user": 2,
+    "_copy_from_user": 2,
+    "copy_to_user": 2,
+    "strncpy": 2,
+    "strncat": 2,
+    "strlcpy": 2,
+    "snprintf": 1,
+    "strcpy": None,
+    "strcat": None,
+    "sprintf": None,
+}
+
+
+class Sink:
+    __slots__ = ("callee", "dest_vn", "length_size", "length_vn", "op", "seq")
+
+    def __init__(self, seq, callee, length_vn, length_size, dest_vn, op):
+        self.seq = seq
+        self.callee = callee
+        self.length_vn = length_vn  # varnode id of the length operand, or None
+        self.length_size = length_size  # byte width of that operand, or None
+        self.dest_vn = dest_vn  # varnode id of the destination pointer, or None
+        self.op = op
+
+
+def find_sinks(func):
+    """Return the write sinks in ``func`` that have a positional length operand.
+
+    For every sink in ``SINK_SPECS`` the destination buffer is positional arg 0.
+    """
+    out = []
+    for call in func.calls:
+        callee = call.get("callee") or ""
+        if callee not in SINK_SPECS:
+            continue
+        idx = SINK_SPECS[callee]
+        args = call.get("args", [])
+        length_vn = None
+        length_size = None
+        if idx is not None and idx < len(args):
+            arg = args[idx]
+            length_vn = arg.get("vn")
+            length_size = arg.get("size")
+        # Only sinks we can bound by a length varnode are useful downstream.
+        if length_vn is None:
+            continue
+        dest_vn = args[0].get("vn") if args else None
+        out.append(Sink(call["seq"], callee, length_vn, length_size, dest_vn, call))
+    return out

@@ -8,12 +8,11 @@ import click
 
 from . import __version__
 from .cache import ensure_decomp
-from .comparator import compare
-from .scanner import scan
+from .pcode import detect
 from .verifier import verify_all
 
 
-def _print_report(results, symbolic_results=None):
+def _print_report(results):
     confirmed = results.get("confirmed", [])
     summary = results.get("summary", {})
 
@@ -21,98 +20,93 @@ def _print_report(results, symbolic_results=None):
     n_confirmed = summary.get("confirmed_overflows", 0)
     n_unconfirmed = summary.get("unconfirmed", 0)
 
-    click.echo(f"\n[*] {total} candidates, {n_confirmed} satisfiable, {n_unconfirmed} unsatisfiable")
+    click.echo(
+        f"\n[*] {total} candidates, {n_confirmed} satisfiable, {n_unconfirmed} unsatisfiable"
+    )
 
     if not confirmed:
         click.echo("[-] no satisfiable mismatches found")
         return
 
-    sym_by_func = {}
-    if symbolic_results:
-        for c in symbolic_results.get("confirmed", []):
-            key = (c["function"], c["alloc_size"], c["guard_const"])
-            sym_by_func[key] = c.get("symbolic", {})
-        for c in symbolic_results.get("unconfirmed", []):
-            key = (c["function"], c["alloc_size"], c["guard_const"])
-            sym_by_func[key] = c.get("symbolic", {})
-
     click.echo()
     for c in confirmed:
         z = c["z3"]
         click.echo(f"[+] {c['function']} @ {Path(c['file']).name}")
-        click.echo(f"    allocation: {c['alloc_call']}")
+        click.echo(f"    sink:       {c.get('sink', '?')} (length bounded by guard)")
+        click.echo(
+            f"    capacity:   {c['alloc_hex']} ({c['alloc_size']}B) via {c['alloc_call']}"
+            f" [{c.get('capacity_confidence', '?')} confidence]"
+        )
         click.echo(f"    guard:      {c['guard_check']}")
-        click.echo(f"    alloc size: {c['alloc_hex']} ({c['alloc_size']}B) at line {c['alloc_line']}")
-        click.echo(f"    guard max:  {c['guard_hex']} ({c['guard_const']}B) at line {c['guard_line']}")
-        click.echo(f"    gap:        {z['gap']}B — guard permits {z['gap']}B more than allocated")
-        if z["model"] == "single_write":
-            click.echo(f"    example:    write {z['data_size']}B passes guard, exceeds alloc by {z['overflow_bytes']}B")
-        elif z["model"] == "multi_write":
-            click.echo(f"    example:    {z['n_writes']} writes totaling {z['total']}B pass guard, "
-                       f"exceed alloc by {z['overflow_bytes']}B")
-        click.echo(f"    z3:         sat")
+        click.echo(f"    guard max:  {c['guard_hex']} ({c['guard_const']}B)")
+        click.echo(
+            f"    gap:        {z['gap']}B — guard permits {z['gap']}B more than capacity"
+        )
+        click.echo(
+            f"    example:    length {z['data_size']}B passes guard, "
+            f"exceeds capacity by {z['overflow_bytes']}B"
+        )
+        if z.get("signed_guard"):
+            click.echo(
+                "    note:       signed guard — a negative length wraps to a huge copy"
+            )
+        click.echo("    z3:         sat")
 
-        key = (c["function"], c["alloc_size"], c["guard_const"])
-        sym = sym_by_func.get(key)
-        if sym:
-            status = sym.get("status", "?")
-            if status == "sat":
-                t = sym.get("time_seconds", "?")
-                n = sym.get("states_explored", "?")
-                pc = sym.get("path_constraints", "?")
-                click.echo(f"    symbolic:   sat — {n} states, {pc} path constraints, {t}s")
-            elif status == "timeout":
-                click.echo(f"    symbolic:   timeout ({sym.get('time_seconds', '?')}s)")
-            elif status == "unreachable":
-                click.echo(f"    symbolic:   unreachable — {sym.get('detail', '')}")
-            elif status == "unsat":
-                click.echo(f"    symbolic:   unsat — {sym.get('detail', '')}")
-            elif status == "error":
-                click.echo(f"    symbolic:   error — {sym.get('detail', '')}")
+
+def _results_dir(output, target, file_hash):
+    """Pick the results directory.
+
+    ``-o`` wins. Otherwise name it after the target so runs are self-describing
+    and do not clobber each other: ``<binary-stem>-<hash12>-results`` for a
+    binary, ``<dirname>-results`` for a directory of pcode (no hash available).
+    """
+    if output:
+        return Path(output).resolve()
+    if file_hash:
+        return Path.cwd() / f"{target.stem}-{file_hash[:12]}-results"
+    return Path.cwd() / f"{target.name}-results"
 
 
 @click.command()
 @click.argument("target", type=click.Path(exists=True))
-@click.option("-o", "--output", type=click.Path(), default=None,
-              help="Results output directory.")
-@click.option("--json-output", "json_out", is_flag=True,
-              help="Output JSON instead of human-readable report.")
-@click.option("--rules", type=click.Path(exists=True), default=None,
-              help="Custom semgrep rules directory.")
-@click.option("--force-decomp", is_flag=True,
-              help="Force re-decompilation even if cache is valid.")
-@click.option("--symbolic", is_flag=True,
-              help="Enable angr symbolic verification (requires angr).")
-@click.option("--symbolic-timeout", type=int, default=120,
-              help="Per-candidate timeout for symbolic execution (seconds).")
+@click.option(
+    "-o", "--output", type=click.Path(), default=None, help="Results output directory."
+)
+@click.option(
+    "--json-output",
+    "json_out",
+    is_flag=True,
+    help="Output JSON instead of human-readable report.",
+)
+@click.option(
+    "--force-decomp",
+    is_flag=True,
+    help="Force re-decompilation even if cache is valid.",
+)
 @click.version_option(version=__version__)
-def main(target, output, json_out, rules, force_decomp, symbolic, symbolic_timeout):
+def main(target, output, json_out, force_decomp):
     """Find allocation/guard mismatches in binary drivers.
 
-    TARGET is a binary file (.ko, ELF) or directory of decompiled .c files.
+    TARGET is a binary file (.ko, ELF) or a directory of ``*.pcode.json`` files.
 
-    Pipeline: Ghidra decompilation -> semgrep -> comparator -> Z3 verification.
-    With --symbolic: also runs angr symbolic execution on the binary.
+    Pipeline: Ghidra decompilation (high-pcode) -> sink-anchored data-flow
+    detection -> Z3 verdict.
     """
     target = Path(target).resolve()
-
-    if output:
-        results_dir = Path(output).resolve()
-    else:
-        results_dir = Path.cwd() / "results"
-    results_dir.mkdir(parents=True, exist_ok=True)
 
     click.echo(f"[*] sem-boundcheck v{__version__}")
     click.echo(f"[*] target: {target}")
 
-    # Step 1: Decompile (cached)
+    # Step 1: Decompile to high-pcode (cached)
     decomp = None
+    file_hash = None
     if target.is_dir():
         decomp = target
         click.echo("[*] target is directory, skipping decompilation")
     elif target.is_file():
         if force_decomp:
             from .cache import decompile_to_cache, hash_file
+
             file_hash = hash_file(target)
             click.echo(f"[*] sha256: {file_hash}")
             click.echo("[*] forced re-decompilation...")
@@ -130,23 +124,26 @@ def main(target, output, json_out, rules, force_decomp, symbolic, symbolic_timeo
         click.echo(f"[-] error: {target} not found", err=True)
         sys.exit(1)
 
-    # Step 2: Semgrep
-    click.echo("[*] scanning with semgrep...")
-    alloc_json, bounds_json, n_alloc, n_bounds = scan(decomp, results_dir, rules)
-    click.echo(f"[+] {n_alloc} allocation sites, {n_bounds} bounds checks")
+    results_dir = _results_dir(output, target, file_hash)
+    results_dir.mkdir(parents=True, exist_ok=True)
+    click.echo(f"[*] results: {results_dir}")
 
-    # Step 3: Compare
-    click.echo("[*] comparing alloc sizes vs guard constants...")
-    candidates, n_allocs_parsed, n_bounds_parsed = compare(alloc_json, bounds_json)
-    click.echo(f"[+] {len(candidates)} mismatch candidates")
+    # Step 2: Sink-anchored data-flow detection over high-pcode
+    click.echo("[*] detecting overflow candidates (pcode data-flow)...")
+    candidates, n_funcs, n_sinks = detect(decomp)
+    click.echo(
+        f"[+] {n_funcs} functions, {n_sinks} write sinks, {len(candidates)} candidates"
+    )
     for c in candidates:
-        click.echo(f"    {c['function']}: alloc={c['alloc_hex']} guard={c['guard_hex']} gap={c['gap']}B")
+        click.echo(
+            f"    {c['function']}: capacity={c['alloc_hex']} guard={c['guard_hex']} gap={c['gap']}B"
+        )
 
     candidates_path = results_dir / "candidates.json"
     with open(candidates_path, "w") as f:
         json.dump(candidates, f, indent=2)
 
-    # Step 4: Z3
+    # Step 3: Z3 verdict
     click.echo("[*] verifying with z3...")
     results = verify_all(candidates)
     for c in results["confirmed"]:
@@ -159,43 +156,8 @@ def main(target, output, json_out, rules, force_decomp, symbolic, symbolic_timeo
     with open(verified_path, "w") as f:
         json.dump(results, f, indent=2)
 
-    # Step 5: Symbolic (optional)
-    symbolic_results = None
-    if symbolic:
-        from .symbolic import verify_all_symbolic
-
-        if target.is_dir():
-            click.echo("[-] --symbolic requires a binary file, not a directory")
-            sys.exit(1)
-
-        z3_confirmed = results.get("confirmed", [])
-        if not z3_confirmed:
-            click.echo("[*] no z3-confirmed candidates, skipping symbolic verification")
-        else:
-            click.echo(f"[*] symbolic verification with angr ({len(z3_confirmed)} candidates, timeout={symbolic_timeout}s)...")
-            symbolic_results = verify_all_symbolic(
-                z3_confirmed, target, decomp, symbolic_timeout
-            )
-
-            for c in symbolic_results["confirmed"]:
-                s = c["symbolic"]
-                click.echo(f"[+] {c['function']}: sat (symbolic) — "
-                           f"{s.get('states_explored', '?')} states, "
-                           f"{s.get('path_constraints', '?')} constraints, "
-                           f"{s.get('time_seconds', '?')}s")
-            for c in symbolic_results["unconfirmed"]:
-                s = c["symbolic"]
-                click.echo(f"[-] {c['function']}: {s['status']} (symbolic) — {s.get('detail', '')}")
-
-            sym_path = results_dir / "symbolic.json"
-            with open(sym_path, "w") as f:
-                json.dump(symbolic_results, f, indent=2, default=str)
-
     # Report
     if json_out:
-        output_data = results
-        if symbolic_results:
-            output_data["symbolic"] = symbolic_results
-        click.echo(json.dumps(output_data, indent=2, default=str))
+        click.echo(json.dumps(results, indent=2, default=str))
     else:
-        _print_report(results, symbolic_results)
+        _print_report(results)

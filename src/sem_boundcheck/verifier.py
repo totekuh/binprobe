@@ -1,86 +1,73 @@
+"""Thin Z3 verdict over data-flow candidates.
+
+Each candidate already carries a guard constant that a data-flow slice proved
+bounds the sink's length operand, plus the destination buffer's capacity, the
+compare opcode's signedness, and the operand bit width. This stage asks one
+bit-vector question:
+
+    does there exist a length L such that the guard passes yet the copy exceeds
+    capacity?
+
+- ``passes`` uses signed or unsigned comparison per the opcode (``INT_SLESS`` vs
+  ``INT_LESS``) and ``<=`` vs ``<`` per inclusivity.
+- ``overflow`` is always an *unsigned* ``L > capacity``: the value reaching a
+  ``memcpy``/``memmove`` length is ``size_t``, so a negative length permitted by
+  a *signed* guard wraps to a huge copy. Catching that sign/width trap — not
+  re-deriving ``gap > 0`` — is this layer's real value. For a plain unsigned
+  guard with ``guard > capacity`` the query reduces to the gap being positive.
 """
-Z3 verification of allocation/guard mismatch candidates.
 
-Generic model: given an allocation of size A and a bounds check allowing up to G,
-prove there exists input_size where A < input_size <= G (overflow that passes check).
-
-Also models multi-write scenarios (fragmented input, chunked copies) where
-individual writes pass per-write checks but total exceeds allocation.
-"""
-
-from z3 import BitVec, BitVecVal, Solver, Sum, sat
+from z3 import UGT, ULE, ULT, BitVec, BitVecVal, Solver, sat
 
 
-def verify_single_write(alloc, guard):
-    data_size = BitVec("data_size", 32)
+def verify_overflow(capacity, guard, width_bits=32, signed=False, inclusive=True):
+    """Return a sat witness dict, or None if no overflowing length passes."""
+    L = BitVec("length", width_bits)
+    cap = BitVecVal(capacity, width_bits)
+    bound = BitVecVal(guard, width_bits)
+
     s = Solver()
-    s.add(data_size > 0)
-    s.add(data_size > BitVecVal(alloc, 32))
-    s.add(data_size <= BitVecVal(guard, 32))
+    if signed:
+        s.add(L <= bound if inclusive else L < bound)
+    else:
+        s.add(ULE(L, bound) if inclusive else ULT(L, bound))
+    # Sink interprets the length as unsigned size_t.
+    s.add(UGT(L, cap))
 
-    if s.check() == sat:
-        m = s.model()
-        val = m[data_size].as_long()
-        return {
-            "status": "sat",
-            "model": "single_write",
-            "data_size": val,
-            "data_size_hex": hex(val),
-            "overflow_bytes": val - alloc,
-        }
-    return None
+    if s.check() != sat:
+        return None
 
-
-def verify_multi_write(alloc, guard, max_writes=8):
-    for n in range(2, max_writes + 1):
-        sizes = [BitVec(f"write_{i}", 32) for i in range(n)]
-        s = Solver()
-
-        for sz in sizes:
-            s.add(sz > 0)
-            s.add(sz <= BitVecVal(guard, 32))
-
-        total = Sum(sizes)
-        s.add(total > BitVecVal(alloc, 32))
-        s.add(total <= BitVecVal(guard, 32))
-
-        if s.check() == sat:
-            m = s.model()
-            write_sizes = [m[sz].as_long() for sz in sizes]
-            total_val = sum(write_sizes)
-            return {
-                "status": "sat",
-                "model": "multi_write",
-                "n_writes": n,
-                "write_sizes": write_sizes,
-                "total": total_val,
-                "total_hex": hex(total_val),
-                "overflow_bytes": total_val - alloc,
-            }
-
-    return None
+    val = s.model()[L].as_long()  # unsigned value of the bit-vector
+    overflow = (val - capacity) & ((1 << width_bits) - 1)
+    return {
+        "status": "sat",
+        "model": "single_write",
+        "data_size": val,
+        "data_size_hex": hex(val),
+        "overflow_bytes": overflow,
+        "width_bits": width_bits,
+        "signed_guard": signed,
+    }
 
 
 def verify_candidate(candidate):
-    alloc = candidate["alloc_size"]
+    capacity = candidate["alloc_size"]
     guard = candidate["guard_const"]
+    width = candidate.get("width_bits", 32)
+    signed = candidate.get("signed", False)
+    inclusive = candidate.get("inclusive", True)
 
-    if guard <= alloc:
-        return {"status": "no_gap", "detail": "guard <= alloc, no mismatch"}
-
-    gap = guard - alloc
-
-    result = verify_single_write(alloc, guard)
+    gap = guard - capacity
+    result = verify_overflow(capacity, guard, width, signed, inclusive)
     if result:
         result["gap"] = gap
         return result
 
-    result = verify_multi_write(alloc, guard)
-    if result:
-        result["gap"] = gap
-        return result
-
-    return {"status": "unsat", "gap": gap, "detail": "gap exists but no satisfying model found"}
+    return {
+        "status": "unsat",
+        "gap": gap,
+        "detail": "no length both passes the guard and exceeds capacity",
+    }
 
 
 def verify_all(candidates):
@@ -90,7 +77,6 @@ def verify_all(candidates):
     for c in candidates:
         verification = verify_candidate(c)
         entry = {**c, "z3": verification}
-
         if verification["status"] == "sat":
             confirmed.append(entry)
         else:

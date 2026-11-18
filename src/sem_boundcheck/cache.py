@@ -7,7 +7,6 @@ Reuses cached output when hash matches, re-decompiles when it differs.
 import hashlib
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 CACHE_DIR = Path.home() / ".cache" / "sem-boundcheck"
@@ -63,7 +62,8 @@ def get_cached_decomp(binary_path):
     if not functions_dir.is_dir():
         return None, file_hash
 
-    n_files = len(list(functions_dir.glob("*.c")))
+    # The pcode engine needs the *.pcode.json sidecars, not just the .c files.
+    n_files = len(list(functions_dir.glob("*.pcode.json")))
     if n_files == 0:
         return None, file_hash
 
@@ -82,15 +82,24 @@ def decompile_to_cache(binary_path, file_hash=None, ghidra_decomp="ghidra-decomp
     decomp_dir = get_cache_dir(file_hash)
     decomp_dir.mkdir(parents=True, exist_ok=True)
 
-    cmd = [ghidra_decomp, "--combined", "-o", str(decomp_dir), str(binary_path)]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    cmd = [
+        ghidra_decomp,
+        "--combined",
+        "--pcode",
+        "-o",
+        str(decomp_dir),
+        str(binary_path),
+    ]
+    result = subprocess.run(cmd, check=False, capture_output=True, text=True)
 
     if result.returncode != 0:
-        raise RuntimeError(f"ghidra-decomp failed (exit {result.returncode}):\n{result.stderr}")
+        raise RuntimeError(
+            f"ghidra-decomp failed (exit {result.returncode}):\n{result.stderr}"
+        )
 
     _write_manifest(decomp_dir, binary_path, file_hash)
 
-    n_files = len(list((decomp_dir / "functions").glob("*.c")))
+    n_files = len(list((decomp_dir / "functions").glob("*.pcode.json")))
     return decomp_dir, n_files
 
 
@@ -98,7 +107,7 @@ def ensure_decomp(binary_path, ghidra_decomp="ghidra-decomp"):
     """Return decompilation dir, decompiling if needed. Returns (dir, hash, cached)."""
     cached_dir, file_hash = get_cached_decomp(binary_path)
     if cached_dir is not None:
-        n = len(list((cached_dir / "functions").glob("*.c")))
+        n = len(list((cached_dir / "functions").glob("*.pcode.json")))
         return cached_dir, file_hash, True, n
 
     decomp_dir, n = decompile_to_cache(binary_path, file_hash, ghidra_decomp)

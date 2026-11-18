@@ -1,0 +1,104 @@
+"""Resolve a pointer varnode to a ``(base_key, offset)`` pair.
+
+Used to link an allocation to the buffer a sink writes, *structurally* rather than
+by execution order: the allocated pointer is stored into some struct field, and
+the sink's destination is later loaded back from that same field. The allocation
+is often textually after the sink (it fills the buffer for the *next* call), so
+plain def-use cannot connect them — field identity can.
+
+``base_key`` is a stable string for the base object: a varnode with no in-function
+definition resolves to ``"<highvar>/<storage-description>"`` (e.g. a parameter or
+global), while a value produced by a ``LOAD``/``CALL`` resolves to an opaque
+``"LOAD@<addr>"`` / ``"CALL@<addr>"`` marker. ``offset`` sums the constant
+displacements folded along the way.
+"""
+
+from .model import input_const, input_vn
+
+_TRANSPARENT = {"CAST", "COPY", "INT_ZEXT", "INT_SEXT", "SUBPIECE", "MULTIEQUAL"}
+_ADD = {"INT_ADD", "PTRADD"}
+_SUB = {"INT_SUB", "PTRSUB"}
+
+
+def resolve_pointer(func, vn, _depth=0):
+    """Resolve ``vn`` to ``(base_key, offset)``. Pure structural, no execution order."""
+    if vn is None or _depth > 64:
+        return (None, 0)
+    op = func.def_op(vn)
+    if op is None:
+        v = func.varnodes.get(vn, {})
+        storage = v.get("storage") or {}
+        return (f"{v.get('highvar')}/{storage.get('description')}", 0)
+
+    opcode = op.get("op")
+    inputs = op.get("inputs", [])
+
+    if opcode in _TRANSPARENT and inputs:
+        first = input_vn(inputs[0])
+        if first is not None:
+            return resolve_pointer(func, first, _depth + 1)
+
+    if opcode in _ADD or opcode in _SUB:
+        vns = [input_vn(i) for i in inputs]
+        consts = [input_const(i) for i in inputs]
+        # one varnode base + one constant displacement
+        if len(inputs) >= 2 and vns[0] is not None and consts[1] is not None:
+            base, off = resolve_pointer(func, vns[0], _depth + 1)
+            disp = consts[1] if opcode in _ADD else -consts[1]
+            return (base, off + disp)
+        if len(inputs) >= 2 and vns[1] is not None and consts[0] is not None:
+            base, off = resolve_pointer(func, vns[1], _depth + 1)
+            disp = consts[0] if opcode in _ADD else -consts[0]
+            return (base, off + disp)
+        # base + variable index: follow the base operand, offset is non-constant
+        if vns[0] is not None:
+            return resolve_pointer(func, vns[0], _depth + 1)
+
+    if opcode == "LOAD":
+        return (f"LOAD@{op.get('addr')}", 0)
+    if opcode in ("CALL", "CALLIND"):
+        return (f"CALL@{op.get('addr')}", 0)
+
+    return (f"{opcode}@{op.get('addr')}", 0)
+
+
+def dest_fields(func, dest_vn, max_ops=2000):
+    """Candidate struct fields a sink's destination buffer may come from.
+
+    Returns the set of ``(base_key, offset)`` fields read by *any* ``LOAD`` in the
+    destination pointer's backward slice — the buffer base is fetched from one of
+    them (possibly through several levels of pointer indirection, so we do not try
+    to guess which single load is "the" base). Also includes the destination's own
+    direct base (for a stack/param buffer addressed without a load). An allocation
+    whose stored field appears in this set is the buffer the sink writes.
+    """
+    fields = set()
+    if dest_vn is None:
+        return fields
+
+    direct = resolve_pointer(func, dest_vn)
+    if direct[0] is not None and not direct[0].startswith(("LOAD@", "CALL@")):
+        fields.add(direct)
+
+    seen = set()
+    stack = [dest_vn]
+    steps = 0
+    while stack and steps < max_ops:
+        vn = stack.pop()
+        if vn is None or vn in seen:
+            continue
+        seen.add(vn)
+        steps += 1
+        op = func.def_op(vn)
+        if op is None:
+            continue
+        inputs = op.get("inputs", [])
+        if op.get("op") == "LOAD" and len(inputs) >= 2:
+            field = resolve_pointer(func, input_vn(inputs[1]))
+            if field[0] is not None:
+                fields.add(field)
+        for inp in inputs:
+            iv = input_vn(inp)
+            if iv is not None and iv not in seen:
+                stack.append(iv)
+    return fields
