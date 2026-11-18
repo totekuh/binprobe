@@ -101,6 +101,12 @@ def function_from_path(path):
     return p.name
 
 
+def address_from_path(path):
+    """Extract function entry address hex string from ghidra-decomp filename."""
+    stem = Path(path).stem
+    return stem.split("_", 1)[0]
+
+
 def parse_alloc_findings(findings):
     allocs = []
     for f in findings:
@@ -180,6 +186,7 @@ def compare(alloc_json_path, bounds_json_path):
                         "alloc_call": alloc["call"],
                         "guard_check": bound["check"],
                         "file": alloc["file"],
+                        "func_addr_hex": address_from_path(alloc["file"]),
                     })
 
     seen = set()

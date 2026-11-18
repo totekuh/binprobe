@@ -28,6 +28,9 @@ dependencies = [
     "ghidra-decomp",
 ]
 
+[project.optional-dependencies]
+symbolic = ["angr>=9.2"]
+
 [dependency-groups]
 dev = [
     "pytest",
