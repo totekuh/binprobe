@@ -1,0 +1,145 @@
+"""Unit tests for the pcode primitives: model, dataflow, dominators, pointers.
+
+Pure-python: every ``Func`` is built in memory with the shared builders, so the
+suite needs no binary, Ghidra or Docker. Integrated detection on real compiled
+code is covered by the Docker e2e suite (``tests/e2e``, ``make e2e``).
+"""
+
+import pytest
+from _pcode_builders import A0, FIELD, blk, const, mkfunc, op, vn
+from _pcode_builders import calls as _calls
+
+from sem_boundcheck.pcode.capacity import allocation_fields
+from sem_boundcheck.pcode.cfg import Dominators
+from sem_boundcheck.pcode.dataflow import backward_slice
+from sem_boundcheck.pcode.model import Func
+from sem_boundcheck.pcode.pointers import dest_fields, resolve_pointer
+
+
+class TestModel:
+    def test_indexes_ops_and_defmap(self):
+        f = mkfunc(
+            ops=[op(0, "COPY", out="v1", ins=[const(5)]), op(1, "INT_ADD", out="v2")]
+        )
+        assert f.schema_version == 7
+        assert f.ops[1]["seq"] == 1
+        assert f.defmap["v1"] == 0
+        assert f.def_op("v2")["op"] == "INT_ADD"
+        assert f.def_op("nope") is None
+
+    def test_rejects_unsupported_schema_version(self):
+        with pytest.raises(ValueError, match="schema_version"):
+            Func.from_dict({"schema_version": 8, "ops": []})
+
+    def test_rejects_missing_ops_key(self):
+        with pytest.raises(ValueError, match="ops"):
+            Func.from_dict({"schema_version": 7})
+
+    def test_rejects_misnumbered_seq(self):
+        with pytest.raises(ValueError, match="seq"):
+            Func.from_dict({"schema_version": 7, "ops": [{"seq": 5, "op": "COPY"}]})
+
+    def test_empty_ops_is_allowed(self):
+        # A real but trivial function (no ops) is valid — only a MISSING key is
+        # a malformed file.
+        f = Func.from_dict({"schema_version": 7, "ops": []})
+        assert f.ops == []
+
+
+class TestDataflow:
+    def test_backward_slice_follows_defuse_and_collects_consts(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="s", ins=[vn("a"), const(0x10)]),
+                op(1, "INT_MULT", out="a", ins=[vn("b"), const(4)]),
+            ]
+        )
+        vns, consts = backward_slice(f, "s")
+        assert {"s", "a", "b"} <= vns
+        assert {0x10, 4} <= consts
+
+    def test_opaque_stops_descent(self):
+        f = mkfunc(
+            ops=[
+                op(0, "LOAD", out="x", ins=[const(0), vn("ptr")]),
+            ]
+        )
+        vns, _ = backward_slice(f, "x", opaque={"LOAD"})
+        assert "x" in vns and "ptr" not in vns
+
+    def test_slice_too_large_raises_not_truncates(self):
+        from sem_boundcheck.pcode.dataflow import SliceTooLarge
+
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="a", ins=[vn("b"), vn("c")]),
+                op(1, "INT_ADD", out="b", ins=[vn("d"), vn("e")]),
+            ]
+        )
+        # A silently truncated slice can drop the guard<->length link; the cap
+        # must fail loudly instead.
+        with pytest.raises(SliceTooLarge):
+            backward_slice(f, "a", max_ops=1)
+
+
+class TestDominators:
+    def test_entry_dominates_all_and_branch(self):
+        f = mkfunc(
+            blocks=[
+                blk(0, [], [1, 2], []),
+                blk(1, [0], [3], []),
+                blk(2, [0], [3], []),
+                blk(3, [1, 2], [], []),
+            ]
+        )
+        dom = Dominators(f)
+        assert dom.dominates(0, 3)
+        assert dom.dominates(0, 1)
+        assert not dom.dominates(1, 3)  # 3 reachable via 2 as well
+        assert not dom.dominates(3, 0)
+
+    def test_entry_block_chosen_by_func_entry_not_list_order(self):
+        # A no-pred stub is listed before the real entry; the dominator root must
+        # be the block whose start == func.entry ("00001000"), not the first
+        # predecessor-less block in list order.
+        from sem_boundcheck.pcode.cfg import _entry_block
+
+        f = mkfunc(
+            blocks=[
+                blk(9, [], [], [], start="00009000"),  # no-pred stub, listed first
+                blk(0, [], [1], [], start="00001000"),  # real entry
+                blk(1, [0], [], []),
+            ]
+        )
+        assert _entry_block(f) == 0
+
+
+class TestPointers:
+    def test_resolve_folds_constant_offset(self):
+        f = mkfunc(
+            ops=[op(0, "INT_ADD", out="vf", ins=[vn("a0"), const(0xE018)])],
+            varnodes=[A0],
+        )
+        assert resolve_pointer(f, "vf") == FIELD
+
+    def test_allocation_fields_maps_stored_alloc_to_field(self):
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "INT_ADD", out="vaddr", ins=[vn("a0"), const(0xE018)]),
+                op(2, "STORE", ins=[const(0), vn("vaddr"), vn("vp")]),
+            ],
+            calls=_calls([(0, "malloc", [const(64)])]),
+            varnodes=[A0],
+        )
+        assert allocation_fields(f).get(FIELD) == 64
+
+    def test_dest_fields_includes_loaded_field(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="vaddr", ins=[vn("a0"), const(0xE018)]),
+                op(1, "LOAD", out="vdest", ins=[const(0), vn("vaddr")]),
+            ],
+            varnodes=[A0],
+        )
+        assert FIELD in dest_fields(f, "vdest")
