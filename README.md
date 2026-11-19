@@ -81,9 +81,11 @@ host Ghidra (`GHIDRA_INSTALL_DIR`, Java 21+).
 
 ## Limitations
 
-- **Capacity linking is heuristic for heap.** An allocated pointer routinely round-trips
-  through memory (stored into a struct field, re-loaded at the sink), so we do not
-  data-flow-link a specific allocation to a specific sink buffer. When a function has one
-  constant-sized allocation we use it (high confidence); with several we take the smallest
-  and mark it low confidence. Store/load matching through memory is future work.
+- **Capacity linking is high-confidence only when linked.** A specific allocation is tied to
+  a specific sink buffer when the destination derives from the allocation's return (direct),
+  when the allocation is stored into a struct field the destination is loaded from
+  (field-matched, order-independent), or when an out-param allocator's buffer reaches the
+  destination (via Ghidra's `INDIRECT` model). All three are high confidence. When no link is
+  found we fall back to the single / smallest constant allocation (low confidence) or a stack
+  extent, so an unlinked capacity can be wrong.
 - **Call sinks only.** Copy *loops* (`STORE` under a CFG back-edge) are not yet detected.
