@@ -66,6 +66,19 @@ Results are written to `./results/` (or `-o DIR`): `candidates.json`, `verified.
     z3:         sat
 ```
 
+## Testing
+
+```bash
+make test   # fast pure-python unit tests (no Ghidra or Docker)
+make e2e    # Docker: cross-compile authored MIPS C cases and run the full
+            # ghidra-decomp -> detect -> Z3 pipeline against them
+```
+
+No driver binary lives in the repo. Unit tests build pcode models in memory; the
+end-to-end suite (`tests/e2e/`) cross-compiles its own `pos_*`/`neg_*` cases to a
+MIPS:LE:32 shared object and exercises the real pipeline. `make e2e` needs Docker and a
+host Ghidra (`GHIDRA_INSTALL_DIR`, Java 21+).
+
 ## Limitations
 
 - **Capacity linking is heuristic for heap.** An allocated pointer routinely round-trips
