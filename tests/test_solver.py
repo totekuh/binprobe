@@ -184,3 +184,148 @@ class TestCheckGuardOverflow:
     def test_implausible_bitmask_constant(self):
         r = self._check("INT_LESSEQUAL", [vn("len"), const(0xFFF00000)], 0, True, 64)
         assert r is None
+
+    # --- transparent COPY passthrough (line 101) ---
+    def test_copy_wrapping_compare(self):
+        # COPY(cmp_output) fed to the CBRANCH condition. The solver should see
+        # through the COPY and encode the underlying compare.
+        extra = [
+            op(0, "INT_LESSEQUAL", out="vc_raw", ins=[vn("len"), const(128)]),
+            op(1, "COPY", out="vc_copy", ins=[vn("vc_raw")]),
+        ]
+        f = mkfunc(ops=extra)
+        lim = _len_idx_map_for(0, 0)
+        r = check_guard_overflow(f, f.ops[0], 0, "vc_copy", True, 64, 32, lim)
+        assert r is not None
+        assert r["guard_const"] == 128
+
+    # --- OR with two encodable length compares (line 123) ---
+    def test_or_both_disjuncts_encodable(self):
+        # BOOL_OR(len <= 64, len <= 256), sink on true. Both disjuncts have len.
+        # The OR is satisfied by either; the solver finds sat with witness > 16.
+        extra = [
+            op(0, "INT_LESSEQUAL", out="c1", ins=[vn("len"), const(64)]),
+            op(1, "INT_LESSEQUAL", out="c2", ins=[vn("len"), const(256)]),
+            op(2, "BOOL_OR", out="ob", ins=[vn("c1"), vn("c2")]),
+        ]
+        f = mkfunc(ops=extra)
+        lim = {(0, 0): True, (1, 0): True}
+        r = check_guard_overflow(f, f.ops[0], 0, "ob", True, 16, 32, lim)
+        assert r is not None
+        # OR takes the wider bound — solver can find witness up to 256.
+        assert r["witness"] > 16
+
+    # --- signed compare with len_idx=1 (line 143) ---
+    def test_signed_compare_len_on_right(self):
+        # INT_SLESSEQUAL(bound, len): signed bound <= len, sink on FALSE.
+        # NOT(bound <= len) → len < bound (signed). With bound = 128, capacity 64,
+        # a negative length wraps to huge unsigned → sat.
+        r = self._check("INT_SLESSEQUAL", [const(128), vn("len")], 1, False, 64)
+        assert r is not None
+        assert r["signed"] is True
+
+    # --- bound via arith chain (lines 178-183) ---
+    def test_bound_via_arith_chain(self):
+        # Bound operand = INT_ADD(x, 0x200). The constant 0x200 is harvested from
+        # the defining arith op, not directly from the compare input.
+        extra = [
+            op(0, "INT_ADD", out="vbound", ins=[vn("x"), const(0x200)]),
+            op(1, "INT_LESSEQUAL", out="vc", ins=[vn("len"), vn("vbound")]),
+        ]
+        f = mkfunc(ops=extra)
+        lim = _len_idx_map_for(1, 0)
+        r = check_guard_overflow(f, f.ops[1], 0, "vc", True, 64, 32, lim)
+        assert r is not None
+        assert r["guard_const"] == 0x200
+
+
+class TestConditionEdgeCases:
+    """Defensive guard coverage — malformed or unusual inputs."""
+
+    # --- AND/OR with a constant sub-input (lines 64, 111) ---
+    def test_and_with_constant_sub_input(self):
+        # BOOL_AND(const(1), cmp): the const sub-input has no vn, so it's skipped;
+        # the cmp sub-input encodes normally. Result depends only on the compare.
+        extra = [
+            op(0, "INT_LESSEQUAL", out="c1", ins=[vn("len"), const(128)]),
+            op(1, "BOOL_AND", out="ab", ins=[const(1), vn("c1")]),
+        ]
+        f = mkfunc(ops=extra)
+        lim = _len_idx_map_for(0, 0)
+        r = check_guard_overflow(f, f.ops[0], 0, "ab", True, 64, 32, lim)
+        assert r is not None  # single encodable part passes through
+
+    # --- condition varnode with no def_op (line 68) ---
+    def test_condition_vn_no_def(self):
+        # Condition varnode "ext" has no defining op in the function.
+        f = mkfunc(
+            ops=[
+                op(0, "INT_LESSEQUAL", out="vc", ins=[vn("len"), const(128)]),
+            ]
+        )
+        lim = _len_idx_map_for(0, 0)
+        r = check_guard_overflow(f, f.ops[0], 0, "ext", True, 64, 32, lim)
+        assert r is None
+
+    # --- compare with < 2 inputs (line 76) ---
+    def test_compare_with_one_input(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_LESSEQUAL", out="vc", ins=[vn("len")]),
+            ]
+        )
+        lim = _len_idx_map_for(0, 0)
+        r = check_guard_overflow(f, f.ops[0], 0, "vc", True, 64, 32, lim)
+        assert r is None
+
+    # --- both operands are length (ambiguous, line 81) ---
+    def test_ambiguous_both_operands_are_length(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_LESSEQUAL", out="vc", ins=[vn("len"), const(128)]),
+            ]
+        )
+        # Mark BOTH operands as length — ambiguous.
+        lim = {(0, 0): True, (0, 1): True}
+        r = check_guard_overflow(f, f.ops[0], 0, "vc", True, 64, 32, lim)
+        assert r is None
+
+    # --- AND/OR where nothing encodes (line 118) ---
+    def test_and_no_encodable_parts(self):
+        # BOOL_AND of two unknown ops (not compares, not transparent).
+        extra = [
+            op(0, "LOAD", out="a", ins=[const(0), vn("ptr1")]),
+            op(1, "LOAD", out="b", ins=[const(0), vn("ptr2")]),
+            op(2, "BOOL_AND", out="ab", ins=[vn("a"), vn("b")]),
+            op(3, "INT_LESSEQUAL", out="vc", ins=[vn("len"), const(128)]),
+        ]
+        f = mkfunc(ops=extra)
+        lim = _len_idx_map_for(3, 0)
+        r = check_guard_overflow(f, f.ops[3], 0, "ab", True, 64, 32, lim)
+        assert r is None
+
+    # --- bound_idx out of range (line 156) ---
+    def test_bound_idx_out_of_range(self):
+        # Compare with only 1 input; bound_idx = 1 is out of range.
+        f = mkfunc(
+            ops=[
+                op(0, "INT_LESSEQUAL", out="vc", ins=[vn("len")]),
+            ]
+        )
+        lim = _len_idx_map_for(0, 0)
+        r = check_guard_overflow(f, f.ops[0], 0, "vc", True, 64, 32, lim)
+        assert r is None
+
+    # --- BOOL_NEGATE of a constant input (line 64 — None vn_id) ---
+    def test_negate_of_constant_input(self):
+        # BOOL_NEGATE(const(1)): input_vn returns None for the const,
+        # so the recursive _build_condition gets vn_id=None → returns None.
+        extra = [
+            op(0, "BOOL_NEGATE", out="neg", ins=[const(1)]),
+            op(1, "INT_LESSEQUAL", out="vc", ins=[vn("len"), const(128)]),
+        ]
+        f = mkfunc(ops=extra)
+        lim = _len_idx_map_for(1, 0)
+        # Condition is "neg" which can't encode → returns None → no result.
+        r = check_guard_overflow(f, f.ops[1], 0, "neg", True, 64, 32, lim)
+        assert r is None
