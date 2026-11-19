@@ -11,12 +11,29 @@ There is no second solver call — the detection-time proof is authoritative.
 
 def _z3_result(candidate):
     """Build the z3 result dict from the detection-time proof."""
+    status = candidate.get("z3_status")
     witness = candidate.get("z3_witness")
     capacity = candidate["alloc_size"]
     width = candidate["width_bits"]
-    gap = candidate["guard_const"] - capacity
+    guard_const = candidate.get("guard_const")
 
-    if candidate.get("z3_status") == "sat" and witness is not None:
+    # Unguarded copies: confirmed by construction, no Z3 involved.
+    if status == "not_applicable":
+        trivial_witness = capacity + 1
+        return {
+            "status": "sat",
+            "model": "unguarded_copy",
+            "data_size": trivial_witness,
+            "data_size_hex": hex(trivial_witness),
+            "overflow_bytes": 1,
+            "width_bits": width,
+            "signed_guard": False,
+            "gap": None,
+        }
+
+    # Solver-proven overflow.
+    if status == "sat" and witness is not None:
+        gap = (guard_const - capacity) if guard_const is not None else None
         overflow = (witness - capacity) & ((1 << width) - 1)
         return {
             "status": "sat",
@@ -29,6 +46,7 @@ def _z3_result(candidate):
             "gap": gap,
         }
 
+    gap = (guard_const - capacity) if guard_const is not None else None
     return {
         "status": "unsat",
         "gap": gap,

@@ -285,11 +285,24 @@ long neg_exclusive_boundary(unsigned int n, const char *src)
     return p[0];
 }
 
-/* No guard: an unbounded length cannot be flagged. */
-long neg_variable_len(unsigned int n, const char *src)
+/* No guard: the copy length is completely unconstrained. No dominating branch
+ * mentions n, so the UnguardedCopyChecker fires. This is the "missing bounds
+ * check" bug class (CVE-2026-20465 style). Capacity 64. */
+long pos_unguarded_copy_cap64(unsigned int n, const char *src)
 {
     char *p = malloc(64);
     memmove(p, src, n);
+    return p[0];
+}
+
+/* Correctly guarded variable-length copy: the guard is tight (n <= 64 into a
+ * 64B buffer). Neither checker should fire: the solver sees the guard is correct
+ * (unsat), and the unguarded checker sees the branch mentions n (guarded). */
+long neg_guarded_variable_len(unsigned int n, const char *src)
+{
+    char *p = malloc(64);
+    if (n <= 64)
+        memmove(p, src, n);
     return p[0];
 }
 
