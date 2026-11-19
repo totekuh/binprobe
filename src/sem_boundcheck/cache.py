@@ -30,17 +30,25 @@ def _read_manifest(decomp_dir):
     manifest = decomp_dir / MANIFEST_NAME
     if not manifest.exists():
         return None
-    with open(manifest) as f:
-        return json.load(f)
+    try:
+        with open(manifest) as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError):
+        # A corrupt/truncated manifest is treated as no manifest -> re-decompile,
+        # rather than crashing on a half-written cache.
+        return None
 
 
-def _write_manifest(decomp_dir, binary_path, file_hash):
+def _write_manifest(decomp_dir, binary_path, file_hash, n_functions):
     manifest = decomp_dir / MANIFEST_NAME
     data = {
         "hash_algo": HASH_ALGO,
         "hash": file_hash,
         "binary": str(binary_path),
         "binary_name": binary_path.name,
+        # Recorded so a partial/truncated decomp (ghidra exited 0 but wrote fewer
+        # functions) is detected on reuse instead of silently analysing a subset.
+        "n_functions": n_functions,
     }
     with open(manifest, "w") as f:
         json.dump(data, f, indent=2)
@@ -68,10 +76,17 @@ def get_cached_decomp(binary_path):
         return None, file_hash
 
     manifest = _read_manifest(decomp_dir)
-    if manifest and manifest.get("hash") == file_hash:
-        return decomp_dir, file_hash
+    if not manifest or manifest.get("hash") != file_hash:
+        return None, file_hash
 
-    return None, file_hash
+    # The cache is valid only if the function count matches what the manifest
+    # recorded. A missing count (legacy manifest) or a mismatch (partial decomp,
+    # disk filled mid-write) means the cache is incomplete -> re-decompile.
+    expected = manifest.get("n_functions")
+    if expected != n_files:
+        return None, file_hash
+
+    return decomp_dir, file_hash
 
 
 def decompile_to_cache(binary_path, file_hash=None, ghidra_decomp="ghidra-decomp"):
@@ -97,9 +112,17 @@ def decompile_to_cache(binary_path, file_hash=None, ghidra_decomp="ghidra-decomp
             f"ghidra-decomp failed (exit {result.returncode}):\n{result.stderr}"
         )
 
-    _write_manifest(decomp_dir, binary_path, file_hash)
-
     n_files = len(list((decomp_dir / "functions").glob("*.pcode.json")))
+    if n_files == 0:
+        # Exit 0 with no pcode output (unsupported arch, silent internal error)
+        # is never a legitimate "no findings" — fail loud instead of caching an
+        # empty decomp that later looks like a clean scan.
+        raise RuntimeError(
+            f"ghidra-decomp exited 0 but produced no *.pcode.json in "
+            f"{decomp_dir / 'functions'}"
+        )
+
+    _write_manifest(decomp_dir, binary_path, file_hash, n_files)
     return decomp_dir, n_files
 
 

@@ -191,10 +191,23 @@ def main(
 
     # Step 2: Sink-anchored data-flow detection over high-pcode
     click.echo("[*] detecting overflow candidates (pcode data-flow)...")
-    candidates, n_funcs, n_sinks = detect(decomp, jobs=jobs)
+    candidates, n_funcs, n_sinks, failures = detect(decomp, jobs=jobs)
     click.echo(
         f"[+] {n_funcs} functions, {n_sinks} write sinks, {len(candidates)} candidates"
     )
+
+    # Load/analysis failures are reported, never swallowed. A few unparseable
+    # functions in a large binary are tolerated (exit 0); a scan where NOTHING
+    # parsed is almost certainly broken (schema drift, bad decomp) — fail loud.
+    if failures:
+        click.echo(f"[-] {len(failures)} file(s) failed to load/analyse:", err=True)
+        for f in failures[:20]:
+            click.echo(f"    {f}", err=True)
+        if len(failures) > 20:
+            click.echo(f"    ... and {len(failures) - 20} more", err=True)
+        if n_funcs == 0:
+            click.echo("[-] no functions analysed — aborting", err=True)
+            sys.exit(2)
 
     if confidence or min_gap is not None or function:
         candidates = _apply_filters(candidates, confidence, min_gap, function)

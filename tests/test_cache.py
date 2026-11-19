@@ -105,6 +105,7 @@ class TestGetCachedDecomp:
                     "hash": file_hash,
                     "binary": str(fake_binary),
                     "binary_name": fake_binary.name,
+                    "n_functions": 1,
                 }
             )
         )
@@ -184,6 +185,56 @@ class TestDecompileToCache:
             with pytest.raises(RuntimeError, match="ghidra-decomp failed"):
                 decompile_to_cache(fake_binary)
 
+    def test_raises_when_exit0_but_no_pcode(self, cache_home, fake_binary):
+        # Exit 0 with no *.pcode.json must not be cached as a clean (empty) scan.
+        with patch("sem_boundcheck.cache.subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=0, stderr="")
+            functions_dir = cache_home / hash_file(fake_binary) / "functions"
+            functions_dir.mkdir(parents=True)
+            (functions_dir / "f.c").write_text("int f(){}")  # a .c but no pcode
+            with pytest.raises(RuntimeError, match="no .*pcode.json"):
+                decompile_to_cache(fake_binary)
+
+
+class TestCacheCompleteness:
+    """A cache is reused only when its function count matches the manifest."""
+
+    def _populate(self, cache_home, fake_binary, n_files, manifest_count):
+        file_hash = hash_file(fake_binary)
+        decomp_dir = cache_home / file_hash
+        functions_dir = decomp_dir / "functions"
+        functions_dir.mkdir(parents=True)
+        for i in range(n_files):
+            (functions_dir / f"f{i}.pcode.json").write_text("{}")
+        manifest = {
+            "hash_algo": HASH_ALGO,
+            "hash": file_hash,
+            "binary": str(fake_binary),
+            "binary_name": fake_binary.name,
+        }
+        if manifest_count is not None:
+            manifest["n_functions"] = manifest_count
+        (decomp_dir / MANIFEST_NAME).write_text(json.dumps(manifest))
+        return decomp_dir
+
+    def test_hit_on_matching_count(self, cache_home, fake_binary):
+        decomp_dir = self._populate(
+            cache_home, fake_binary, n_files=2, manifest_count=2
+        )
+        result, _h = get_cached_decomp(fake_binary)
+        assert result == decomp_dir
+
+    def test_miss_on_count_mismatch(self, cache_home, fake_binary):
+        # Manifest claims 5 but only 3 on disk: a partial/truncated decomp.
+        self._populate(cache_home, fake_binary, n_files=3, manifest_count=5)
+        result, _h = get_cached_decomp(fake_binary)
+        assert result is None
+
+    def test_miss_on_legacy_manifest_without_count(self, cache_home, fake_binary):
+        self._populate(cache_home, fake_binary, n_files=2, manifest_count=None)
+        result, _h = get_cached_decomp(fake_binary)
+        assert result is None
+
 
 class TestEnsureDecomp:
     def test_returns_cached_when_available(self, cache_home, fake_binary):
@@ -202,6 +253,7 @@ class TestEnsureDecomp:
                     "hash": file_hash,
                     "binary": str(fake_binary),
                     "binary_name": fake_binary.name,
+                    "n_functions": 1,
                 }
             )
         )
@@ -219,9 +271,11 @@ class TestEnsureDecomp:
             functions_dir = decomp_dir / "functions"
             functions_dir.mkdir(parents=True)
             (functions_dir / "f.c").write_text("int f() {}")
+            (functions_dir / "f.pcode.json").write_text("{}")
 
-            _result_dir, _h, cached, _n = ensure_decomp(fake_binary)
+            _result_dir, _h, cached, n = ensure_decomp(fake_binary)
             assert cached is False
+            assert n == 1
             mock_run.assert_called_once()
 
     def test_different_binary_different_cache(
@@ -254,6 +308,7 @@ class TestCachePopulateAndRetrieve:
                     "hash": file_hash,
                     "binary": str(fake_binary),
                     "binary_name": fake_binary.name,
+                    "n_functions": 1,
                 }
             )
         )

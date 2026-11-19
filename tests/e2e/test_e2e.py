@@ -86,7 +86,7 @@ def pipeline(tmp_path_factory):
         env=env,
     )
     decomp = Path(proc.stdout.strip().splitlines()[-1])
-    candidates, _n_funcs, _n_sinks = detect(decomp)
+    candidates, _n_funcs, _n_sinks, _failures = detect(decomp)
     verdicts = verify_all(candidates)
 
     by_func = {}

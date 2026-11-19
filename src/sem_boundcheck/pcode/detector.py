@@ -20,7 +20,7 @@ from pathlib import Path
 from . import guards
 from .allocs import recover_capacity
 from .cfg import Dominators
-from .dataflow import backward_slice
+from .dataflow import SliceTooLarge, backward_slice
 from .model import Func, input_vn
 from .sinks import find_sinks
 
@@ -239,21 +239,25 @@ def _dedup_sort(candidates):
 def _detect_file(pf):
     """Analyse one ``*.pcode.json``. Module-level so it pickles to workers.
 
-    Returns ``(ok, n_sinks, candidates)``; ``ok`` is False for a file that could
-    not be loaded (the same failures the serial loop silently skips).
+    Returns ``(ok, n_sinks, candidates, error)``. On failure ``ok`` is False and
+    ``error`` is a ``"<path>: <Type>: <msg>"`` string — the failure is reported,
+    never silently dropped (a schema bump that fails every file must not look
+    like a clean scan).
     """
     try:
         func = Func.load(pf)
-    except (ValueError, KeyError, OSError):
-        return (False, 0, [])
-    sinks = find_sinks(func)
-    return (True, len(sinks), detect_in_func(func, sinks=sinks))
+        sinks = find_sinks(func)
+        cands = detect_in_func(func, sinks=sinks)
+    except (ValueError, KeyError, OSError, SliceTooLarge) as e:
+        return (False, 0, [], f"{pf}: {type(e).__name__}: {e}")
+    return (True, len(sinks), cands, None)
 
 
 def detect(decomp_dir, jobs=1):
     """Scan every ``*.pcode.json`` under ``decomp_dir``.
 
-    Returns ``(candidates, n_funcs, n_sinks)``.
+    Returns ``(candidates, n_funcs, n_sinks, failures)`` where ``failures`` is a
+    list of per-file error strings (empty when all files parsed).
 
     ``jobs`` controls parallelism across files: 1 (default) runs serially; any
     other value fans the per-file work out over a process pool (``None``/0 ->
@@ -266,6 +270,7 @@ def detect(decomp_dir, jobs=1):
     candidates = []
     n_funcs = 0
     n_sinks = 0
+    failures = []
 
     if jobs == 1:
         results = (_detect_file(pf) for pf in pcode_files)
@@ -275,11 +280,12 @@ def detect(decomp_dir, jobs=1):
         with ProcessPoolExecutor(max_workers=jobs or None) as pool:
             results = list(pool.map(_detect_file, pcode_files))
 
-    for ok, file_sinks, file_cands in results:
+    for ok, file_sinks, file_cands, error in results:
         if not ok:
+            failures.append(error)
             continue
         n_funcs += 1
         n_sinks += file_sinks
         candidates.extend(file_cands)
 
-    return _dedup_sort(candidates), n_funcs, n_sinks
+    return _dedup_sort(candidates), n_funcs, n_sinks, failures

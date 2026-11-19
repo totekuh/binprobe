@@ -13,6 +13,15 @@ phi nodes are transparent without special-casing.
 from .model import input_const, input_vn
 
 
+class SliceTooLarge(Exception):
+    """A backward slice hit its size cap — the result would be incomplete.
+
+    Raised instead of silently returning a truncated slice: a partial slice can
+    drop the very varnode that links a guard to a length, turning a real finding
+    into a silent miss. The caller surfaces it as an analysis failure.
+    """
+
+
 def backward_slice(func, start_vns, max_ops=4000, opaque=None):
     """Backward def-use slice from one or more start varnodes.
 
@@ -33,7 +42,9 @@ def backward_slice(func, start_vns, max_ops=4000, opaque=None):
     stack = [v for v in start_vns if v is not None]
     steps = 0
 
-    while stack and steps < max_ops:
+    while stack:
+        if steps >= max_ops:
+            raise SliceTooLarge(f"backward slice exceeded {max_ops} varnodes")
         vn = stack.pop()
         if vn in vns:
             continue

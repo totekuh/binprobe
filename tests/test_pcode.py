@@ -6,6 +6,8 @@ compiled code is covered by the Docker e2e suite (``tests/e2e``, ``make e2e``);
 here we pin the individual algorithms the e2e output cannot isolate.
 """
 
+import pytest
+
 from sem_boundcheck.pcode.allocs import (
     allocation_fields,
     find_allocations,
@@ -96,6 +98,24 @@ class TestModel:
         assert f.def_op("v2")["op"] == "INT_ADD"
         assert f.def_op("nope") is None
 
+    def test_rejects_unsupported_schema_version(self):
+        with pytest.raises(ValueError, match="schema_version"):
+            Func.from_dict({"schema_version": 8, "ops": []})
+
+    def test_rejects_missing_ops_key(self):
+        with pytest.raises(ValueError, match="ops"):
+            Func.from_dict({"schema_version": 7})
+
+    def test_rejects_misnumbered_seq(self):
+        with pytest.raises(ValueError, match="seq"):
+            Func.from_dict({"schema_version": 7, "ops": [{"seq": 5, "op": "COPY"}]})
+
+    def test_empty_ops_is_allowed(self):
+        # A real but trivial function (no ops) is valid — only a MISSING key is
+        # a malformed file.
+        f = Func.from_dict({"schema_version": 7, "ops": []})
+        assert f.ops == []
+
 
 class TestDataflow:
     def test_backward_slice_follows_defuse_and_collects_consts(self):
@@ -117,6 +137,20 @@ class TestDataflow:
         )
         vns, _ = backward_slice(f, "x", opaque={"LOAD"})
         assert "x" in vns and "ptr" not in vns
+
+    def test_slice_too_large_raises_not_truncates(self):
+        from sem_boundcheck.pcode.dataflow import SliceTooLarge
+
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="a", ins=[vn("b"), vn("c")]),
+                op(1, "INT_ADD", out="b", ins=[vn("d"), vn("e")]),
+            ]
+        )
+        # A silently truncated slice can drop the guard<->length link; the cap
+        # must fail loudly instead.
+        with pytest.raises(SliceTooLarge):
+            backward_slice(f, "a", max_ops=1)
 
 
 class TestDominators:
@@ -693,8 +727,26 @@ class TestParallelDetect:
 
     def test_serial_and_parallel_identical(self, tmp_path):
         self._write_corpus(tmp_path)
-        serial, nf_s, ns_s = detect(tmp_path, jobs=1)
-        parallel, nf_p, ns_p = detect(tmp_path, jobs=2)
+        serial, nf_s, ns_s, fail_s = detect(tmp_path, jobs=1)
+        parallel, nf_p, ns_p, fail_p = detect(tmp_path, jobs=2)
         assert serial == parallel
-        assert (nf_s, ns_s) == (nf_p, ns_p)
+        assert (nf_s, ns_s, fail_s) == (nf_p, ns_p, fail_p)
+        assert fail_s == []
         assert len(serial) == 3  # three firing functions
+
+    def test_malformed_file_reported_not_swallowed(self, tmp_path):
+        import json
+
+        (tmp_path / "0001_good.pcode.json").write_text(
+            json.dumps(self._firing("good", 64, 128))
+        )
+        # A file the loader rejects (future schema) must be surfaced, not treated
+        # as a clean "no findings".
+        (tmp_path / "0002_bad.pcode.json").write_text(
+            json.dumps({"schema_version": 8, "ops": []})
+        )
+        cands, n_funcs, _n_sinks, failures = detect(tmp_path, jobs=1)
+        assert len(cands) == 1  # the good function is still analysed
+        assert n_funcs == 1
+        assert len(failures) == 1
+        assert "0002_bad.pcode.json" in failures[0]

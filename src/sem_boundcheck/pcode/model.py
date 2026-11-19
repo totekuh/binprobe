@@ -55,9 +55,28 @@ class Func:
             d = json.load(fh)
         return cls.from_dict(d, path=str(path))
 
+    SCHEMA_VERSION = 7
+
     @classmethod
     def from_dict(cls, d, path=""):
-        ops = d.get("ops", [])
+        # Validate the invariants the whole loader relies on, loudly — a silent
+        # wrong-but-plausible Func (empty ops, mis-numbered seqs, a future schema
+        # read with v7 shapes) is worse than a hard failure the caller surfaces.
+        schema = d.get("schema_version", 0)
+        if schema != cls.SCHEMA_VERSION:
+            raise ValueError(
+                f"unsupported schema_version {schema!r} "
+                f"(this loader is v{cls.SCHEMA_VERSION}); path={path}"
+            )
+        if "ops" not in d:
+            raise ValueError(f"pcode JSON missing required 'ops' key; path={path}")
+        ops = d["ops"]
+        for i, o in enumerate(ops):
+            if o.get("seq") != i:
+                raise ValueError(
+                    f"ops[{i}].seq == {o.get('seq')!r}, expected {i} "
+                    f"(the seq == index invariant is broken); path={path}"
+                )
         varnodes = {v["vn"]: v for v in d.get("varnodes", [])}
         blocks = d.get("blocks", [])
         blocks_by_id = {b["block"]: b for b in blocks}

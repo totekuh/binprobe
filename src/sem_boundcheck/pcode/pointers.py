@@ -13,6 +13,7 @@ global), while a value produced by a ``LOAD``/``CALL`` resolves to an opaque
 displacements folded along the way.
 """
 
+from .dataflow import SliceTooLarge
 from .model import input_const, input_vn
 
 _TRANSPARENT = {"CAST", "COPY", "INT_ZEXT", "INT_SEXT", "SUBPIECE", "MULTIEQUAL"}
@@ -90,7 +91,9 @@ def dest_fields(func, dest_vn, max_ops=2000):
     seen = set()
     stack = [dest_vn]
     steps = 0
-    while stack and steps < max_ops:
+    while stack:
+        if steps >= max_ops:
+            raise SliceTooLarge(f"dest-field walk exceeded {max_ops} varnodes")
         vn = stack.pop()
         if vn is None or vn in seen:
             continue
