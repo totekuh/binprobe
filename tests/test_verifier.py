@@ -36,7 +36,16 @@ class TestVerifyOverflow:
 
 class TestVerifyCandidate:
     def _cand(self, **extra):
-        c = {"function": "f", "alloc_size": 0x800, "guard_const": 0x92A}
+        # width_bits/signed/inclusive are always set by the detector and are now
+        # required (not defaulted) by verify_candidate.
+        c = {
+            "function": "f",
+            "alloc_size": 0x800,
+            "guard_const": 0x92A,
+            "width_bits": 32,
+            "signed": False,
+            "inclusive": True,
+        }
         c.update(extra)
         return c
 
@@ -51,6 +60,16 @@ class TestVerifyCandidate:
         result = verify_candidate(self._cand(alloc_size=0x1000, guard_const=0x800))
         assert result["status"] == "unsat"
 
+    def test_missing_required_key_is_loud(self):
+        import pytest
+
+        # A candidate without inclusive/signed/width_bits is a detector bug, not
+        # something to silently default.
+        with pytest.raises(KeyError):
+            verify_candidate(
+                {"function": "f", "alloc_size": 0x800, "guard_const": 0x92A}
+            )
+
 
 class TestVerifyAll:
     def test_separates_confirmed_and_unconfirmed(self):
@@ -62,6 +81,9 @@ class TestVerifyAll:
                 "guard_const": 0x92A,
                 "guard_hex": "0x92a",
                 "gap": 298,
+                "width_bits": 32,
+                "signed": False,
+                "inclusive": True,
             },
             {
                 "function": "safe",
@@ -70,6 +92,9 @@ class TestVerifyAll:
                 "guard_const": 0x800,
                 "guard_hex": "0x800",
                 "gap": -2048,
+                "width_bits": 32,
+                "signed": False,
+                "inclusive": True,
             },
         ]
         results = verify_all(candidates)

@@ -7,7 +7,19 @@ dominator *sets* (not the tree), which is enough for ``dominates(a, b)``.
 
 
 def _entry_block(func):
-    """Entry block id: the one with no predecessors (falls back to min id)."""
+    """Entry block id.
+
+    Prefer the block whose start address is the function's entry — unambiguous
+    even when the CFG has several predecessor-less blocks (unreachable stubs,
+    multiple roots), where picking the first no-pred block in list order can
+    root dominance at the wrong block and corrupt every query. Falls back to the
+    first no-pred block, then the lowest id.
+    """
+    entry_addr = func.entry
+    if entry_addr:
+        for b in func.blocks:
+            if b.get("start") == entry_addr:
+                return b["block"]
     for b in func.blocks:
         if not b.get("pred"):
             return b["block"]

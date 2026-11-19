@@ -18,7 +18,7 @@ libc/kernel names and the ``alloc`` substring, never by any one driver's symbols
 from pathlib import Path
 
 from . import guards
-from .allocs import recover_capacity
+from .capacity import recover_capacity
 from .cfg import Dominators
 from .dataflow import SliceTooLarge, backward_slice
 from .model import Func, input_vn

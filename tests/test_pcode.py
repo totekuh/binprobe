@@ -8,11 +8,8 @@ here we pin the individual algorithms the e2e output cannot isolate.
 
 import pytest
 
-from sem_boundcheck.pcode.allocs import (
-    allocation_fields,
-    find_allocations,
-    recover_capacity,
-)
+from sem_boundcheck.pcode.allocs import find_allocations
+from sem_boundcheck.pcode.capacity import allocation_fields, recover_capacity
 from sem_boundcheck.pcode.cfg import Dominators
 from sem_boundcheck.pcode.dataflow import backward_slice
 from sem_boundcheck.pcode.detector import detect, detect_in_func
@@ -465,6 +462,36 @@ class TestCapacity:
         cap, src, conf, _ = recover_capacity(f, self._sink(f))
         assert (cap, src, conf) == (64, "heap", "high")
 
+    def test_field_links_disagree_takes_largest_at_low_confidence(self):
+        # Two allocations stored into two different fields (sizes 64 and 128), and
+        # the destination is loaded from both fields: the link is ambiguous, so
+        # take the largest and drop to low confidence.
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vp1", addr="1000"),  # malloc(64)
+                op(1, "INT_ADD", out="fa1", ins=[vn("a0"), const(0x10)]),
+                op(2, "STORE", ins=[const(0), vn("fa1"), vn("vp1")]),
+                op(3, "CALL", out="vp2", addr="1010"),  # malloc(128)
+                op(4, "INT_ADD", out="fa2", ins=[vn("a0"), const(0x20)]),
+                op(5, "STORE", ins=[const(0), vn("fa2"), vn("vp2")]),
+                op(6, "LOAD", out="ld1", ins=[const(0), vn("fa1")]),
+                op(7, "LOAD", out="ld2", ins=[const(0), vn("fa2")]),
+                op(8, "INT_ADD", out="vdest", ins=[vn("ld1"), vn("ld2")]),
+                op(9, "CALL", addr="1020"),
+            ],
+            calls=_calls(
+                [
+                    (0, "malloc", [const(64)]),
+                    (3, "malloc", [const(128)]),
+                    (9, "memcpy", [vn("vdest"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+            varnodes=[A0],
+        )
+        cap, src, conf, detail = recover_capacity(f, self._sink(f))
+        assert (cap, src, conf) == (128, "heap", "low")
+        assert "@field" in detail
+
     def test_stack_not_applied_to_param_dest_with_scratch_local(self):
         # void f(char *buf){ char tmp[64]; memcpy(buf, ...); } — buf is a caller
         # buffer (param), tmp is unrelated. The scratch local's size must NOT be
@@ -482,6 +509,51 @@ class TestCapacity:
             ],
         )
         assert recover_capacity(f, self._sink(f)) == (None, None, None, None)
+
+    def test_outparam_with_status_return_is_linked(self):
+        # posix_memalign(&p, 16, 64) returns an int status (has output) yet
+        # delivers its buffer through the pointer arg; the INDIRECT at the call
+        # addr must still link it (T3-A: gate on INDIRECT, not void return).
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vstatus", addr="2000"),  # returns status
+                op(
+                    1, "INDIRECT", out="vb", ins=[vn("vprev"), const(0x10)], addr="2000"
+                ),
+                op(2, "CALL", addr="2010"),
+            ],
+            calls=_calls(
+                [
+                    (0, "posix_memalign", [vn("voutp"), const(16), const(64)]),
+                    (2, "memcpy", [vn("vb"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        cap, src, conf, detail = recover_capacity(f, self._sink(f))
+        assert (cap, src, conf) == (64, "heap", "high")
+        assert "out-param" in detail
+
+    def test_direct_links_disagree_takes_largest_at_low_confidence(self):
+        # Two allocations both reach the destination (via a phi) with different
+        # sizes: take the largest (least likely to invent an overflow) and drop
+        # to low confidence rather than arbitrarily picking one.
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vp1", addr="1000"),
+                op(1, "CALL", out="vp2", addr="1010"),
+                op(2, "MULTIEQUAL", out="vdest", ins=[vn("vp1"), vn("vp2")]),
+                op(3, "CALL", addr="1020"),
+            ],
+            calls=_calls(
+                [
+                    (0, "malloc", [const(64)]),
+                    (1, "malloc", [const(128)]),
+                    (3, "memcpy", [vn("vdest"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        cap, src, conf, _ = recover_capacity(f, self._sink(f))
+        assert (cap, src, conf) == (128, "heap", "low")
 
     def test_stack_applied_to_stack_dest(self):
         f = mkfunc(

@@ -51,11 +51,15 @@ def verify_overflow(capacity, guard, width_bits=32, signed=False, inclusive=True
 
 
 def verify_candidate(candidate):
+    # These are required, not defaulted: the detector always sets them, and a
+    # silent width/sign/inclusivity default would model the wrong comparison
+    # (e.g. treating an exclusive ``<`` guard as ``<=`` -> a one-byte false
+    # positive). A missing key is a loud bug, not something to paper over.
     capacity = candidate["alloc_size"]
     guard = candidate["guard_const"]
-    width = candidate.get("width_bits", 32)
-    signed = candidate.get("signed", False)
-    inclusive = candidate.get("inclusive", True)
+    width = candidate["width_bits"]
+    signed = candidate["signed"]
+    inclusive = candidate["inclusive"]
 
     gap = guard - capacity
     result = verify_overflow(capacity, guard, width, signed, inclusive)
