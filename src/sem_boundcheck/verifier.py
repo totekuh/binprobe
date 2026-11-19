@@ -1,71 +1,33 @@
-"""Thin Z3 verdict over data-flow candidates.
+"""Split detector candidates into confirmed / unconfirmed.
 
-Each candidate already carries a guard constant that a data-flow slice proved
-bounds the sink's length operand, plus the destination buffer's capacity, the
-compare opcode's signedness, and the operand bit width. This stage asks one
-bit-vector question:
+The detector now proves each overflow with Z3 at detection time (via
+``pcode.solver``), so candidates arrive with ``z3_status == "sat"`` already set.
+This module splits them and builds the witness dict for downstream consumers
+(CLI, SARIF) that expect the ``"z3"`` key on each entry.
 
-    does there exist a length L such that the guard passes yet the copy exceeds
-    capacity?
-
-- ``passes`` uses signed or unsigned comparison per the opcode (``INT_SLESS`` vs
-  ``INT_LESS``) and ``<=`` vs ``<`` per inclusivity.
-- ``overflow`` is always an *unsigned* ``L > capacity``: the value reaching a
-  ``memcpy``/``memmove`` length is ``size_t``, so a negative length permitted by
-  a *signed* guard wraps to a huge copy. Catching that sign/width trap — not
-  re-deriving ``gap > 0`` — is this layer's real value. For a plain unsigned
-  guard with ``guard > capacity`` the query reduces to the gap being positive.
+There is no second solver call — the detection-time proof is authoritative.
 """
 
-from z3 import UGT, ULE, ULT, BitVec, BitVecVal, Solver, sat
 
-
-def verify_overflow(capacity, guard, width_bits=32, signed=False, inclusive=True):
-    """Return a sat witness dict, or None if no overflowing length passes."""
-    L = BitVec("length", width_bits)
-    cap = BitVecVal(capacity, width_bits)
-    bound = BitVecVal(guard, width_bits)
-
-    s = Solver()
-    if signed:
-        s.add(L <= bound if inclusive else L < bound)
-    else:
-        s.add(ULE(L, bound) if inclusive else ULT(L, bound))
-    # Sink interprets the length as unsigned size_t.
-    s.add(UGT(L, cap))
-
-    if s.check() != sat:
-        return None
-
-    val = s.model()[L].as_long()  # unsigned value of the bit-vector
-    overflow = (val - capacity) & ((1 << width_bits) - 1)
-    return {
-        "status": "sat",
-        "model": "single_write",
-        "data_size": val,
-        "data_size_hex": hex(val),
-        "overflow_bytes": overflow,
-        "width_bits": width_bits,
-        "signed_guard": signed,
-    }
-
-
-def verify_candidate(candidate):
-    # These are required, not defaulted: the detector always sets them, and a
-    # silent width/sign/inclusivity default would model the wrong comparison
-    # (e.g. treating an exclusive ``<`` guard as ``<=`` -> a one-byte false
-    # positive). A missing key is a loud bug, not something to paper over.
+def _z3_result(candidate):
+    """Build the z3 result dict from the detection-time proof."""
+    witness = candidate.get("z3_witness")
     capacity = candidate["alloc_size"]
-    guard = candidate["guard_const"]
     width = candidate["width_bits"]
-    signed = candidate["signed"]
-    inclusive = candidate["inclusive"]
+    gap = candidate["guard_const"] - capacity
 
-    gap = guard - capacity
-    result = verify_overflow(capacity, guard, width, signed, inclusive)
-    if result:
-        result["gap"] = gap
-        return result
+    if candidate.get("z3_status") == "sat" and witness is not None:
+        overflow = (witness - capacity) & ((1 << width) - 1)
+        return {
+            "status": "sat",
+            "model": "single_write",
+            "data_size": witness,
+            "data_size_hex": hex(witness),
+            "overflow_bytes": overflow,
+            "width_bits": width,
+            "signed_guard": candidate["signed"],
+            "gap": gap,
+        }
 
     return {
         "status": "unsat",
@@ -75,13 +37,21 @@ def verify_candidate(candidate):
 
 
 def verify_all(candidates):
+    """Split candidates into confirmed and unconfirmed.
+
+    Every candidate emitted by the detector is Z3-confirmed (the solver proved
+    the overflow at detection time).  This function attaches the witness in the
+    ``"z3"`` key format that CLI and SARIF consumers expect, and splits the
+    list — primarily for API compatibility and for any future candidate source
+    that might emit unconfirmed entries.
+    """
     confirmed = []
     unconfirmed = []
 
     for c in candidates:
-        verification = verify_candidate(c)
-        entry = {**c, "z3": verification}
-        if verification["status"] == "sat":
+        z3 = _z3_result(c)
+        entry = {**c, "z3": z3}
+        if z3["status"] == "sat":
             confirmed.append(entry)
         else:
             unconfirmed.append(entry)

@@ -218,14 +218,13 @@ long pos_compound_and_guard_cap16(unsigned int n, int flag, const char *src)
 /* --- negatives: no overflow ---------------------------------------------- */
 
 /* OR-guarded sink: (n <= 64) OR (flag != 0) with the copy on the true edge.
- * Bitwise | at -O0 forms a single CBRANCH on a BOOL_OR. This IS a real overflow
- * when flag is set and n is large, but an OR guard does not PIN the length bound
- * on the sink path (either disjunct alone satisfies it), so the detector
- * conservatively emits nothing — it must never confirm a bound it cannot prove.
- * Exercises condition_compares' OR-on-true conservative path (contributes none).
- * Capacity 16; deliberately a neg_ because the tool declines to claim it. */
+ * Bitwise | at -O0 forms a single CBRANCH on a BOOL_OR. The solver encodes the
+ * OR natively and correctly identifies that n = 64 satisfies the first disjunct
+ * (n <= 64) and overflows the 16-byte buffer — a real overflow, even though the
+ * OR could also be satisfied by the flag disjunct alone. Capacity 16, guard
+ * permits 64. Exercises solver's OR-condition handling end to end. */
 __attribute__((optimize("O0")))
-long neg_or_guard_conservative(unsigned int n, int flag, const char *src)
+long pos_or_guard_cap16(unsigned int n, int flag, const char *src)
 {
     char *p = malloc(16);
     if ((n <= 64) | (flag != 0))

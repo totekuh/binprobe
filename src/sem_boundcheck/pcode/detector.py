@@ -4,12 +4,11 @@ For each function:
 
 1. find write sinks (:mod:`sinks`) and recover buffer capacity (:mod:`allocs`);
 2. backward-slice each sink's length operand;
-3. for every ``CBRANCH`` whose block dominates the sink block, find the compares
-   its condition constrains on the sink path (:mod:`guards`), work out which
-   operand the length flows into and which edge guards the sink, and take the
-   admitted maximum length — only when the guard is an *upper* bound on the
-   length (a lower-bound or return-early check is not an overflow);
-4. if that maximum exceeds capacity, emit a candidate.
+3. for every ``CBRANCH`` whose block dominates the sink block, encode the branch
+   condition as a Z3 bitvector expression and ask: does a length exist that
+   passes the guard AND exceeds capacity? (:mod:`solver`) — the solver natively
+   handles direction, polarity, negation, AND/OR without a truth table;
+4. if Z3 says sat, emit a candidate with the witness.
 
 Nothing here is target-specific: sinks and allocators are matched by generic
 libc/kernel names and the ``alloc`` substring, never by any one driver's symbols.
@@ -17,12 +16,12 @@ libc/kernel names and the ``alloc`` substring, never by any one driver's symbols
 
 from pathlib import Path
 
-from . import guards
+from . import solver
 from .allocs import find_allocations
 from .capacity import recover_capacity
 from .cfg import Dominators
 from .dataflow import SliceTooLarge, backward_slice
-from .model import Func, input_vn
+from .model import Func, input_vn, op_output_vn
 from .sinks import find_sinks
 
 
@@ -49,7 +48,7 @@ def detect_in_func(func, sinks=None):
     alloc_line = _addr_int(func.op(allocs[0]["seq"]).get("addr")) if allocs else 0
 
     dom = Dominators(func)
-    compare_list = guards.compare_ops(func)  # computed once (not per CBRANCH)
+    compare_list = solver.compare_ops(func)  # computed once (not per CBRANCH)
 
     # Per-function backward-slice cache. A slice is a pure function of its start
     # varnode(s), so condition and operand slices — which depend only on the
@@ -70,13 +69,13 @@ def detect_in_func(func, sinks=None):
     # false edge, out 1 the condition-true edge), which the exporter preserves in
     # ``succ`` — so ``succ[1]`` is entered when the condition holds.
     branches = []
-    for op in func.ops:
-        if op.get("op") != "CBRANCH":
+    for fop in func.ops:
+        if fop.get("op") != "CBRANCH":
             continue
-        cbr_block = func.block_of_seq.get(op["seq"])
+        cbr_block = func.block_of_seq.get(fop["seq"])
         if cbr_block is None:
             continue
-        inputs = op.get("inputs", [])
+        inputs = fop.get("inputs", [])
         if len(inputs) < 2:
             continue
         cond_vn = input_vn(inputs[1])
@@ -118,13 +117,14 @@ def detect_in_func(func, sinks=None):
             else:
                 continue
 
+            # Build the len_idx_map: for each compare reachable in the
+            # condition, record which operand the length flows into.
             guard_vns = sliced(cond_vn)
-            constrained = guards.compares_on_condition(
-                compare_list, guard_vns, func, cond_vn, sink_on_true
-            )
-
+            len_idx_map = {}
             best = None  # widest-gap candidate among this branch's compares
-            for cmp_op, required_true in constrained:
+            for cmp_op in compare_list:
+                if op_output_vn(cmp_op) not in guard_vns:
+                    continue
                 cmp_inputs = cmp_op.get("inputs", [])
                 if len(cmp_inputs) < 2:
                     continue
@@ -134,15 +134,21 @@ def detect_in_func(func, sinks=None):
                 hit1 = bool(sliced([in1]) & len_vns) if in1 else False
                 if hit0 == hit1:
                     continue  # length on neither side, or both — ambiguous
-                len_idx = 0 if hit0 else 1
-                bound = guards.bound_const(func, cmp_op, 1 - len_idx)
-                if bound is None:
-                    continue
-                resolved = guards.resolve_max_len(cmp_op, len_idx, required_true, bound)
-                if resolved is None:
-                    continue  # lower bound — not an overflow
-                max_len, signed, inclusive = resolved
-                if max_len <= capacity:
+                li = 0 if hit0 else 1
+                len_idx_map[(cmp_op["seq"], li)] = True
+
+                # Ask Z3: can a length pass this guard and overflow?
+                result = solver.check_guard_overflow(
+                    func,
+                    cmp_op,
+                    li,
+                    cond_vn,
+                    sink_on_true,
+                    capacity,
+                    width_bytes * 8,
+                    len_idx_map,
+                )
+                if result is None:
                     continue
                 cand = _candidate(
                     func,
@@ -152,10 +158,7 @@ def detect_in_func(func, sinks=None):
                     cap_source,
                     cap_conf,
                     cap_detail,
-                    bound,
-                    max_len,
-                    signed,
-                    inclusive,
+                    result,
                     width_bytes,
                     alloc_line,
                 )
@@ -175,13 +178,14 @@ def _candidate(
     cap_source,
     cap_conf,
     cap_detail,
-    guard_const,
-    max_len,
-    signed,
-    inclusive,
+    solver_result,
     width_bytes,
     alloc_line,
 ):
+    guard_const = solver_result["guard_const"]
+    max_len = solver_result["max_len"]
+    signed = solver_result["signed"]
+    inclusive = solver_result["inclusive"]
     return {
         "function": func.name,
         "alloc_size": capacity,
@@ -198,15 +202,17 @@ def _candidate(
         ),
         "file": func.path,
         "func_addr_hex": hex(_addr_int(func.entry)),
-        # extras for the verifier + reporting
+        # Z3 proof — the solver already confirmed this overflow.
         "sink": sink.callee,
         "sink_addr": _addr_int(func.op(sink.seq).get("addr")),
-        "cmp_op": cmp_op["op"],
+        "cmp_op": solver_result["cmp_op"],
         "signed": signed,
         "inclusive": inclusive,
         "width_bits": width_bytes * 8,
         "capacity_source": cap_source,
         "capacity_confidence": cap_conf,
+        "z3_status": "sat",
+        "z3_witness": solver_result["witness"],
     }
 
 
