@@ -27,14 +27,16 @@ def _alloc_return_vn(func, alloc_seq):
     return op_output_vn(func.op(alloc_seq))
 
 
-def allocation_fields(func):
+def allocation_fields(func, allocs=None):
     """Map ``(base_key, offset)`` -> allocation size for stored allocations.
 
     For each constant-sized allocation, find a ``STORE`` whose value derives from
     the allocation's returned pointer, and resolve the store's address to a field.
+    ``allocs`` may be passed in to avoid recomputing :func:`find_allocations`.
     """
     fields = {}
-    allocs = find_allocations(func)
+    if allocs is None:
+        allocs = find_allocations(func)
     if not allocs:
         return fields
 
@@ -163,15 +165,19 @@ def _drop_suspect_unknown(func, sink, allocs):
     ]
 
 
-def recover_capacity(func, sink):
+def recover_capacity(func, sink, allocs=None):
     """Capacity for a specific ``sink``: ``(capacity, source, confidence, detail)``.
 
     ``confidence`` is ``high`` only when the destination buffer is linked to its
     allocation. When several equally-linked allocations disagree on size the
     largest is taken (least likely to invent an overflow) and confidence drops to
-    ``low``.
+    ``low``. ``allocs`` may be passed in to avoid recomputing
+    :func:`find_allocations` per sink.
     """
-    allocs = _drop_suspect_unknown(func, sink, find_allocations(func))
+    if allocs is None:
+        allocs = find_allocations(func)
+    all_allocs = allocs
+    allocs = _drop_suspect_unknown(func, sink, allocs)
 
     # 1. Direct: the destination buffer derives from an allocation's return value
     #    (``p = alloc(n); memcpy(p, ...)``) — the strongest link.
@@ -202,7 +208,7 @@ def recover_capacity(func, sink):
 
     # 2. Heap, field-matched: an allocation stored into a field the sink's
     #    destination buffer is loaded from.
-    alloc_by_field = allocation_fields(func)
+    alloc_by_field = allocation_fields(func, all_allocs)
     if alloc_by_field:
         matched = dest_fields(func, sink.dest_vn) & set(alloc_by_field)
         if matched:

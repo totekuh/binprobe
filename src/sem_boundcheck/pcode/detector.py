@@ -18,6 +18,7 @@ libc/kernel names and the ``alloc`` substring, never by any one driver's symbols
 from pathlib import Path
 
 from . import guards
+from .allocs import find_allocations
 from .capacity import recover_capacity
 from .cfg import Dominators
 from .dataflow import SliceTooLarge, backward_slice
@@ -42,10 +43,10 @@ def detect_in_func(func, sinks=None):
     if not sinks:
         return []
 
-    alloc_seq = _alloc_seq(func)
-    alloc_line = (
-        _addr_int(func.op(alloc_seq).get("addr")) if alloc_seq is not None else 0
-    )
+    # Computed once per function and reused across every sink (capacity recovery
+    # would otherwise re-run find_allocations for each sink).
+    allocs = find_allocations(func)
+    alloc_line = _addr_int(func.op(allocs[0]["seq"]).get("addr")) if allocs else 0
 
     dom = Dominators(func)
     compare_list = guards.compare_ops(func)  # computed once (not per CBRANCH)
@@ -90,7 +91,9 @@ def detect_in_func(func, sinks=None):
     out = []
 
     for sink in sinks:
-        capacity, cap_source, cap_conf, cap_detail = recover_capacity(func, sink)
+        capacity, cap_source, cap_conf, cap_detail = recover_capacity(
+            func, sink, allocs=allocs
+        )
         if capacity is None:
             continue
 
@@ -205,13 +208,6 @@ def _candidate(
         "capacity_source": cap_source,
         "capacity_confidence": cap_conf,
     }
-
-
-def _alloc_seq(func):
-    from .allocs import find_allocations
-
-    allocs = find_allocations(func)
-    return allocs[0]["seq"] if allocs else None
 
 
 def _dedup_sort(candidates):

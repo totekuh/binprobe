@@ -41,6 +41,22 @@ def cache_home(tmp_path, monkeypatch):
     return cache_dir
 
 
+def _ghidra_writes(n_pcode=1, only_c=False):
+    """A subprocess.run side_effect that simulates ghidra writing to its -o dir."""
+
+    def run(cmd, *args, **kwargs):
+        out = Path(cmd[cmd.index("-o") + 1]) / "functions"
+        out.mkdir(parents=True, exist_ok=True)
+        if only_c:
+            (out / "f.c").write_text("int f(){}")
+        else:
+            for i in range(n_pcode):
+                (out / f"f{i}.pcode.json").write_text("{}")
+        return MagicMock(returncode=0, stderr="")
+
+    return run
+
+
 class TestHashFile:
     def test_deterministic(self, fake_binary):
         h1 = hash_file(fake_binary)
@@ -153,13 +169,7 @@ class TestDecompileToCache:
         file_hash = hash_file(fake_binary)
 
         with patch("sem_boundcheck.cache.subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stderr="")
-            # Pre-create functions dir to simulate ghidra-decomp output
-            decomp_dir = cache_home / file_hash
-            functions_dir = decomp_dir / "functions"
-            functions_dir.mkdir(parents=True)
-            (functions_dir / "func1.pcode.json").write_text("{}")
-            (functions_dir / "func2.pcode.json").write_text("{}")
+            mock_run.side_effect = _ghidra_writes(n_pcode=2)
 
             result_dir, n = decompile_to_cache(fake_binary, file_hash)
 
@@ -170,14 +180,15 @@ class TestDecompileToCache:
             assert "--pcode" in cmd
             assert str(fake_binary) in cmd
 
-            assert result_dir == decomp_dir
+            # Decompiled into a temp dir, then atomically swapped into place.
+            assert result_dir == cache_home / file_hash
             assert n == 2
 
-            # Manifest written
-            manifest = decomp_dir / MANIFEST_NAME
+            manifest = result_dir / MANIFEST_NAME
             assert manifest.exists()
             data = json.loads(manifest.read_text())
             assert data["hash"] == file_hash
+            assert data["n_functions"] == 2
 
     def test_raises_on_failure(self, cache_home, fake_binary):
         with patch("sem_boundcheck.cache.subprocess.run") as mock_run:
@@ -185,13 +196,26 @@ class TestDecompileToCache:
             with pytest.raises(RuntimeError, match="ghidra-decomp failed"):
                 decompile_to_cache(fake_binary)
 
+    def test_stale_cache_replaced_wholesale(self, cache_home, fake_binary):
+        # A prior decomp (possibly from a different tool version) must be replaced
+        # entirely, not merged — no orphaned files linger.
+        file_hash = hash_file(fake_binary)
+        final = cache_home / file_hash / "functions"
+        final.mkdir(parents=True)
+        (final / "OLD.pcode.json").write_text("{}")
+        (final / "stale.c").write_text("x")
+        with patch("sem_boundcheck.cache.subprocess.run") as mock_run:
+            mock_run.side_effect = _ghidra_writes(n_pcode=1)
+            decompile_to_cache(fake_binary, file_hash)
+        names = {p.name for p in (cache_home / file_hash / "functions").glob("*")}
+        assert "OLD.pcode.json" not in names
+        assert "stale.c" not in names
+        assert "f0.pcode.json" in names
+
     def test_raises_when_exit0_but_no_pcode(self, cache_home, fake_binary):
         # Exit 0 with no *.pcode.json must not be cached as a clean (empty) scan.
         with patch("sem_boundcheck.cache.subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stderr="")
-            functions_dir = cache_home / hash_file(fake_binary) / "functions"
-            functions_dir.mkdir(parents=True)
-            (functions_dir / "f.c").write_text("int f(){}")  # a .c but no pcode
+            mock_run.side_effect = _ghidra_writes(only_c=True)  # a .c but no pcode
             with pytest.raises(RuntimeError, match="no .*pcode.json"):
                 decompile_to_cache(fake_binary)
 
@@ -265,13 +289,7 @@ class TestEnsureDecomp:
 
     def test_decompiles_on_cache_miss(self, cache_home, fake_binary):
         with patch("sem_boundcheck.cache.subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stderr="")
-            file_hash = hash_file(fake_binary)
-            decomp_dir = cache_home / file_hash
-            functions_dir = decomp_dir / "functions"
-            functions_dir.mkdir(parents=True)
-            (functions_dir / "f.c").write_text("int f() {}")
-            (functions_dir / "f.pcode.json").write_text("{}")
+            mock_run.side_effect = _ghidra_writes(n_pcode=1)
 
             _result_dir, _h, cached, n = ensure_decomp(fake_binary)
             assert cached is False

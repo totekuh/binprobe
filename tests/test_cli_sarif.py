@@ -104,3 +104,12 @@ class TestToSarif:
         res["unconfirmed"] = [_cand("maybe")]
         s = to_sarif(res)
         assert len(s["runs"][0]["results"]) == 1
+
+    def test_artifact_uri_points_at_binary_pcode_kept_in_properties(self):
+        s = to_sarif(self._results(), artifact_uri="/path/to/driver.ko")
+        r = s["runs"][0]["results"][0]
+        assert r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == (
+            "/path/to/driver.ko"
+        )
+        # the per-function pcode sidecar is retained for debugging
+        assert r["properties"]["pcode_file"] == "x.pcode.json"

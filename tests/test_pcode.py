@@ -166,6 +166,21 @@ class TestDominators:
         assert not dom.dominates(1, 3)  # 3 reachable via 2 as well
         assert not dom.dominates(3, 0)
 
+    def test_entry_block_chosen_by_func_entry_not_list_order(self):
+        # A no-pred stub is listed before the real entry; the dominator root must
+        # be the block whose start == func.entry ("00001000"), not the first
+        # predecessor-less block in list order.
+        from sem_boundcheck.pcode.cfg import _entry_block
+
+        f = mkfunc(
+            blocks=[
+                blk(9, [], [], [], start="00009000"),  # no-pred stub, listed first
+                blk(0, [], [1], [], start="00001000"),  # real entry
+                blk(1, [0], [], []),
+            ]
+        )
+        assert _entry_block(f) == 0
+
 
 class TestPointers:
     def test_resolve_folds_constant_offset(self):

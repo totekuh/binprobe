@@ -26,6 +26,39 @@ def _entry_block(func):
     return min(func.blocks_by_id) if func.blocks_by_id else None
 
 
+def _reverse_postorder(func, entry):
+    """Blocks in reverse-postorder from ``entry`` (iterative DFS over ``succ``).
+
+    Processing the dominator fixpoint in this order lets predecessors settle
+    before their successors, so it converges in far fewer passes. Blocks
+    unreachable from the entry are appended at the end so none are dropped.
+    """
+    order = []
+    visited = set()
+    # (block, child_index) explicit stack; append to postorder when exhausted.
+    stack = [(entry, 0)]
+    visited.add(entry)
+    while stack:
+        b, i = stack.pop()
+        succ = func.blocks_by_id.get(b, {}).get("succ", [])
+        while i < len(succ) and (
+            succ[i] in visited or succ[i] not in func.blocks_by_id
+        ):
+            i += 1
+        if i < len(succ):
+            stack.append((b, i + 1))
+            nxt = succ[i]
+            visited.add(nxt)
+            stack.append((nxt, 0))
+        else:
+            order.append(b)
+    order.reverse()
+    for b in func.blocks_by_id:
+        if b not in visited:
+            order.append(b)
+    return order
+
+
 def compute_dominators(func):
     """Return ``{block_id: set(block_ids that dominate it)}``.
 
@@ -40,10 +73,11 @@ def compute_dominators(func):
     dom = {b: set(all_ids) for b in ids}
     dom[entry] = {entry}
 
+    order = _reverse_postorder(func, entry)
     changed = True
     while changed:
         changed = False
-        for b in ids:
+        for b in order:
             if b == entry:
                 continue
             preds = func.blocks_by_id[b].get("pred", [])

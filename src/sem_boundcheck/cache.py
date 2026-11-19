@@ -4,9 +4,14 @@ Stores decompiled output in ~/.cache/sem-boundcheck/<sha256>/.
 Reuses cached output when hash matches, re-decompiles when it differs.
 """
 
+import fcntl
 import hashlib
 import json
+import os
+import shutil
 import subprocess
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 CACHE_DIR = Path.home() / ".cache" / "sem-boundcheck"
@@ -89,41 +94,70 @@ def get_cached_decomp(binary_path):
     return decomp_dir, file_hash
 
 
+@contextmanager
+def _hash_lock(file_hash):
+    """Serialize decompilation for one binary hash across concurrent runs."""
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(CACHE_DIR / f".{file_hash}.lock"), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
 def decompile_to_cache(binary_path, file_hash=None, ghidra_decomp="ghidra-decomp"):
-    """Decompile binary and store in cache. Return cache dir path."""
+    """Decompile binary and store in cache. Return ``(cache_dir, n_functions)``.
+
+    Decompiles into a private temporary directory, then atomically swaps it into
+    place — so a concurrent reader never sees a half-written cache, and a stale
+    cache (orphaned files from a previous tool version) is replaced wholesale
+    rather than merged. A per-hash lock serializes concurrent decompilations.
+    """
     if file_hash is None:
         file_hash = hash_file(binary_path)
 
-    decomp_dir = get_cache_dir(file_hash)
-    decomp_dir.mkdir(parents=True, exist_ok=True)
+    final_dir = get_cache_dir(file_hash)
 
-    cmd = [
-        ghidra_decomp,
-        "--combined",
-        "--pcode",
-        "-o",
-        str(decomp_dir),
-        str(binary_path),
-    ]
-    result = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    with _hash_lock(file_hash):
+        tmp_dir = Path(tempfile.mkdtemp(prefix=f".{file_hash}.tmp-", dir=CACHE_DIR))
+        try:
+            cmd = [
+                ghidra_decomp,
+                "--combined",
+                "--pcode",
+                "-o",
+                str(tmp_dir),
+                str(binary_path),
+            ]
+            result = subprocess.run(cmd, check=False, capture_output=True, text=True)
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"ghidra-decomp failed (exit {result.returncode}):\n{result.stderr}"
+                )
 
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"ghidra-decomp failed (exit {result.returncode}):\n{result.stderr}"
-        )
+            n_files = len(list((tmp_dir / "functions").glob("*.pcode.json")))
+            if n_files == 0:
+                # Exit 0 with no pcode output (unsupported arch, silent internal
+                # error) is never a legitimate "no findings" — fail loud instead
+                # of caching an empty decomp that later looks like a clean scan.
+                raise RuntimeError(
+                    f"ghidra-decomp exited 0 but produced no *.pcode.json in "
+                    f"{tmp_dir / 'functions'}"
+                )
 
-    n_files = len(list((decomp_dir / "functions").glob("*.pcode.json")))
-    if n_files == 0:
-        # Exit 0 with no pcode output (unsupported arch, silent internal error)
-        # is never a legitimate "no findings" — fail loud instead of caching an
-        # empty decomp that later looks like a clean scan.
-        raise RuntimeError(
-            f"ghidra-decomp exited 0 but produced no *.pcode.json in "
-            f"{decomp_dir / 'functions'}"
-        )
+            _write_manifest(tmp_dir, binary_path, file_hash, n_files)
 
-    _write_manifest(decomp_dir, binary_path, file_hash, n_files)
-    return decomp_dir, n_files
+            if final_dir.exists():
+                shutil.rmtree(final_dir)
+            os.replace(tmp_dir, final_dir)
+            tmp_dir = None  # swapped in; nothing to clean up
+        finally:
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    return final_dir, n_files
 
 
 def ensure_decomp(binary_path, ghidra_decomp="ghidra-decomp"):

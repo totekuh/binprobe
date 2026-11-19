@@ -53,7 +53,10 @@ def _message(c):
     return " | ".join(str(p) for p in parts)
 
 
-def _result(c):
+def _result(c, artifact_uri=None):
+    # The analyzed artifact (the binary) when known; otherwise the per-function
+    # pcode sidecar. The sidecar path is always kept in properties["pcode_file"].
+    uri = artifact_uri or c.get("file", "")
     return {
         "ruleId": RULE_ID,
         "level": "error",
@@ -61,7 +64,7 @@ def _result(c):
         "locations": [
             {
                 "physicalLocation": {
-                    "artifactLocation": {"uri": c.get("file", "")},
+                    "artifactLocation": {"uri": uri},
                 },
                 "logicalLocations": [
                     {
@@ -75,36 +78,43 @@ def _result(c):
             }
         ],
         "properties": {
-            k: c[k]
-            for k in (
-                "function",
-                "sink",
-                "sink_addr",
-                "alloc_size",
-                "alloc_hex",
-                "alloc_call",
-                "guard_const",
-                "guard_hex",
-                "guard_check",
-                "guard_line",
-                "alloc_line",
-                "gap",
-                "cmp_op",
-                "signed",
-                "inclusive",
-                "width_bits",
-                "capacity_source",
-                "capacity_confidence",
-                "func_addr_hex",
-                "z3",
-            )
-            if k in c
+            **({"pcode_file": c["file"]} if c.get("file") else {}),
+            **{
+                k: c[k]
+                for k in (
+                    "function",
+                    "sink",
+                    "sink_addr",
+                    "alloc_size",
+                    "alloc_hex",
+                    "alloc_call",
+                    "guard_const",
+                    "guard_hex",
+                    "guard_check",
+                    "guard_line",
+                    "alloc_line",
+                    "gap",
+                    "cmp_op",
+                    "signed",
+                    "inclusive",
+                    "width_bits",
+                    "capacity_source",
+                    "capacity_confidence",
+                    "func_addr_hex",
+                    "z3",
+                )
+                if k in c
+            },
         },
     }
 
 
-def to_sarif(results):
-    """Build a SARIF 2.1.0 log dict from a ``verify_all`` results dict."""
+def to_sarif(results, artifact_uri=None):
+    """Build a SARIF 2.1.0 log dict from a ``verify_all`` results dict.
+
+    ``artifact_uri`` is the analyzed artifact (the binary) used for each result's
+    physical location; without it the per-function pcode sidecar path is used.
+    """
     confirmed = results.get("confirmed", [])
     return {
         "version": SARIF_VERSION,
@@ -119,7 +129,7 @@ def to_sarif(results):
                         "rules": [_RULE],
                     }
                 },
-                "results": [_result(c) for c in confirmed],
+                "results": [_result(c, artifact_uri) for c in confirmed],
             }
         ],
     }

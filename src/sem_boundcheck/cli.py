@@ -155,6 +155,14 @@ def main(
     """
     target = Path(target).resolve()
 
+    if jobs < 0:
+        raise click.BadParameter("--jobs must be >= 0 (0 = one worker per CPU)")
+    if function:
+        try:
+            re.compile(function)
+        except re.error as e:
+            raise click.BadParameter(f"--function is not a valid regex: {e}") from e
+
     click.echo(f"[*] sem-boundcheck v{__version__}")
     click.echo(f"[*] target: {target}")
 
@@ -236,7 +244,7 @@ def main(
         json.dump(results, f, indent=2)
 
     if sarif_out:
-        sarif = to_sarif(results)
+        sarif = to_sarif(results, artifact_uri=str(target))
         with open(results_dir / "results.sarif", "w") as f:
             json.dump(sarif, f, indent=2)
 
