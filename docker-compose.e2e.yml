@@ -1,0 +1,16 @@
+# Runs the end-to-end suite: cross-compile the cases, decompile with the host's
+# Ghidra (mounted read-only), then detect + verify. `make e2e` wraps this.
+services:
+  e2e:
+    build:
+      context: .
+      dockerfile: Dockerfile.e2e
+    volumes:
+      - .:/app
+      - ${GHIDRA_INSTALL_DIR:-/usr/share/ghidra}:/opt/ghidra:ro
+    working_dir: /app
+    environment:
+      GHIDRA_INSTALL_DIR: /opt/ghidra
+      SEMBC_E2E: "1"
+      CC: mipsel-linux-gnu-gcc
+      PYTHONPATH: /app/src

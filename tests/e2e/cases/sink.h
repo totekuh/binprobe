@@ -1,0 +1,26 @@
+/* Declarations for the sinks and allocators the cases use. All are defined
+ * locally in stubs.c (not imported from libc), so in the compiled shared object
+ * every call resolves to a named local function instead of a PIC/PLT stub that
+ * would lose the name. That keeps Ghidra reporting calls[].callee == "memcpy" /
+ * "malloc" / ... exactly as for the real driver. The bodies are never executed:
+ * the e2e suite only statically analyses the binary.
+ *
+ * Every name here is a public libc/kernel symbol (or, for alloc_buf, a generic
+ * "*alloc*" out-param helper matched by the detector's name heuristic) — nothing
+ * is specific to any target driver. */
+#ifndef SEMBC_E2E_SINK_H
+#define SEMBC_E2E_SINK_H
+
+#include <stddef.h>
+
+void *malloc(size_t size);
+void *memcpy(void *dst, const void *src, size_t n);
+void *memmove(void *dst, const void *src, size_t n);
+void *memset(void *dst, int c, size_t n);
+int posix_memalign(void **out, size_t align, size_t size);
+
+void *kmalloc(unsigned long size, int flags);
+long copy_from_user(void *dst, const void *src, unsigned long n);
+void alloc_buf(void **out, unsigned long size); /* void-returning out-param allocator */
+
+#endif

@@ -1,0 +1,69 @@
+/* Local definitions of every sink and allocator the cases call. Backed by a
+ * static bump arena so pointers are returned, but nothing here is ever executed
+ * — the e2e suite only statically analyses the compiled binary. Defining these
+ * locally (rather than importing libc) keeps each call a named direct call in
+ * the shared object instead of an anonymous PIC stub. */
+#include "sink.h"
+
+static char arena[1 << 20];
+static unsigned long arena_pos;
+
+static void *bump(unsigned long n)
+{
+    void *r = &arena[arena_pos];
+    arena_pos += (n + 7UL) & ~7UL;
+    if (arena_pos > sizeof(arena))
+        arena_pos = 0;
+    return r;
+}
+
+void *malloc(size_t size)
+{
+    return bump(size);
+}
+
+void *memcpy(void *dst, const void *src, size_t n)
+{
+    char *d = dst;
+    const char *s = src;
+    while (n--)
+        *d++ = *s++;
+    return dst;
+}
+
+void *memmove(void *dst, const void *src, size_t n)
+{
+    return memcpy(dst, src, n);
+}
+
+void *memset(void *dst, int c, size_t n)
+{
+    char *d = dst;
+    while (n--)
+        *d++ = (char)c;
+    return dst;
+}
+
+int posix_memalign(void **out, size_t align, size_t size)
+{
+    (void)align;
+    *out = bump(size);
+    return 0;
+}
+
+void *kmalloc(unsigned long size, int flags)
+{
+    (void)flags;
+    return bump(size);
+}
+
+long copy_from_user(void *dst, const void *src, unsigned long n)
+{
+    memcpy(dst, src, n);
+    return 0;
+}
+
+void alloc_buf(void **out, unsigned long size)
+{
+    *out = bump(size);
+}

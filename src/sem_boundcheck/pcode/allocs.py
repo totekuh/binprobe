@@ -27,10 +27,43 @@ KNOWN_ALLOCATORS = {
     "realloc",
     "memalign",
     "posix_memalign",
+    "kmemdup",
     "get_free_page",
     "get_free_pages",
     "__get_free_pages",
 }
+
+# Argument-position specs for *public* allocators. Each maps the callee to the
+# 0-based index (into ``calls[].args``, target already stripped) of its byte-size
+# argument, or a ``count``/``size`` pair whose product is the size. A known
+# allocator is read ONLY at these positions, so a GFP-flags / skb-priority
+# constant sitting in another argument can never masquerade as the size (the bug
+# that read ``__kmalloc(var << 5, 0x20)`` as a 32-byte capacity). These are
+# generic libc/kernel names, never any one driver's wrapper.
+ALLOC_SPECS = {
+    "kmalloc": {"size": 0},
+    "kzalloc": {"size": 0},
+    "__kmalloc": {"size": 0},
+    "kmalloc_node": {"size": 0},
+    "kvmalloc": {"size": 0},
+    "kvzalloc": {"size": 0},
+    "vmalloc": {"size": 0},
+    "vzalloc": {"size": 0},
+    "malloc": {"size": 0},
+    "__alloc_skb": {"size": 0},
+    "alloc_skb": {"size": 0},
+    "dev_alloc_skb": {"size": 0},
+    "kcalloc": {"count": 0, "size": 1},
+    "kmalloc_array": {"count": 0, "size": 1},
+    "calloc": {"count": 0, "size": 1},
+    "realloc": {"size": 1},
+    "kmemdup": {"size": 1},
+    "memalign": {"size": 1},
+    "posix_memalign": {"size": 2},
+}
+
+# Allocators whose size argument is an order/page count, not a byte size.
+SKIP_ALLOCATORS = {"get_free_page", "get_free_pages", "__get_free_pages"}
 
 MIN_SIZE = 1
 MAX_SIZE = 0x10000000  # ignore absurd constants (addresses, sentinels)
@@ -43,30 +76,72 @@ def _is_allocator(callee):
     return callee in KNOWN_ALLOCATORS
 
 
-def _size_from_args(args):
-    """Plausible allocation size from a call's args, or None."""
+def _const_at(args, idx):
+    if idx >= len(args):
+        return None
+    return args[idx].get("const")
+
+
+def _plausible_size(c):
+    return c is not None and MIN_SIZE <= c <= MAX_SIZE
+
+
+def _alloc_size(callee, args):
+    """Plausible allocation size in bytes from a call's args, or None.
+
+    Known public allocators are read strictly at their size (or count*size)
+    argument position; a non-constant size argument yields ``None`` (a variable
+    size cannot bound a buffer). Unknown ``alloc``-substring wrappers (e.g. a
+    driver's own ``*_Allocate*`` or an OS ``*_alloc_mem`` helper, whose argument
+    order is not known) fall back to the plausible size constants, preferring the
+    largest, which keeps the single-constant case exact.
+    """
+    if callee in SKIP_ALLOCATORS:
+        return None
+    spec = ALLOC_SPECS.get(callee)
+    if spec is not None:
+        if "count" in spec:
+            count = _const_at(args, spec["count"])
+            size = _const_at(args, spec["size"])
+            if _plausible_size(count) and _plausible_size(size):
+                product = count * size
+                return product if product <= MAX_SIZE else None
+            return None
+        size = _const_at(args, spec["size"])
+        return size if _plausible_size(size) else None
+
     consts = [a["const"] for a in args if "const" in a]
     consts = [c for c in consts if MIN_SIZE <= c <= MAX_SIZE]
-    if not consts:
-        return None
-    if len(consts) >= 2:
-        # calloc-style count * size; use the two largest to avoid flag constants.
-        consts.sort(reverse=True)
-        return consts[0] * consts[1]
-    return consts[0]
+    return max(consts) if consts else None
 
 
 def find_allocations(func):
-    """All constant-sized allocations: list of ``{seq, callee, size}``."""
+    """All constant-sized allocations.
+
+    Each entry is ``{seq, callee, size, addr, has_output}``. ``has_output`` is
+    False for status-returning / out-param allocators (the buffer comes back
+    through a pointer argument, not the call's return value); ``addr`` is the
+    call's instruction address, used to tie an out-param allocation to the
+    ``INDIRECT`` op that models its pointer write.
+    """
     out = []
     for call in func.calls:
         callee = call.get("callee") or ""
         if not _is_allocator(callee):
             continue
-        size = _size_from_args(call.get("args", []))
+        size = _alloc_size(callee, call.get("args", []))
         if size is None:
             continue
-        out.append({"seq": call["seq"], "callee": callee, "size": size})
+        op = func.op(call["seq"])
+        out.append(
+            {
+                "seq": call["seq"],
+                "callee": callee,
+                "size": size,
+                "addr": op.get("addr"),
+                "has_output": op_output_vn(op) is not None,
+            }
+        )
     return out
 
 
@@ -115,6 +190,33 @@ def allocation_fields(func):
     return fields
 
 
+def _outparam_capacity(func, allocs, dest_slice):
+    """Size of an out-param allocation whose buffer reaches ``dest_slice``.
+
+    An allocator that returns its buffer through a pointer argument
+    (``os_alloc_mem(&ptr, size)``, ``posix_memalign(&ptr, align, size)``) has no
+    useful call return value; Ghidra models the pointer write as an ``INDIRECT``
+    op carrying the allocating call's address. If such an INDIRECT's output is in
+    the destination's backward slice, that allocation fills the sink buffer.
+    Returns the smallest matched size (conservative), or None.
+    """
+    by_addr = {
+        a["addr"]: a["size"]
+        for a in allocs
+        if not a["has_output"] and a["addr"] is not None
+    }
+    if not by_addr:
+        return None
+    best = None
+    for op in func.ops:
+        if op.get("op") != "INDIRECT" or op_output_vn(op) not in dest_slice:
+            continue
+        size = by_addr.get(op.get("addr"))
+        if size is not None and (best is None or size < best):
+            best = size
+    return best
+
+
 def _stack_capacity(func):
     """Largest recovered stack-local extent, or None."""
     best = None
@@ -147,6 +249,12 @@ def recover_capacity(func, sink):
                 size = a["size"]
                 return size, "heap", "high", f"{a['callee']}({size}) [direct]"
 
+        # 1b. Out-param: an allocator that returns its buffer through a pointer
+        #     argument (buffer reaches the dest via Ghidra's INDIRECT model).
+        size = _outparam_capacity(func, allocs, dest_slice)
+        if size is not None:
+            return size, "heap", "high", f"alloc({size}) [out-param]"
+
     # 2. Heap, field-matched: an allocation stored into a field the sink's
     #    destination buffer is loaded from.
     alloc_by_field = allocation_fields(func)
@@ -166,9 +274,14 @@ def recover_capacity(func, sink):
         detail = f"{a['callee']}({a['size']}) [min of {len(allocs)}, unlinked]"
         return a["size"], "heap", "low", detail
 
-    # 3. Stack.
-    stack = _stack_capacity(func)
-    if stack is not None:
-        return stack, "stack", "low", f"stack extent {stack}"
+    # 3. Stack — a loose fallback (largest recovered local). Never applied to a
+    #    destination that is a heap pointer returned by a call: that buffer's
+    #    capacity is the allocation, not an unrelated stack local (this otherwise
+    #    invents a bogus capacity for ``p = kmalloc(n); memset(p, 0, m)``).
+    dest_base = resolve_pointer(func, sink.dest_vn)[0] if sink.dest_vn else None
+    if dest_base is None or not dest_base.startswith("CALL@"):
+        stack = _stack_capacity(func)
+        if stack is not None:
+            return stack, "stack", "low", f"stack extent {stack}"
 
     return None, None, None, None

@@ -1,4 +1,4 @@
-.PHONY: install uninstall test lint clean
+.PHONY: install uninstall test lint clean e2e
 
 install:
 	pipx uninstall sem-boundcheck || echo "Not installed, skipping uninstall"
@@ -15,6 +15,14 @@ test:
 lint:
 	pipx run ruff check src/ tests/
 	pipx run ruff format --check src/ tests/
+
+# End-to-end suite: cross-compile the authored C cases to MIPS:LE:32, decompile
+# with ghidra-decomp, then run detect + Z3 verify against them. Needs Docker and
+# a host Ghidra (GHIDRA_INSTALL_DIR, default /usr/share/ghidra). The default
+# `test` target does not run this.
+e2e:
+	docker compose -f docker-compose.e2e.yml build
+	docker compose -f docker-compose.e2e.yml run --rm e2e
 
 # Remove generated runtime data: results dirs, the decompile cache, and
 # Python/pytest/ruff caches. The target binary lives outside the repo and is

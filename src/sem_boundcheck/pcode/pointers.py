@@ -39,6 +39,13 @@ def resolve_pointer(func, vn, _depth=0):
             return resolve_pointer(func, first, _depth + 1)
 
     if opcode in _ADD or opcode in _SUB:
+        # NOTE: constant displacements are folded as-is (unsigned). A negative
+        # stack offset such as 0xffffffcc therefore folds to a large positive
+        # number rather than -0x34. Field *identity* still matches (the same slot
+        # always yields the same key), so struct-field linking is unaffected; it
+        # only makes a stack-slot offset unreadable as a signed number. Out-param
+        # linking keys on INDIRECT call addresses, not on this value, so it does
+        # not rely on the sign here.
         vns = [input_vn(i) for i in inputs]
         consts = [input_const(i) for i in inputs]
         # one varnode base + one constant displacement

@@ -160,11 +160,18 @@ def detect_in_func(func):
                 continue
 
             guard_const = _guard_const(func, chosen)
-            if guard_const is None or guard_const <= capacity:
+            if guard_const is None:
                 continue
 
             signed = chosen["op"] in SIGNED_CMP
             inclusive = chosen["op"] in LE_OPS
+            # Effective maximum length the guard admits: an exclusive ``<`` bound
+            # of K permits at most K-1. Only a max that exceeds capacity can
+            # overflow, so an exclusive bound of ``capacity + 1`` (max == cap) is
+            # a safe fit, not a one-byte bug.
+            max_len = guard_const if inclusive else guard_const - 1
+            if max_len <= capacity:
+                continue
             width_bytes = sink.length_size or 4
             cand = {
                 "function": func.name,
@@ -172,7 +179,7 @@ def detect_in_func(func):
                 "alloc_hex": hex(capacity),
                 "guard_const": guard_const,
                 "guard_hex": hex(guard_const),
-                "gap": guard_const - capacity,
+                "gap": max_len - capacity,
                 "alloc_line": alloc_line,
                 "guard_line": _addr_int(chosen.get("addr")),
                 "alloc_call": cap_detail,

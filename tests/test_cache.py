@@ -17,8 +17,6 @@ from sem_boundcheck.cache import (
     hash_file,
 )
 
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
-
 
 @pytest.fixture
 def fake_binary(tmp_path):
@@ -235,8 +233,8 @@ class TestEnsureDecomp:
         assert get_cache_dir(h1) != get_cache_dir(h2)
 
 
-class TestCacheWithRealFixtures:
-    """Test cache using real decompiled function fixtures."""
+class TestCachePopulateAndRetrieve:
+    """A populated cache dir (functions + manifest) is retrieved on hash match."""
 
     def test_populate_and_retrieve(self, cache_home, fake_binary):
         file_hash = hash_file(fake_binary)
@@ -244,32 +242,22 @@ class TestCacheWithRealFixtures:
         functions_dir = decomp_dir / "functions"
         functions_dir.mkdir(parents=True)
 
-        # Copy real fixture into cache
-        fixture = (
-            FIXTURES_DIR
-            / "functions"
-            / "00087514_402ecb59197465e04c75977f_RTMPDeFragmentDataFrame.c"
-        )
-        pcode_fixture = fixture.with_suffix(".pcode.json")
-        if fixture.exists():
-            (functions_dir / fixture.name).write_text(fixture.read_text())
-            if pcode_fixture.exists():
-                (functions_dir / pcode_fixture.name).write_text(
-                    pcode_fixture.read_text()
-                )
+        name = "00001000_deadbeef_example.pcode.json"
+        (functions_dir / name).write_text('{"schema_version": 7, "function": "x"}')
+        (functions_dir / "00001000_deadbeef_example.c").write_text("void x(){}")
 
-            manifest = decomp_dir / MANIFEST_NAME
-            manifest.write_text(
-                json.dumps(
-                    {
-                        "hash_algo": HASH_ALGO,
-                        "hash": file_hash,
-                        "binary": str(fake_binary),
-                        "binary_name": fake_binary.name,
-                    }
-                )
+        manifest = decomp_dir / MANIFEST_NAME
+        manifest.write_text(
+            json.dumps(
+                {
+                    "hash_algo": HASH_ALGO,
+                    "hash": file_hash,
+                    "binary": str(fake_binary),
+                    "binary_name": fake_binary.name,
+                }
             )
+        )
 
-            result, _h = get_cached_decomp(fake_binary)
-            assert result is not None
-            assert (result / "functions" / fixture.name).exists()
+        result, _h = get_cached_decomp(fake_binary)
+        assert result is not None
+        assert (result / "functions" / name).exists()

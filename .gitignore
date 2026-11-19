@@ -28,6 +28,15 @@ CLAUDE.md
 results/
 *-results/
 
+# e2e build artifacts (cross-compiled binaries + generated pcode; sources only
+# are tracked under tests/e2e/cases/)
+tests/e2e/build/
+*.elf
+*_decomp/
+
+# Manual, untracked driver acceptance check (operates on the external driver)
+check-driver.sh
+
 # OS
 .DS_Store
 Thumbs.db
