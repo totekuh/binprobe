@@ -1,12 +1,16 @@
 # Runs the end-to-end suite: cross-compile the cases, decompile with the host's
 # Ghidra (mounted read-only), then detect + verify. `make e2e` wraps this.
+#
+# This file lives in tests/, but the build context and app mount are the repo
+# ROOT (..), since the image needs src/, tests/ and the Dockerfile together.
+# Compose resolves these relative paths against this file's directory.
 services:
   e2e:
     build:
-      context: .
+      context: ..
       dockerfile: Dockerfile.e2e
     volumes:
-      - .:/app
+      - ..:/app
       - ${GHIDRA_INSTALL_DIR:-/usr/share/ghidra}:/opt/ghidra:ro
     working_dir: /app
     environment:

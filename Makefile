@@ -10,7 +10,7 @@ uninstall:
 test:
 	pipx run ruff check src/ tests/
 	pipx run ruff format --check src/ tests/
-	~/.local/share/pipx/venvs/sem-boundcheck/bin/python -m pytest tests/ -v
+	PYTHONPATH=src pytest tests/ --rootdir=. -v
 
 lint:
 	pipx run ruff check src/ tests/
@@ -21,8 +21,8 @@ lint:
 # a host Ghidra (GHIDRA_INSTALL_DIR, default /usr/share/ghidra). The default
 # `test` target does not run this.
 e2e:
-	docker compose -f docker-compose.e2e.yml build
-	docker compose -f docker-compose.e2e.yml run --rm e2e
+	docker compose -f tests/docker-compose.e2e.yml build
+	docker compose -f tests/docker-compose.e2e.yml run --rm e2e
 
 # Remove generated runtime data: results dirs, the decompile cache, and
 # Python/pytest/ruff caches. The target binary lives outside the repo and is
