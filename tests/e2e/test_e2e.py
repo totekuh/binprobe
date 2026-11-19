@@ -63,6 +63,11 @@ EXPECT = {
         "confidence": "high",
         "link": "@field",
     },
+    "pos_devm_kmalloc_cap64": {
+        "source": "heap",
+        "confidence": "high",
+        "link": "devm_kmalloc",
+    },
 }
 
 

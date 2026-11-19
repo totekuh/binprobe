@@ -13,7 +13,7 @@ from sem_boundcheck.pcode.allocs import (
 )
 from sem_boundcheck.pcode.cfg import Dominators
 from sem_boundcheck.pcode.dataflow import backward_slice
-from sem_boundcheck.pcode.detector import detect_in_func
+from sem_boundcheck.pcode.detector import detect, detect_in_func
 from sem_boundcheck.pcode.model import Func
 from sem_boundcheck.pcode.pointers import dest_fields, resolve_pointer
 from sem_boundcheck.pcode.sinks import find_sinks
@@ -202,6 +202,61 @@ class TestAllocSize:
         )
         assert find_allocations(f) == []
 
+    def test_devm_kmalloc_reads_size_arg1_not_device_or_flags(self):
+        # devm_kmalloc(dev, size, flags): device is arg0, size arg1, GFP arg2.
+        # Only arg1 (64) is the capacity; the flags const must not be read.
+        f = mkfunc(
+            ops=[op(0, "CALL", out="v", addr="1000")],
+            calls=_calls([(0, "devm_kmalloc", [vn("vdev"), const(64), const(0x20)])]),
+        )
+        assert [a["size"] for a in find_allocations(f)] == [64]
+
+    def test_devm_kcalloc_is_count_times_size_at_shifted_args(self):
+        # devm_kcalloc(dev, count, size): product of arg1*arg2.
+        f = mkfunc(
+            ops=[op(0, "CALL", out="v", addr="1000")],
+            calls=_calls(
+                [(0, "devm_kcalloc", [vn("vdev"), const(8), const(16), const(0x20)])]
+            ),
+        )
+        assert [a["size"] for a in find_allocations(f)] == [128]
+
+    def test_krealloc_reads_size_arg1(self):
+        # krealloc(ptr, size, flags): ptr arg0, size arg1.
+        f = mkfunc(
+            ops=[op(0, "CALL", out="v", addr="1000")],
+            calls=_calls([(0, "krealloc", [vn("vptr"), const(256), const(0x20)])]),
+        )
+        assert [a["size"] for a in find_allocations(f)] == [256]
+
+    def test_vmalloc_node_reads_arg0(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", out="v", addr="1000")],
+            calls=_calls([(0, "vmalloc_node", [const(0x1000), vn("vnode")])]),
+        )
+        assert [a["size"] for a in find_allocations(f)] == [0x1000]
+
+
+class TestSinkSpecs:
+    def test_strscpy_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "strscpy", [vn("vdst"), vn("vsrc"), vn("vn")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "strscpy"
+        assert sinks[0].length_vn == "vn"
+        assert sinks[0].dest_vn == "vdst"
+
+    def test_strlcat_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "strlcat", [vn("vdst"), vn("vsrc"), vn("vn")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1 and sinks[0].length_vn == "vn"
+
 
 class TestCapacity:
     def _sink(self, f):
@@ -366,3 +421,64 @@ class TestRobustness:
         f = mkfunc(calls=[{"seq": 0, "op": "CALLIND", "callee": None, "args": []}])
         assert find_sinks(f) == []
         assert detect_in_func(f) == []
+
+
+def _func_dict(name, ops=(), blocks=(), calls=()):
+    """Raw schema-v7 dict (what Func.load reads), for on-disk corpus tests."""
+    return {
+        "schema_version": 7,
+        "function": name,
+        "entry": "00001000",
+        "ops": list(ops),
+        "varnodes": [],
+        "blocks": list(blocks),
+        "calls": list(calls),
+        "locals": [],
+        "rodata": [],
+    }
+
+
+class TestParallelDetect:
+    """detect(jobs=N) must return identical findings for any N."""
+
+    def _firing(self, name, cap, guard):
+        return _func_dict(
+            name,
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(
+                    1,
+                    "INT_LESSEQUAL",
+                    out="vc",
+                    ins=[vn("vn"), const(guard)],
+                    addr="1008",
+                ),
+                op(2, "CBRANCH", ins=[vn("vt"), vn("vc")], addr="100c"),
+                op(3, "CALL", addr="1010"),
+            ],
+            blocks=[blk(0, [], [1], [0, 1, 2]), blk(1, [0], [], [3])],
+            calls=_calls(
+                [
+                    (0, "malloc", [const(cap)]),
+                    (3, "memcpy", [vn("vp"), vn("vsrc"), vn("vn")]),
+                ]
+            ),
+        )
+
+    def _write_corpus(self, tmp_path):
+        import json
+
+        for i, (cap, guard) in enumerate([(64, 128), (16, 64), (256, 1024)]):
+            (tmp_path / f"{i:04x}_func_{i}.pcode.json").write_text(
+                json.dumps(self._firing(f"func_{i}", cap, guard))
+            )
+        # An empty function (no sinks) so a worker returns nothing to merge.
+        (tmp_path / "ffff_empty.pcode.json").write_text(json.dumps(_func_dict("empty")))
+
+    def test_serial_and_parallel_identical(self, tmp_path):
+        self._write_corpus(tmp_path)
+        serial, nf_s, ns_s = detect(tmp_path, jobs=1)
+        parallel, nf_p, ns_p = detect(tmp_path, jobs=2)
+        assert serial == parallel
+        assert (nf_s, ns_s) == (nf_p, ns_p)
+        assert len(serial) == 3  # three firing functions

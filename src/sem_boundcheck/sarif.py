@@ -1,0 +1,125 @@
+"""SARIF 2.1.0 serialization of verification results.
+
+Turns the dict returned by :func:`sem_boundcheck.verifier.verify_all` into a
+SARIF log so findings drop into code-scanning dashboards and IDEs. Confirmed
+(Z3-sat) candidates become ``error`` results; unconfirmed ones are omitted by
+default. We only have addresses, not source lines, so the sink address goes into
+a logical location and the raw candidate/z3 fields ride along in ``properties``.
+"""
+
+from . import __version__
+
+SARIF_VERSION = "2.1.0"
+SARIF_SCHEMA = (
+    "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/"
+    "Schemata/sarif-schema-2.1.0.json"
+)
+
+RULE_ID = "guard-capacity-mismatch"
+
+_RULE = {
+    "id": RULE_ID,
+    "name": "GuardCapacityMismatch",
+    "shortDescription": {
+        "text": "Bounds check permits more bytes than the destination buffer holds"
+    },
+    "fullDescription": {
+        "text": (
+            "A write sink is guarded by a bounds check whose constant exceeds the "
+            "destination buffer's allocated capacity, so a length exists that passes "
+            "the guard yet overflows the buffer."
+        )
+    },
+    "defaultConfiguration": {"level": "error"},
+}
+
+
+def _message(c):
+    z = c.get("z3", {})
+    parts = [
+        f"{c.get('function', '?')}: {c.get('sink', '?')} overflow",
+        f"capacity {c.get('alloc_hex', '?')} ({c.get('alloc_size', '?')}B)",
+        f"guard {c.get('guard_check', '?')}",
+        f"gap {z.get('gap', c.get('gap', '?'))}B",
+        f"capacity link: {c.get('alloc_call', '?')} [{c.get('capacity_confidence', '?')}]",
+    ]
+    if z.get("data_size") is not None:
+        parts.append(
+            f"example: length {z['data_size']}B passes guard, "
+            f"exceeds capacity by {z.get('overflow_bytes', '?')}B"
+        )
+    if z.get("signed_guard"):
+        parts.append("signed guard: a negative length wraps to a huge copy")
+    return " | ".join(str(p) for p in parts)
+
+
+def _result(c):
+    return {
+        "ruleId": RULE_ID,
+        "level": "error",
+        "message": {"text": _message(c)},
+        "locations": [
+            {
+                "physicalLocation": {
+                    "artifactLocation": {"uri": c.get("file", "")},
+                },
+                "logicalLocations": [
+                    {
+                        "name": c.get("function", ""),
+                        "kind": "function",
+                        "fullyQualifiedName": (
+                            f"{c.get('function', '')}@{c.get('func_addr_hex', '')}"
+                        ),
+                    }
+                ],
+            }
+        ],
+        "properties": {
+            k: c[k]
+            for k in (
+                "function",
+                "sink",
+                "sink_addr",
+                "alloc_size",
+                "alloc_hex",
+                "alloc_call",
+                "guard_const",
+                "guard_hex",
+                "guard_check",
+                "guard_line",
+                "alloc_line",
+                "gap",
+                "cmp_op",
+                "signed",
+                "inclusive",
+                "width_bits",
+                "capacity_source",
+                "capacity_confidence",
+                "func_addr_hex",
+                "z3",
+            )
+            if k in c
+        },
+    }
+
+
+def to_sarif(results):
+    """Build a SARIF 2.1.0 log dict from a ``verify_all`` results dict."""
+    confirmed = results.get("confirmed", [])
+    return {
+        "version": SARIF_VERSION,
+        "$schema": SARIF_SCHEMA,
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "sem-boundcheck",
+                        "version": __version__,
+                        "informationUri": "https://github.com/totekuh/sem-boundcheck",
+                        "rules": [_RULE],
+                    }
+                },
+                "results": [_result(c) for c in confirmed],
+            }
+        ],
+    }

@@ -47,11 +47,23 @@ sem-boundcheck ./decompiled/functions/
 # JSON output
 sem-boundcheck firmware.ko --json-output
 
+# SARIF 2.1.0 output (also written to results.sarif)
+sem-boundcheck firmware.ko --sarif
+
+# Keep only high-confidence findings with a gap of at least 16 bytes, in
+# functions whose name matches a regex
+sem-boundcheck firmware.ko --confidence high --min-gap 16 --function '^RTMP'
+
+# Parallelise detection (0 = one worker per CPU, 1 = serial)
+sem-boundcheck firmware.ko --jobs 0
+
 # Force re-decompilation (ignore cache)
 sem-boundcheck firmware.ko --force-decomp
 ```
 
-Results are written to `./results/` (or `-o DIR`): `candidates.json`, `verified.json`.
+Results are written to a self-describing directory (or `-o DIR`):
+`./<stem>-<hash12>-results/` for a binary, `./<dirname>-results/` for a pcode directory.
+Each holds `candidates.json`, `verified.json`, and `results.sarif` (when `--sarif` is used).
 
 ## Output
 

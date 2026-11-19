@@ -63,6 +63,13 @@ void *kcalloc(unsigned long count, unsigned long size, int flags)
     return bump(count * size);
 }
 
+void *devm_kmalloc(void *dev, unsigned long size, int flags)
+{
+    (void)dev;
+    (void)flags;
+    return bump(size);
+}
+
 int snprintf(char *dst, size_t n, const char *fmt, ...)
 {
     (void)fmt;
@@ -83,6 +90,14 @@ long copy_from_user(void *dst, const void *src, unsigned long n)
 {
     memcpy(dst, src, n);
     return 0;
+}
+
+long strscpy(char *dst, const char *src, size_t n)
+{
+    char *r = dst;
+    while (n--)
+        *dst++ = *src++;
+    return (long)(dst - r);
 }
 
 void alloc_buf(void **out, unsigned long size)

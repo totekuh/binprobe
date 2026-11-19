@@ -24,6 +24,8 @@ SINK_SPECS = {
     "strncpy": 2,
     "strncat": 2,
     "strlcpy": 2,
+    "strlcat": 2,
+    "strscpy": 2,
     "snprintf": 1,
     "strcpy": None,
     "strcat": None,

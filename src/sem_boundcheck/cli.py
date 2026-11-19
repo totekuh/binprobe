@@ -1,6 +1,7 @@
 """CLI entry point for sem-boundcheck."""
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -9,7 +10,28 @@ import click
 from . import __version__
 from .cache import ensure_decomp
 from .pcode import detect
+from .sarif import to_sarif
 from .verifier import verify_all
+
+
+def _apply_filters(candidates, confidence, min_gap, function):
+    """Keep candidates matching every active filter (pure, testable).
+
+    ``confidence`` matches ``capacity_confidence`` exactly, ``min_gap`` keeps
+    ``gap >= min_gap``, ``function`` is a regex searched against the function
+    name. A ``None`` filter is inactive.
+    """
+    func_re = re.compile(function) if function else None
+    out = []
+    for c in candidates:
+        if confidence and c.get("capacity_confidence") != confidence:
+            continue
+        if min_gap is not None and c.get("gap", 0) < min_gap:
+            continue
+        if func_re and not func_re.search(c.get("function", "")):
+            continue
+        out.append(c)
+    return out
 
 
 def _print_report(results):
@@ -83,8 +105,47 @@ def _results_dir(output, target, file_hash):
     is_flag=True,
     help="Force re-decompilation even if cache is valid.",
 )
+@click.option(
+    "--sarif",
+    "sarif_out",
+    is_flag=True,
+    help="Emit SARIF 2.1.0 (also written to results.sarif). Wins over --json-output.",
+)
+@click.option(
+    "--confidence",
+    type=click.Choice(["high", "low"]),
+    default=None,
+    help="Keep only candidates with this capacity confidence.",
+)
+@click.option(
+    "--min-gap",
+    type=int,
+    default=None,
+    help="Keep only candidates whose gap (bytes) is at least this.",
+)
+@click.option(
+    "--function",
+    default=None,
+    help="Keep only candidates whose function name matches this regex.",
+)
+@click.option(
+    "--jobs",
+    type=int,
+    default=0,
+    help="Parallel worker processes for detection (0 = one per CPU, 1 = serial).",
+)
 @click.version_option(version=__version__)
-def main(target, output, json_out, force_decomp):
+def main(
+    target,
+    output,
+    json_out,
+    force_decomp,
+    sarif_out,
+    confidence,
+    min_gap,
+    function,
+    jobs,
+):
     """Find allocation/guard mismatches in binary drivers.
 
     TARGET is a binary file (.ko, ELF) or a directory of ``*.pcode.json`` files.
@@ -130,10 +191,15 @@ def main(target, output, json_out, force_decomp):
 
     # Step 2: Sink-anchored data-flow detection over high-pcode
     click.echo("[*] detecting overflow candidates (pcode data-flow)...")
-    candidates, n_funcs, n_sinks = detect(decomp)
+    candidates, n_funcs, n_sinks = detect(decomp, jobs=jobs)
     click.echo(
         f"[+] {n_funcs} functions, {n_sinks} write sinks, {len(candidates)} candidates"
     )
+
+    if confidence or min_gap is not None or function:
+        candidates = _apply_filters(candidates, confidence, min_gap, function)
+        click.echo(f"[*] {len(candidates)} candidates after filter")
+
     for c in candidates:
         click.echo(
             f"    {c['function']}: capacity={c['alloc_hex']} guard={c['guard_hex']} gap={c['gap']}B"
@@ -156,8 +222,15 @@ def main(target, output, json_out, force_decomp):
     with open(verified_path, "w") as f:
         json.dump(results, f, indent=2)
 
+    if sarif_out:
+        sarif = to_sarif(results)
+        with open(results_dir / "results.sarif", "w") as f:
+            json.dump(sarif, f, indent=2)
+
     # Report
-    if json_out:
+    if sarif_out:
+        click.echo(json.dumps(sarif, indent=2, default=str))
+    elif json_out:
         click.echo(json.dumps(results, indent=2, default=str))
     else:
         _print_report(results)

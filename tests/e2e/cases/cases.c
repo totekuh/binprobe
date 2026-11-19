@@ -137,6 +137,27 @@ long pos_strncpy_cap16(unsigned int n, const char *src)
     return p[0];
 }
 
+/* devm_kmalloc(dev, size, flags): the size is arg1, with the struct device at
+ * arg0 and GFP flags at arg2. The arg-aware spec must read 64 from arg1 — not
+ * the device pointer or the flags constant. The _cap64 assertion fails if the
+ * wrong argument is read. Guard permits 128. */
+long pos_devm_kmalloc_cap64(void *dev, unsigned int n, const char *src)
+{
+    char *p = devm_kmalloc(dev, 64, 0xcc0);
+    if (n <= 128)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* strscpy into a 16B buffer, guard permits 64 — a newly covered sink. */
+long pos_strscpy_cap16(unsigned int n, const char *src)
+{
+    char *p = malloc(16);
+    if (n <= 64)
+        strscpy(p, src, n);
+    return p[0];
+}
+
 /* --- negatives: no overflow ---------------------------------------------- */
 
 /* Guard equals capacity. */

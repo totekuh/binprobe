@@ -49,17 +49,26 @@ ALLOC_SPECS = {
     "kvzalloc": {"size": 0},
     "vmalloc": {"size": 0},
     "vzalloc": {"size": 0},
+    "vmalloc_node": {"size": 0},
     "malloc": {"size": 0},
     "__alloc_skb": {"size": 0},
     "alloc_skb": {"size": 0},
     "dev_alloc_skb": {"size": 0},
     "kcalloc": {"count": 0, "size": 1},
     "kmalloc_array": {"count": 0, "size": 1},
+    "kvcalloc": {"count": 0, "size": 1},
     "calloc": {"count": 0, "size": 1},
     "realloc": {"size": 1},
+    "krealloc": {"size": 1},
     "kmemdup": {"size": 1},
     "memalign": {"size": 1},
     "posix_memalign": {"size": 2},
+    # devm_* managed allocators take the struct device as arg0, shifting the
+    # size (and count) arguments right by one versus their plain counterparts.
+    "devm_kmalloc": {"size": 1},
+    "devm_kzalloc": {"size": 1},
+    "devm_kcalloc": {"count": 1, "size": 2},
+    "devm_kmalloc_array": {"count": 1, "size": 2},
 }
 
 # Allocators whose size argument is an order/page count, not a byte size.

@@ -1,0 +1,106 @@
+"""Unit tests for CLI candidate filtering and SARIF serialization.
+
+Pure-python: no Ghidra, Docker or binary. The filter helper and the SARIF
+builder both operate on plain dicts, so they are exercised directly.
+"""
+
+from sem_boundcheck.cli import _apply_filters
+from sem_boundcheck.sarif import RULE_ID, to_sarif
+
+
+def _cand(function="f", confidence="high", gap=10):
+    return {
+        "function": function,
+        "capacity_confidence": confidence,
+        "gap": gap,
+        "file": "x.pcode.json",
+        "sink": "memcpy",
+        "alloc_hex": "0x40",
+        "alloc_size": 64,
+        "guard_check": "INT_LESSEQUAL bound 0x80 <= capacity 0x40",
+        "guard_hex": "0x80",
+        "guard_const": 128,
+        "alloc_call": "malloc(64) [direct]",
+        "func_addr_hex": "0x1000",
+    }
+
+
+class TestApplyFilters:
+    def test_no_filters_keeps_all(self):
+        cands = [_cand("a"), _cand("b")]
+        assert _apply_filters(cands, None, None, None) == cands
+
+    def test_confidence_filter(self):
+        cands = [_cand("a", "high"), _cand("b", "low")]
+        out = _apply_filters(cands, "high", None, None)
+        assert [c["function"] for c in out] == ["a"]
+
+    def test_min_gap_filter(self):
+        cands = [_cand("a", gap=5), _cand("b", gap=50)]
+        out = _apply_filters(cands, None, 10, None)
+        assert [c["function"] for c in out] == ["b"]
+
+    def test_function_regex_filter(self):
+        cands = [_cand("RTMPCopy"), _cand("other"), _cand("RTMPParse")]
+        out = _apply_filters(cands, None, None, "^RTMP")
+        assert [c["function"] for c in out] == ["RTMPCopy", "RTMPParse"]
+
+    def test_filters_combine(self):
+        cands = [
+            _cand("RTMPa", "high", 50),
+            _cand("RTMPb", "low", 50),
+            _cand("RTMPc", "high", 5),
+            _cand("other", "high", 50),
+        ]
+        out = _apply_filters(cands, "high", 10, "^RTMP")
+        assert [c["function"] for c in out] == ["RTMPa"]
+
+
+class TestToSarif:
+    def _results(self):
+        c = _cand("vuln")
+        c["z3"] = {
+            "status": "sat",
+            "gap": 64,
+            "data_size": 2080,
+            "overflow_bytes": 32,
+            "width_bits": 32,
+            "signed_guard": False,
+        }
+        return {
+            "confirmed": [c],
+            "unconfirmed": [],
+            "summary": {
+                "total_candidates": 1,
+                "confirmed_overflows": 1,
+                "unconfirmed": 0,
+            },
+        }
+
+    def test_top_level_shape(self):
+        s = to_sarif(self._results())
+        assert s["version"] == "2.1.0"
+        assert "$schema" in s
+        assert len(s["runs"]) == 1
+        driver = s["runs"][0]["tool"]["driver"]
+        assert driver["name"] == "sem-boundcheck"
+        assert driver["rules"][0]["id"] == RULE_ID
+
+    def test_one_result_per_confirmed(self):
+        s = to_sarif(self._results())
+        results = s["runs"][0]["results"]
+        assert len(results) == 1
+        r = results[0]
+        assert r["ruleId"] == RULE_ID
+        assert r["level"] == "error"
+        assert "vuln" in r["message"]["text"]
+        loc = r["locations"][0]
+        assert loc["physicalLocation"]["artifactLocation"]["uri"] == "x.pcode.json"
+        assert loc["logicalLocations"][0]["name"] == "vuln"
+        assert r["properties"]["z3"]["data_size"] == 2080
+
+    def test_unconfirmed_are_omitted(self):
+        res = self._results()
+        res["unconfirmed"] = [_cand("maybe")]
+        s = to_sarif(res)
+        assert len(s["runs"][0]["results"]) == 1

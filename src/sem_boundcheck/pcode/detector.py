@@ -249,10 +249,28 @@ def _dedup_sort(candidates):
     return out
 
 
-def detect(decomp_dir):
+def _detect_file(pf):
+    """Analyse one ``*.pcode.json``. Module-level so it pickles to workers.
+
+    Returns ``(ok, n_sinks, candidates)``; ``ok`` is False for a file that could
+    not be loaded (the same failures the serial loop silently skips).
+    """
+    try:
+        func = Func.load(pf)
+    except (ValueError, KeyError, OSError):
+        return (False, 0, [])
+    return (True, len(find_sinks(func)), detect_in_func(func))
+
+
+def detect(decomp_dir, jobs=1):
     """Scan every ``*.pcode.json`` under ``decomp_dir``.
 
     Returns ``(candidates, n_funcs, n_sinks)``.
+
+    ``jobs`` controls parallelism across files: 1 (default) runs serially; any
+    other value fans the per-file work out over a process pool (``None``/0 ->
+    one worker per CPU). Each file is independent and the final ``_dedup_sort``
+    is order-independent, so the result is identical for any ``jobs``.
     """
     decomp_dir = Path(decomp_dir)
     pcode_files = sorted(decomp_dir.rglob("*.pcode.json"))
@@ -260,13 +278,20 @@ def detect(decomp_dir):
     candidates = []
     n_funcs = 0
     n_sinks = 0
-    for pf in pcode_files:
-        try:
-            func = Func.load(pf)
-        except (ValueError, KeyError, OSError):
+
+    if jobs == 1:
+        results = (_detect_file(pf) for pf in pcode_files)
+    else:
+        from concurrent.futures import ProcessPoolExecutor
+
+        with ProcessPoolExecutor(max_workers=jobs or None) as pool:
+            results = list(pool.map(_detect_file, pcode_files))
+
+    for ok, file_sinks, file_cands in results:
+        if not ok:
             continue
         n_funcs += 1
-        n_sinks += len(find_sinks(func))
-        candidates.extend(detect_in_func(func))
+        n_sinks += file_sinks
+        candidates.extend(file_cands)
 
     return _dedup_sort(candidates), n_funcs, n_sinks

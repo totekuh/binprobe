@@ -21,10 +21,12 @@ int posix_memalign(void **out, size_t align, size_t size);
 
 void *kmalloc(unsigned long size, int flags);
 void *kcalloc(unsigned long count, unsigned long size, int flags);
+void *devm_kmalloc(void *dev, unsigned long size, int flags); /* device at arg0 */
 long copy_from_user(void *dst, const void *src, unsigned long n);
 void alloc_buf(void **out, unsigned long size); /* void-returning out-param allocator */
 
 int snprintf(char *dst, size_t n, const char *fmt, ...);
 char *strncpy(char *dst, const char *src, size_t n);
+long strscpy(char *dst, const char *src, size_t n);
 
 #endif
