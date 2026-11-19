@@ -14,6 +14,12 @@
  * generic out-param helper alloc_buf) — nothing is driver-specific. */
 #include "sink.h"
 
+/* A struct whose single pointer field holds an allocated buffer. Used by the
+ * field-matched capacity case below. */
+struct Sfm {
+    char *buf;
+};
+
 /* --- positives: guard admits more than the buffer holds ------------------ */
 
 /* malloc(64), guard permits ~128 -> heap overflow. Direct return->dest link. */
@@ -88,6 +94,49 @@ long pos_copy_from_user_cap16(unsigned int n, const void *u)
     return p[0];
 }
 
+/* Field-matched capacity (the reference-bug shape): the copy destination is
+ * loaded from a struct field, and the allocation that fills that field is
+ * textually *after* the sink. The buffer therefore cannot share the alloc's SSA
+ * return value (that would fire the direct tier), so the link is made purely by
+ * field identity — store-into-field intersected with load-from-field, which is
+ * order-independent. Capacity 64, guard permits 256. */
+long pos_field_matched_cap64(struct Sfm *s, const void *src, unsigned int n)
+{
+    if (n <= 0x100)
+        memcpy(s->buf, src, n);
+    s->buf = kmalloc(64, 0xcc0);
+    return s->buf[0];
+}
+
+/* kcalloc(count=8, size=16): capacity is the product (128). Both operands are
+ * constant, so the count*size path recovers 128. Guard permits 256. */
+long pos_kcalloc_cap128(unsigned int n, const char *src)
+{
+    char *p = kcalloc(8, 16, 0);
+    if (n <= 256)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* snprintf: the bounding length is arg1 (the size), not arg2 — exercises a
+ * non-2 length index. Buffer holds 16, guard permits 64. */
+long pos_snprintf_cap16(unsigned int sz, const char *src)
+{
+    char *p = malloc(16);
+    if (sz <= 64)
+        snprintf(p, sz, "%s", src);
+    return p[0];
+}
+
+/* strncpy into a 16B buffer, guard permits 64. */
+long pos_strncpy_cap16(unsigned int n, const char *src)
+{
+    char *p = malloc(16);
+    if (n <= 64)
+        strncpy(p, src, n);
+    return p[0];
+}
+
 /* --- negatives: no overflow ---------------------------------------------- */
 
 /* Guard equals capacity. */
@@ -133,4 +182,35 @@ long neg_stack_ok(unsigned int n, const char *src)
     if (n <= 128)
         memcpy(buf, src, n);
     return buf[0];
+}
+
+/* False link: the guard bounds `other`, but the copied length is `n`. The two
+ * backward slices share no varnode, so the guard does not bound this length and
+ * no candidate is emitted. Guards against the shared-varnode link over-firing. */
+long neg_false_link(const char *src, unsigned int n, unsigned int other)
+{
+    char buf[64];
+    if (other <= 0x1000)
+        memcpy(buf, src, n);
+    return buf[0];
+}
+
+/* kcalloc(8, 16) = 128, guard equals capacity: max admitted length == 128 is a
+ * safe fit (exercises count*size feeding the exclusive-bound gate). */
+long neg_kcalloc_exact(unsigned int n, const char *src)
+{
+    char *p = kcalloc(8, 16, 0);
+    if (n <= 128)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* kcalloc with a variable count: the count is not constant, so no capacity is
+ * recovered (both count and size must be constant) and nothing is flagged. */
+long neg_kcalloc_var(unsigned int n, const char *src)
+{
+    char *p = kcalloc(n, 16, 0);
+    if (n <= 256)
+        memcpy(p, src, n);
+    return p[0];
 }

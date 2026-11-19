@@ -58,6 +58,11 @@ EXPECT = {
         "link": "out-param",
     },
     "pos_malloc_memcpy_cap64": {"confidence": "high"},
+    "pos_field_matched_cap64": {
+        "source": "heap",
+        "confidence": "high",
+        "link": "@field",
+    },
 }
 
 

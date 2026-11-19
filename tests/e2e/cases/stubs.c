@@ -57,6 +57,28 @@ void *kmalloc(unsigned long size, int flags)
     return bump(size);
 }
 
+void *kcalloc(unsigned long count, unsigned long size, int flags)
+{
+    (void)flags;
+    return bump(count * size);
+}
+
+int snprintf(char *dst, size_t n, const char *fmt, ...)
+{
+    (void)fmt;
+    if (n)
+        dst[0] = 0;
+    return 0;
+}
+
+char *strncpy(char *dst, const char *src, size_t n)
+{
+    char *r = dst;
+    while (n--)
+        *dst++ = *src++;
+    return r;
+}
+
 long copy_from_user(void *dst, const void *src, unsigned long n)
 {
     memcpy(dst, src, n);

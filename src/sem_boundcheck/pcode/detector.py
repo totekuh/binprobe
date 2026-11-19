@@ -122,6 +122,44 @@ def detect_in_func(func):
     )
 
     dom = Dominators(func)
+
+    # Per-function backward-slice cache. A slice is a pure function of its start
+    # varnode(s), so guard-condition and compare-operand slices — which depend
+    # only on the branch, not the sink — are computed once and reused across
+    # every sink instead of being recomputed S times.
+    slice_cache = {}
+
+    def sliced(start):
+        key = start if isinstance(start, str) else tuple(start)
+        cached = slice_cache.get(key)
+        if cached is None:
+            cached, _ = backward_slice(func, start)
+            slice_cache[key] = cached
+        return cached
+
+    # Precompute, once per function and in ``func.ops`` order (the order that
+    # governs which candidate wins and how many a sink yields), each CBRANCH's
+    # block and the compares it branches on paired with their operand slices.
+    branch_guards = []
+    for op in func.ops:
+        if op.get("op") != "CBRANCH":
+            continue
+        cbr_block = func.block_of_seq.get(op["seq"])
+        if cbr_block is None:
+            continue
+        inputs = op.get("inputs", [])
+        if len(inputs) < 2:
+            continue
+        cond_vn = input_vn(inputs[1])
+        if cond_vn is None:
+            continue
+        guard_vns = sliced(cond_vn)
+        compares = [
+            (cmp_op, sliced([input_vn(i) for i in cmp_op.get("inputs", [])]))
+            for cmp_op in _compare_ops_in(func, guard_vns)
+        ]
+        branch_guards.append((cbr_block, compares))
+
     out = []
 
     for sink in sinks:
@@ -129,30 +167,17 @@ def detect_in_func(func):
         if capacity is None:
             continue
 
-        len_vns, _ = backward_slice(func, sink.length_vn)
+        len_vns = sliced(sink.length_vn)
         sink_block = func.block_of_seq.get(sink.seq)
         if sink_block is None:
             continue
 
-        for op in func.ops:
-            if op.get("op") != "CBRANCH":
+        for cbr_block, compares in branch_guards:
+            if not dom.dominates(cbr_block, sink_block):
                 continue
-            cbr_block = func.block_of_seq.get(op["seq"])
-            if cbr_block is None or not dom.dominates(cbr_block, sink_block):
-                continue
-            inputs = op.get("inputs", [])
-            if len(inputs) < 2:
-                continue
-            cond_vn = input_vn(inputs[1])
-            if cond_vn is None:
-                continue
-
-            guard_vns, _ = backward_slice(func, cond_vn)
             # Pick the compare that actually bounds this length (shared varnode).
             chosen = None
-            for cmp_op in _compare_ops_in(func, guard_vns):
-                operand_vns = [input_vn(i) for i in cmp_op.get("inputs", [])]
-                operand_slice, _ = backward_slice(func, operand_vns)
+            for cmp_op, operand_slice in compares:
                 if operand_slice & len_vns:
                     chosen = cmp_op
                     break
