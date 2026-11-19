@@ -51,7 +51,9 @@ sem-boundcheck firmware.ko --json-output
 sem-boundcheck firmware.ko --force-decomp
 ```
 
-Results are written to `./results/` (or `-o DIR`): `candidates.json`, `verified.json`.
+Results are written to a self-describing directory (or `-o DIR`):
+`./<stem>-<hash12>-results/` for a binary, `./<dirname>-results/` for a pcode directory.
+Each holds `candidates.json` and `verified.json`.
 
 ## Output
 
