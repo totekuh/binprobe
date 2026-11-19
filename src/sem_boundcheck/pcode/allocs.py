@@ -16,7 +16,7 @@ contains ``alloc``, plus a set of well-known kernel/libc allocator names.
 """
 
 from .dataflow import backward_slice
-from .model import input_vn, op_output_vn
+from .model import input_const, input_vn, op_output_vn
 from .pointers import dest_fields, resolve_pointer
 
 # Well-known allocator names (kernel + libc). The generic ``"alloc" in name``
@@ -119,9 +119,24 @@ def _alloc_size(callee, args):
         size = _const_at(args, spec["size"])
         return size if _plausible_size(size) else None
 
-    consts = [a["const"] for a in args if "const" in a]
-    consts = [c for c in consts if MIN_SIZE <= c <= MAX_SIZE]
-    return max(consts) if consts else None
+    # Unknown wrapper: the argument order is not known, so the size can only be
+    # the lone plausible-size constant (e.g. a driver's own ``*_Allocate*(ptr,
+    # 2048)``). More than one plausible constant is ambiguous -> refuse. A
+    # constant beside a VARIABLE argument is accepted here (the variable is often
+    # a context pointer), but the caller (:func:`recover_capacity`) rejects it
+    # when the copied length derives from that variable — the tell-tale sign the
+    # constant is really a flag and the variable is the true size.
+    return _lone_const_size(args)
+
+
+def _lone_const_size(args):
+    """The single plausible-size constant among ``args``, or None if not unique."""
+    plausible = [
+        c
+        for c in (a.get("const") for a in args)
+        if c is not None and MIN_SIZE <= c <= MAX_SIZE
+    ]
+    return plausible[0] if len(plausible) == 1 else None
 
 
 def find_allocations(func):
@@ -138,10 +153,16 @@ def find_allocations(func):
         callee = call.get("callee") or ""
         if not _is_allocator(callee):
             continue
-        size = _alloc_size(callee, call.get("args", []))
+        args = call.get("args", [])
+        size = _alloc_size(callee, args)
+        op = func.op(call["seq"])
+        if size is None and callee not in ALLOC_SPECS and op_output_vn(op) is None:
+            # Out-param allocator (void/no return): the buffer comes back through
+            # a pointer argument, so a variable pointer arg is expected and the
+            # lone plausible constant is the size.
+            size = _lone_const_size(args)
         if size is None:
             continue
-        op = func.op(call["seq"])
         out.append(
             {
                 "seq": call["seq"],
@@ -149,6 +170,15 @@ def find_allocations(func):
                 "size": size,
                 "addr": op.get("addr"),
                 "has_output": op_output_vn(op) is not None,
+                # Unknown wrappers carry a constant size whose meaning is not
+                # certain; their variable args let the caller detect a flag
+                # masquerading as the size (see ``recover_capacity``).
+                "unknown": callee not in ALLOC_SPECS,
+                "var_arg_vns": [
+                    input_vn(a)
+                    for a in args
+                    if "const" not in a and input_vn(a) is not None
+                ],
             }
         )
     return out
@@ -226,6 +256,47 @@ def _outparam_capacity(func, allocs, dest_slice):
     return best
 
 
+_PTR_TRANSPARENT = {"CAST", "COPY", "INT_ZEXT", "INT_SEXT", "SUBPIECE", "MULTIEQUAL"}
+_PTR_ADDSUB = {"INT_ADD", "PTRADD", "INT_SUB", "PTRSUB"}
+
+
+def _base_varnode(func, vn, _depth=0):
+    """Root varnode a pointer is based on (folding transparent + add/sub), or None.
+
+    Mirrors :func:`pointers.resolve_pointer` but yields the base *varnode* so its
+    storage kind can be inspected. Returns None when the base is produced by a
+    LOAD/CALL/etc (no simple backing varnode).
+    """
+    if vn is None or _depth > 64:
+        return None
+    op = func.def_op(vn)
+    if op is None:
+        return vn  # root: parameter / global / stack slot, no in-function def
+    oc = op.get("op")
+    inputs = op.get("inputs", [])
+    if oc in _PTR_TRANSPARENT and inputs:
+        return _base_varnode(func, input_vn(inputs[0]), _depth + 1)
+    if oc in _PTR_ADDSUB:
+        vns = [input_vn(i) for i in inputs]
+        consts = [input_const(i) for i in inputs]
+        if len(inputs) >= 2 and vns[0] is not None and consts[1] is not None:
+            return _base_varnode(func, vns[0], _depth + 1)
+        if len(inputs) >= 2 and vns[1] is not None and consts[0] is not None:
+            return _base_varnode(func, vns[1], _depth + 1)
+        if vns and vns[0] is not None:
+            return _base_varnode(func, vns[0], _depth + 1)
+    return None
+
+
+def _is_stack_dest(func, dest_vn):
+    """True only if the destination buffer is based on a stack slot."""
+    base = _base_varnode(func, dest_vn)
+    if base is None:
+        return False
+    storage = (func.varnodes.get(base, {}).get("storage")) or {}
+    return storage.get("kind") == "stack"
+
+
 def _stack_capacity(func):
     """Largest recovered stack-local extent, or None."""
     best = None
@@ -247,6 +318,27 @@ def recover_capacity(func, sink):
     or the allocation is stored into a struct field the destination is loaded from.
     """
     allocs = find_allocations(func)
+
+    # Drop any unknown-wrapper allocation whose constant size is untrustworthy:
+    # the copied length derives from one of the wrapper's VARIABLE arguments,
+    # which means that variable is the real buffer size and the lone constant is
+    # a flag (e.g. ``p = acme(n, GFP); memcpy(p, src, n)``). Known allocators and
+    # wrappers with only constant args are unaffected. Applied before every tier
+    # so the flag can never surface as a capacity, not even as a low-confidence
+    # single-allocation fallback.
+    if sink.length_vn is not None:
+        suspect = [a for a in allocs if a["unknown"] and a["var_arg_vns"]]
+        if suspect:
+            len_slice, _ = backward_slice(func, sink.length_vn)
+            allocs = [
+                a
+                for a in allocs
+                if not (
+                    a["unknown"]
+                    and a["var_arg_vns"]
+                    and any(v in len_slice for v in a["var_arg_vns"])
+                )
+            ]
 
     # 1. Direct: the destination buffer derives from an allocation's return value
     #    (``p = alloc(n); memcpy(p, ...)``) — the strongest link.
@@ -283,12 +375,13 @@ def recover_capacity(func, sink):
         detail = f"{a['callee']}({a['size']}) [min of {len(allocs)}, unlinked]"
         return a["size"], "heap", "low", detail
 
-    # 3. Stack — a loose fallback (largest recovered local). Never applied to a
-    #    destination that is a heap pointer returned by a call: that buffer's
-    #    capacity is the allocation, not an unrelated stack local (this otherwise
-    #    invents a bogus capacity for ``p = kmalloc(n); memset(p, 0, m)``).
-    dest_base = resolve_pointer(func, sink.dest_vn)[0] if sink.dest_vn else None
-    if dest_base is None or not dest_base.startswith("CALL@"):
+    # 3. Stack — a loose fallback (largest recovered local), applied ONLY when
+    #    the destination is actually based on a stack slot. A param/global/heap
+    #    destination with an unrelated scratch local must not borrow that local's
+    #    size as capacity (that invents a bogus overflow for
+    #    ``void f(char *buf){ char tmp[64]; memcpy(buf, ...); }`` and for
+    #    ``p = kmalloc(n); memset(p, 0, m)``).
+    if sink.dest_vn is not None and _is_stack_dest(func, sink.dest_vn):
         stack = _stack_capacity(func)
         if stack is not None:
             return stack, "stack", "low", f"stack extent {stack}"

@@ -24,8 +24,11 @@ FIELD = ("param_1/a0:4", 0xE018)  # a struct field at param_1 + 0xe018
 # --- builders ------------------------------------------------------------- #
 
 
-def vn(v):
-    return {"vn": v}
+def vn(v, size=None):
+    d = {"vn": v}
+    if size is not None:
+        d["size"] = size
+    return d
 
 
 def const(c, size=4):
@@ -41,8 +44,13 @@ def op(seq, opc, out=None, ins=(), addr=None):
     return d
 
 
-def blk(bid, pred, succ, ops):
-    return {"block": bid, "pred": pred, "succ": succ, "ops": ops}
+def blk(bid, pred, succ, ops, start=None):
+    # succ is ordered [false_edge, true_edge] (Ghidra's out-edge convention: out
+    # 0 is the condition-false successor, out 1 the condition-true successor).
+    b = {"block": bid, "pred": pred, "succ": succ, "ops": ops}
+    if start is not None:
+        b["start"] = start
+    return b
 
 
 def mkfunc(ops=(), blocks=(), calls=(), locals=(), varnodes=()):
@@ -236,6 +244,39 @@ class TestAllocSize:
         )
         assert [a["size"] for a in find_allocations(f)] == [0x1000]
 
+    def test_unknown_wrapper_lone_const_recorded_with_variable_arg(self):
+        # acme_alloc(ptr /*var*/, 2048): the lone plausible constant is taken as
+        # the size even though a variable argument (often a context pointer) is
+        # present. Whether that constant is trustworthy is decided later, in
+        # recover_capacity (see TestCapacity), not here.
+        f = mkfunc(
+            ops=[op(0, "CALL", out="v", addr="1000")],
+            calls=_calls([(0, "acme_alloc", [vn("vptr"), const(0x800)])]),
+        )
+        allocs = find_allocations(f)
+        assert [a["size"] for a in allocs] == [0x800]
+        assert allocs[0]["unknown"] is True
+        assert allocs[0]["var_arg_vns"] == ["vptr"]
+
+    def test_unknown_wrapper_two_plausible_constants_is_refused(self):
+        # Two plausible constants, no argument order known: ambiguous -> refuse.
+        f = mkfunc(
+            ops=[op(0, "CALL", out="v", addr="1000")],
+            calls=_calls([(0, "acme_alloc", [const(0x800), const(0x1000)])]),
+        )
+        assert find_allocations(f) == []
+
+    def test_outparam_wrapper_keeps_lone_const_size(self):
+        # alloc_buf(&p, 64): void return, the pointer arg is variable and the
+        # lone constant is the size — recovered despite the variable argument.
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],  # no output: out-param allocator
+            calls=_calls([(0, "alloc_buf", [vn("voutp"), const(64)])]),
+        )
+        allocs = find_allocations(f)
+        assert [a["size"] for a in allocs] == [64]
+        assert allocs[0]["has_output"] is False
+
 
 class TestSinkSpecs:
     def test_strscpy_is_a_sink_with_length_at_arg2(self):
@@ -256,6 +297,18 @@ class TestSinkSpecs:
         )
         sinks = find_sinks(f)
         assert len(sinks) == 1 and sinks[0].length_vn == "vn"
+
+    def test_copy_to_user_dest_is_kernel_source_arg1(self):
+        # copy_to_user(user, kernel, n): dest buffer is the kernel source (arg1),
+        # not the user pointer (arg0).
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "copy_to_user", [vn("vuser"), vn("vkern"), vn("vn")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].dest_vn == "vkern"
+        assert sinks[0].length_vn == "vn"
 
 
 class TestCapacity:
@@ -342,6 +395,60 @@ class TestCapacity:
         )
         assert recover_capacity(f, self._sink(f)) == (None, None, None, None)
 
+    def test_unknown_wrapper_const_rejected_when_length_is_alloc_var(self):
+        # p = acme_alloc(n, 0x20); memcpy(p, src, n): the copied length n is the
+        # wrapper's variable argument, so the constant 0x20 is a flag, not the
+        # capacity (the real buffer is n bytes). No capacity may be recovered.
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "CALL", addr="1010"),
+            ],
+            calls=_calls(
+                [
+                    (0, "acme_alloc", [vn("vn"), const(0x20)]),
+                    (1, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        assert recover_capacity(f, self._sink(f)) == (None, None, None, None)
+
+    def test_unknown_wrapper_const_kept_when_length_is_unrelated(self):
+        # p = acme_alloc(ctx, 64); memcpy(p, src, n): the variable arg is an
+        # unrelated context pointer, so the constant 64 IS the capacity.
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "CALL", addr="1010"),
+            ],
+            calls=_calls(
+                [
+                    (0, "acme_alloc", [vn("vctx"), const(64)]),
+                    (1, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        cap, src, conf, _ = recover_capacity(f, self._sink(f))
+        assert (cap, src, conf) == (64, "heap", "high")
+
+    def test_stack_not_applied_to_param_dest_with_scratch_local(self):
+        # void f(char *buf){ char tmp[64]; memcpy(buf, ...); } — buf is a caller
+        # buffer (param), tmp is unrelated. The scratch local's size must NOT be
+        # borrowed as buf's capacity.
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="3010")],
+            calls=_calls([(0, "memcpy", [vn("vbuf"), vn("vsrc"), vn("vn")])]),
+            locals=[{"size": 64}],
+            varnodes=[
+                {
+                    "vn": "vbuf",
+                    "highvar": "param_1",
+                    "storage": {"description": "a0:4", "kind": "register"},
+                }
+            ],
+        )
+        assert recover_capacity(f, self._sink(f)) == (None, None, None, None)
+
     def test_stack_applied_to_stack_dest(self):
         f = mkfunc(
             ops=[op(0, "CALL", addr="3010")],
@@ -369,11 +476,16 @@ class TestGuardConst:
                 op(2, "CBRANCH", ins=[vn("vt"), vn("vc")], addr="100c"),
                 op(3, "CALL", addr="1010"),
             ],
-            blocks=[blk(0, [], [1], [0, 1, 2]), blk(1, [0], [], [3])],
+            # succ = [false_edge, true_edge]; the sink runs on the true edge.
+            blocks=[
+                blk(0, [], [2, 1], [0, 1, 2]),
+                blk(1, [0], [], [3]),  # true edge: memcpy
+                blk(2, [0], [], []),  # false edge: merge
+            ],
             calls=_calls(
                 [
                     (0, alloc, [const(cap)]),
-                    (3, "memcpy", [vn("vp"), vn("vsrc"), vn("vn")]),
+                    (3, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
                 ]
             ),
         )
@@ -403,7 +515,11 @@ class TestGuardConst:
                 op(3, "CBRANCH", ins=[vn("vt"), vn("vc")], addr="100c"),
                 op(4, "CALL", addr="1010"),
             ],
-            blocks=[blk(0, [], [1], [0, 1, 2, 3]), blk(1, [0], [], [4])],
+            blocks=[
+                blk(0, [], [2, 1], [0, 1, 2, 3]),
+                blk(1, [0], [], [4]),  # true edge
+                blk(2, [0], [], []),  # false edge
+            ],
             calls=_calls(
                 [
                     (0, "malloc", [const(64)]),
@@ -412,6 +528,102 @@ class TestGuardConst:
             ),
         )
         # INT_EQUAL is not a bound compare, and 0xfd884 entered via COPY anyway.
+        assert detect_in_func(f) == []
+
+
+class TestGuardPolarity:
+    def test_lower_bound_guard_does_not_fire(self):
+        # if (n >= 16) memcpy(p, src, n)  with capacity 8.  A minimum check is
+        # not an upper bound on the length, so no overflow may be reported.
+        # n >= 16  ==  16 <= n  == INT_LESSEQUAL(16, n): length is operand 1.
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(
+                    1, "INT_LESSEQUAL", out="vc", ins=[const(16), vn("vn")], addr="1008"
+                ),
+                op(2, "CBRANCH", ins=[vn("vt"), vn("vc")], addr="100c"),
+                op(3, "CALL", addr="1010"),
+            ],
+            # sink on the true edge (succ[1]); the guard is a lower bound.
+            blocks=[
+                blk(0, [], [2, 1], [0, 1, 2]),
+                blk(1, [0], [], [3]),  # true edge: memcpy
+                blk(2, [0], [], []),  # false edge: merge
+            ],
+            calls=_calls(
+                [
+                    (0, "malloc", [const(8)]),
+                    (3, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        assert detect_in_func(f) == []
+
+    def test_guard_on_false_branch_fires_with_correct_max(self):
+        # if (n > 64) return; memcpy(p, src, n)  with capacity 16.  The sink runs
+        # on the FALSE edge, where n <= 64 — an upper bound.  n > 64 == 64 < n ==
+        # INT_LESS(64, n): length is operand 1, sink on cmp-false.
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "INT_LESS", out="vc", ins=[const(64), vn("vn")], addr="1008"),
+                op(2, "CBRANCH", ins=[vn("vt"), vn("vc")], addr="100c"),
+                op(3, "COPY", out="vr", ins=[const(0)], addr="1010"),  # return path
+                op(4, "CALL", addr="1020"),  # sink
+            ],
+            # succ = [false_edge, true_edge]: sink (n <= 64) on false, return on true.
+            blocks=[
+                blk(0, [], [2, 1], [0, 1, 2]),
+                blk(1, [0], [], [3]),  # true edge (n > 64): return
+                blk(2, [0], [], [4]),  # false edge (n <= 64): sink
+            ],
+            calls=_calls(
+                [
+                    (0, "malloc", [const(16)]),
+                    (4, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        cands = detect_in_func(f)
+        assert len(cands) == 1
+        c = cands[0]
+        assert c["guard_const"] == 64
+        assert c["gap"] == 48  # 64 admitted - 16 capacity
+        assert c["cmp_op"] == "INT_LESS"
+        assert c["inclusive"] is True  # NOT(64 < n) == n <= 64
+
+    def test_addend_on_length_side_is_not_harvested_as_bound(self):
+        # if (n + 0x100 <= cap_field) memcpy(p, src, n): the 0x100 is an addend on
+        # the LENGTH side, and the bound side is an opaque LOAD with no constant.
+        # No bound can be read, so nothing fires (the addend is never the bound).
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "INT_ADD", out="vsum", ins=[vn("vn"), const(0x100)], addr="1004"),
+                op(2, "LOAD", out="vcap", ins=[const(0), vn("vcapptr")], addr="1008"),
+                op(
+                    3,
+                    "INT_LESSEQUAL",
+                    out="vc",
+                    ins=[vn("vsum"), vn("vcap")],
+                    addr="100a",
+                ),
+                op(4, "CBRANCH", ins=[vn("vt"), vn("vc")], addr="100c"),
+                op(5, "CALL", addr="1010"),
+            ],
+            blocks=[
+                blk(0, [], [2, 1], [0, 1, 2, 3, 4]),
+                blk(1, [0], [], [5]),  # true edge: memcpy
+                blk(2, [0], [], []),  # false edge: merge
+            ],
+            calls=_calls(
+                [
+                    (0, "malloc", [const(64)]),
+                    (5, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
         assert detect_in_func(f) == []
 
 
@@ -456,11 +668,15 @@ class TestParallelDetect:
                 op(2, "CBRANCH", ins=[vn("vt"), vn("vc")], addr="100c"),
                 op(3, "CALL", addr="1010"),
             ],
-            blocks=[blk(0, [], [1], [0, 1, 2]), blk(1, [0], [], [3])],
+            blocks=[
+                blk(0, [], [2, 1], [0, 1, 2]),
+                blk(1, [0], [], [3]),  # true edge: memcpy
+                blk(2, [0], [], []),  # false edge: merge
+            ],
             calls=_calls(
                 [
                     (0, "malloc", [const(cap)]),
-                    (3, "memcpy", [vn("vp"), vn("vsrc"), vn("vn")]),
+                    (3, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
                 ]
             ),
         )

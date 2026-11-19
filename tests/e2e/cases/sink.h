@@ -23,7 +23,13 @@ void *kmalloc(unsigned long size, int flags);
 void *kcalloc(unsigned long count, unsigned long size, int flags);
 void *devm_kmalloc(void *dev, unsigned long size, int flags); /* device at arg0 */
 long copy_from_user(void *dst, const void *src, unsigned long n);
+long copy_to_user(void *dst, const void *src, unsigned long n); /* dst is USER space */
 void alloc_buf(void **out, unsigned long size); /* void-returning out-param allocator */
+
+/* Unknown (non-libc) allocator wrappers: matched only by the generic "alloc"
+ * name heuristic, with no known argument order. */
+void *acme_alloc(unsigned long size);            /* single size argument */
+void *acme_alloc2(unsigned long size, int flags); /* size + flags */
 
 int snprintf(char *dst, size_t n, const char *fmt, ...);
 char *strncpy(char *dst, const char *src, size_t n);

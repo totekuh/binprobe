@@ -32,6 +32,13 @@ SINK_SPECS = {
     "sprintf": None,
 }
 
+# Destination-buffer argument index, when it is NOT arg 0. ``copy_to_user`` writes
+# the USER pointer at arg0; the bounded buffer at risk is the KERNEL source at
+# arg1, so capacity must be recovered for arg1, not arg0.
+SINK_DEST = {
+    "copy_to_user": 1,
+}
+
 
 class Sink:
     __slots__ = ("callee", "dest_vn", "length_size", "length_vn", "op", "seq")
@@ -48,7 +55,8 @@ class Sink:
 def find_sinks(func):
     """Return the write sinks in ``func`` that have a positional length operand.
 
-    For every sink in ``SINK_SPECS`` the destination buffer is positional arg 0.
+    The destination buffer is positional arg 0 unless overridden in
+    :data:`SINK_DEST` (e.g. ``copy_to_user``, whose bounded buffer is arg 1).
     """
     out = []
     for call in func.calls:
@@ -66,6 +74,7 @@ def find_sinks(func):
         # Only sinks we can bound by a length varnode are useful downstream.
         if length_vn is None:
             continue
-        dest_vn = args[0].get("vn") if args else None
+        dest_idx = SINK_DEST.get(callee, 0)
+        dest_vn = args[dest_idx].get("vn") if dest_idx < len(args) else None
         out.append(Sink(call["seq"], callee, length_vn, length_size, dest_vn, call))
     return out

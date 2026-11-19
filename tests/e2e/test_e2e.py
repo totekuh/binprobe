@@ -68,6 +68,8 @@ EXPECT = {
         "confidence": "high",
         "link": "devm_kmalloc",
     },
+    "pos_unknown_wrapper_const_cap64": {"source": "heap", "confidence": "high"},
+    "pos_copy_to_user_cap16": {"source": "heap", "confidence": "high"},
 }
 
 

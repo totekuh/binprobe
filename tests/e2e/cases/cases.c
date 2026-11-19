@@ -158,7 +158,76 @@ long pos_strscpy_cap16(unsigned int n, const char *src)
     return p[0];
 }
 
+/* Guard on the FALSE edge: the early return removes n > 64, so the memcpy runs
+ * only when n <= 64 — an upper bound of 64 over a 16B buffer. Exercises branch
+ * polarity (the admitted max comes from the fall-through, not the taken edge). */
+long pos_guard_false_branch_cap16(unsigned int n, const char *src)
+{
+    char *p = malloc(16);
+    if (n > 64)
+        return 0;
+    memcpy(p, src, n);
+    return p[0];
+}
+
+/* Unknown allocator wrapper with a single constant size (the real-driver shape,
+ * e.g. RTMP_AllocateFragPacketBuffer(2048)). Matched only by the "alloc" name
+ * heuristic; the lone constant 64 is the capacity, guard permits 128. */
+long pos_unknown_wrapper_const_cap64(unsigned int n, const char *src)
+{
+    char *p = acme_alloc(64);
+    if (n <= 128)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* copy_to_user(user, kernel, n): the bounded buffer is the KERNEL source at
+ * arg1, not the user destination at arg0. Capacity 16 (the kernel buffer),
+ * guard permits 64 — an over-read of kernel memory. */
+long pos_copy_to_user_cap16(unsigned int n, void *u)
+{
+    char *p = malloc(16);
+    if (n <= 64)
+        copy_to_user(u, p, n);
+    return p[0];
+}
+
 /* --- negatives: no overflow ---------------------------------------------- */
+
+/* Lower-bound guard: n >= 16 is a minimum check, not an upper bound, so no
+ * overflow can be proven even though the buffer holds only 8 bytes. */
+long neg_lower_bound_guard(unsigned int n, const char *src)
+{
+    char *p = malloc(8);
+    if (n >= 16)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* Copy into a caller-provided buffer with an unrelated scratch local present.
+ * The scratch array's size must NOT be borrowed as the (unknown) capacity of
+ * the parameter buffer `buf`. */
+long neg_scratch_local_caller_buf(char *buf, unsigned int n, const char *src)
+{
+    char tmp[64];
+    tmp[n & 63] = src[0];
+    if (n <= 0x400)
+        memcpy(buf, src, n);
+    return buf[0] + tmp[0];
+}
+
+/* Unknown wrapper whose VARIABLE argument is the buffer size and whose only
+ * constant (0x20) is a flag. The copied length n is that same variable, so the
+ * buffer is n bytes and the copy fits — the flag must never be read as the
+ * capacity. The detector sees the length derive from the wrapper's variable arg
+ * and declines to trust the constant, so nothing fires. */
+long neg_unknown_wrapper_flag(unsigned int n, const char *src)
+{
+    char *p = acme_alloc2(n, 0x20);
+    if (n <= 128)
+        memcpy(p, src, n);
+    return p[0];
+}
 
 /* Guard equals capacity. */
 long neg_exact_guard(unsigned int n, const char *src)

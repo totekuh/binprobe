@@ -4,12 +4,12 @@ For each function:
 
 1. find write sinks (:mod:`sinks`) and recover buffer capacity (:mod:`allocs`);
 2. backward-slice each sink's length operand;
-3. for every ``CBRANCH`` whose block dominates the sink block, find the compare
-   it branches on and check the compare's operands share a varnode with the
-   length slice — i.e. the guard actually bounds *this* length (the critical
-   gotcha: the guard sits on a shared sub-term, not the length's own def-chain);
-4. take the guard's bounding constant and, if it exceeds capacity, emit a
-   candidate.
+3. for every ``CBRANCH`` whose block dominates the sink block, find the compares
+   its condition constrains on the sink path (:mod:`guards`), work out which
+   operand the length flows into and which edge guards the sink, and take the
+   admitted maximum length — only when the guard is an *upper* bound on the
+   length (a lower-bound or return-early check is not an overflow);
+4. if that maximum exceeds capacity, emit a candidate.
 
 Nothing here is target-specific: sinks and allocators are matched by generic
 libc/kernel names and the ``alloc`` substring, never by any one driver's symbols.
@@ -17,90 +17,12 @@ libc/kernel names and the ``alloc`` substring, never by any one driver's symbols
 
 from pathlib import Path
 
+from . import guards
 from .allocs import recover_capacity
 from .cfg import Dominators
 from .dataflow import backward_slice
-from .model import Func, input_const, input_vn, op_output_vn
+from .model import Func, input_vn
 from .sinks import find_sinks
-
-SIGNED_CMP = {"INT_SLESS", "INT_SLESSEQUAL"}
-UNSIGNED_CMP = {"INT_LESS", "INT_LESSEQUAL"}
-COMPARE_OPS = SIGNED_CMP | UNSIGNED_CMP
-LE_OPS = {"INT_LESSEQUAL", "INT_SLESSEQUAL"}
-
-# Value-arithmetic ops whose constant inputs are genuine magnitudes (a real
-# comparison bound is added/subtracted/shifted into a compare operand, e.g.
-# ``INT_ADD(len, 0x92a)``). We harvest guard constants only from these.
-ARITH_OPS = {
-    "INT_ADD",
-    "INT_SUB",
-    "INT_MULT",
-    "INT_LEFT",
-    "INT_RIGHT",
-} | COMPARE_OPS
-
-# Boundaries the guard-constant walk does not cross: memory, calls, and pointer
-# arithmetic. Address immediates (COPY of a code/data pointer) and struct-field
-# offsets live beyond these and must not be mistaken for a bound.
-GUARD_OPAQUE = {"LOAD", "STORE", "CALL", "CALLIND", "PTRADD", "PTRSUB"}
-
-GUARD_MIN = 16
-GUARD_MAX = 0x1000000
-BITMASK_FLOOR = 0xFFF00000
-
-
-def _plausible_guard(value):
-    return GUARD_MIN <= value <= GUARD_MAX and value < BITMASK_FLOOR
-
-
-def _compare_ops_in(func, vn_set):
-    """Compare ops whose output varnode lies in ``vn_set``."""
-    return [
-        op
-        for op in func.ops
-        if op.get("op") in COMPARE_OPS and op_output_vn(op) in vn_set
-    ]
-
-
-def _guard_const(func, cmp_op):
-    """Largest plausible bounding constant on a compare's operands.
-
-    Walks the operand def-chains but (a) stops at memory/call/pointer boundaries
-    and (b) harvests a constant only when it is an input to value-arithmetic or
-    the compare itself. This keeps address immediates (copied pointers) and
-    struct-field offsets (pointer arithmetic) out of the bound.
-    """
-    start = [input_vn(i) for i in cmp_op.get("inputs", []) if input_vn(i)]
-    # Harvest from the compare's own constant operands first.
-    consts = set()
-    for i in cmp_op.get("inputs", []):
-        c = input_const(i)
-        if c is not None:
-            consts.add(c)
-
-    seen = set()
-    stack = list(start)
-    while stack:
-        vn = stack.pop()
-        if vn in seen:
-            continue
-        seen.add(vn)
-        op = func.def_op(vn)
-        if op is None or op.get("op") in GUARD_OPAQUE:
-            continue
-        harvest = op.get("op") in ARITH_OPS
-        for inp in op.get("inputs", []):
-            c = input_const(inp)
-            if c is not None:
-                if harvest:
-                    consts.add(c)
-                continue
-            iv = input_vn(inp)
-            if iv is not None and iv not in seen:
-                stack.append(iv)
-
-    plausible = [c for c in consts if _plausible_guard(c)]
-    return max(plausible) if plausible else None
 
 
 def _addr_int(hexstr):
@@ -110,9 +32,13 @@ def _addr_int(hexstr):
         return 0
 
 
-def detect_in_func(func):
-    """Return overflow candidates (candidate dicts) for one function."""
-    sinks = find_sinks(func)
+def detect_in_func(func, sinks=None):
+    """Return overflow candidates (candidate dicts) for one function.
+
+    ``sinks`` may be passed in to avoid recomputing :func:`find_sinks`.
+    """
+    if sinks is None:
+        sinks = find_sinks(func)
     if not sinks:
         return []
 
@@ -122,11 +48,11 @@ def detect_in_func(func):
     )
 
     dom = Dominators(func)
+    compare_list = guards.compare_ops(func)  # computed once (not per CBRANCH)
 
     # Per-function backward-slice cache. A slice is a pure function of its start
-    # varnode(s), so guard-condition and compare-operand slices — which depend
-    # only on the branch, not the sink — are computed once and reused across
-    # every sink instead of being recomputed S times.
+    # varnode(s), so condition and operand slices — which depend only on the
+    # branch, not the sink — are computed once and reused across every sink.
     slice_cache = {}
 
     def sliced(start):
@@ -137,10 +63,12 @@ def detect_in_func(func):
             slice_cache[key] = cached
         return cached
 
-    # Precompute, once per function and in ``func.ops`` order (the order that
-    # governs which candidate wins and how many a sink yields), each CBRANCH's
-    # block and the compares it branches on paired with their operand slices.
-    branch_guards = []
+    # Precompute, once per function and in ``func.ops`` order, each CBRANCH's
+    # block, its condition, and its false/true successor blocks. Ghidra orders a
+    # conditional block's out-edges ``[false, true]`` (out 0 is the condition-
+    # false edge, out 1 the condition-true edge), which the exporter preserves in
+    # ``succ`` — so ``succ[1]`` is entered when the condition holds.
+    branches = []
     for op in func.ops:
         if op.get("op") != "CBRANCH":
             continue
@@ -153,12 +81,11 @@ def detect_in_func(func):
         cond_vn = input_vn(inputs[1])
         if cond_vn is None:
             continue
-        guard_vns = sliced(cond_vn)
-        compares = [
-            (cmp_op, sliced([input_vn(i) for i in cmp_op.get("inputs", [])]))
-            for cmp_op in _compare_ops_in(func, guard_vns)
-        ]
-        branch_guards.append((cbr_block, compares))
+        succ = func.blocks_by_id.get(cbr_block, {}).get("succ", [])
+        if len(succ) != 2:
+            continue
+        false_block, true_block = succ[0], succ[1]
+        branches.append((cbr_block, false_block, true_block, cond_vn))
 
     out = []
 
@@ -172,61 +99,112 @@ def detect_in_func(func):
         if sink_block is None:
             continue
 
-        for cbr_block, compares in branch_guards:
+        width_bytes = sink.length_size or func.varnode_size(sink.length_vn)
+        if not width_bytes:
+            # Unknown operand width: refuse to model it rather than guess 32-bit.
+            continue
+
+        for cbr_block, false_block, true_block, cond_vn in branches:
             if not dom.dominates(cbr_block, sink_block):
                 continue
-            # Pick the compare that actually bounds this length (shared varnode).
-            chosen = None
-            for cmp_op, operand_slice in compares:
-                if operand_slice & len_vns:
-                    chosen = cmp_op
-                    break
-            if chosen is None:
+            # Which edge guards the sink? (exactly one successor dominates it)
+            if dom.dominates(true_block, sink_block):
+                sink_on_true = True
+            elif dom.dominates(false_block, sink_block):
+                sink_on_true = False
+            else:
                 continue
 
-            guard_const = _guard_const(func, chosen)
-            if guard_const is None:
-                continue
+            guard_vns = sliced(cond_vn)
+            constrained = guards.compares_on_condition(
+                compare_list, guard_vns, func, cond_vn, sink_on_true
+            )
 
-            signed = chosen["op"] in SIGNED_CMP
-            inclusive = chosen["op"] in LE_OPS
-            # Effective maximum length the guard admits: an exclusive ``<`` bound
-            # of K permits at most K-1. Only a max that exceeds capacity can
-            # overflow, so an exclusive bound of ``capacity + 1`` (max == cap) is
-            # a safe fit, not a one-byte bug.
-            max_len = guard_const if inclusive else guard_const - 1
-            if max_len <= capacity:
-                continue
-            width_bytes = sink.length_size or 4
-            cand = {
-                "function": func.name,
-                "alloc_size": capacity,
-                "alloc_hex": hex(capacity),
-                "guard_const": guard_const,
-                "guard_hex": hex(guard_const),
-                "gap": max_len - capacity,
-                "alloc_line": alloc_line,
-                "guard_line": _addr_int(chosen.get("addr")),
-                "alloc_call": cap_detail,
-                "guard_check": (
-                    f"{chosen['op']} bound {hex(guard_const)} "
-                    f"{'<=' if inclusive else '<'} capacity {hex(capacity)}"
-                ),
-                "file": func.path,
-                "func_addr_hex": hex(_addr_int(func.entry)),
-                # extras for the verifier + reporting (ignored by old consumers)
-                "sink": sink.callee,
-                "sink_addr": _addr_int(func.op(sink.seq).get("addr")),
-                "cmp_op": chosen["op"],
-                "signed": signed,
-                "inclusive": inclusive,
-                "width_bits": width_bytes * 8,
-                "capacity_source": cap_source,
-                "capacity_confidence": cap_conf,
-            }
-            out.append(cand)
+            best = None  # widest-gap candidate among this branch's compares
+            for cmp_op, required_true in constrained:
+                cmp_inputs = cmp_op.get("inputs", [])
+                if len(cmp_inputs) < 2:
+                    continue
+                in0 = input_vn(cmp_inputs[0])
+                in1 = input_vn(cmp_inputs[1])
+                hit0 = bool(sliced([in0]) & len_vns) if in0 else False
+                hit1 = bool(sliced([in1]) & len_vns) if in1 else False
+                if hit0 == hit1:
+                    continue  # length on neither side, or both — ambiguous
+                len_idx = 0 if hit0 else 1
+                bound = guards.bound_const(func, cmp_op, 1 - len_idx)
+                if bound is None:
+                    continue
+                resolved = guards.resolve_max_len(cmp_op, len_idx, required_true, bound)
+                if resolved is None:
+                    continue  # lower bound — not an overflow
+                max_len, signed, inclusive = resolved
+                if max_len <= capacity:
+                    continue
+                cand = _candidate(
+                    func,
+                    sink,
+                    cmp_op,
+                    capacity,
+                    cap_source,
+                    cap_conf,
+                    cap_detail,
+                    bound,
+                    max_len,
+                    signed,
+                    inclusive,
+                    width_bytes,
+                    alloc_line,
+                )
+                if best is None or cand["gap"] > best["gap"]:
+                    best = cand
+            if best is not None:
+                out.append(best)
 
     return out
+
+
+def _candidate(
+    func,
+    sink,
+    cmp_op,
+    capacity,
+    cap_source,
+    cap_conf,
+    cap_detail,
+    guard_const,
+    max_len,
+    signed,
+    inclusive,
+    width_bytes,
+    alloc_line,
+):
+    return {
+        "function": func.name,
+        "alloc_size": capacity,
+        "alloc_hex": hex(capacity),
+        "guard_const": guard_const,
+        "guard_hex": hex(guard_const),
+        "gap": max_len - capacity,
+        "alloc_line": alloc_line,
+        "guard_line": _addr_int(cmp_op.get("addr")),
+        "alloc_call": cap_detail,
+        "guard_check": (
+            f"{cmp_op['op']} bound {hex(guard_const)} "
+            f"{'<=' if inclusive else '<'} capacity {hex(capacity)}"
+        ),
+        "file": func.path,
+        "func_addr_hex": hex(_addr_int(func.entry)),
+        # extras for the verifier + reporting
+        "sink": sink.callee,
+        "sink_addr": _addr_int(func.op(sink.seq).get("addr")),
+        "cmp_op": cmp_op["op"],
+        "signed": signed,
+        "inclusive": inclusive,
+        "width_bits": width_bytes * 8,
+        "capacity_source": cap_source,
+        "capacity_confidence": cap_conf,
+    }
 
 
 def _alloc_seq(func):
@@ -239,7 +217,16 @@ def _alloc_seq(func):
 def _dedup_sort(candidates):
     seen = {}
     for c in candidates:
-        key = (c["function"], c["alloc_size"], c["guard_const"])
+        # Include file + function address: a plain function name is not unique
+        # across files (static symbols, Ghidra default names repeat), so two
+        # distinct functions could otherwise collapse to one finding.
+        key = (
+            c["file"],
+            c["func_addr_hex"],
+            c["function"],
+            c["alloc_size"],
+            c["guard_const"],
+        )
         if key not in seen:
             seen[key] = c
     out = list(seen.values())
@@ -259,7 +246,8 @@ def _detect_file(pf):
         func = Func.load(pf)
     except (ValueError, KeyError, OSError):
         return (False, 0, [])
-    return (True, len(find_sinks(func)), detect_in_func(func))
+    sinks = find_sinks(func)
+    return (True, len(sinks), detect_in_func(func, sinks=sinks))
 
 
 def detect(decomp_dir, jobs=1):

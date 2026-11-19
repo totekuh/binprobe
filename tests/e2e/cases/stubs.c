@@ -104,3 +104,20 @@ void alloc_buf(void **out, unsigned long size)
 {
     *out = bump(size);
 }
+
+long copy_to_user(void *dst, const void *src, unsigned long n)
+{
+    memcpy(dst, src, n);
+    return 0;
+}
+
+void *acme_alloc(unsigned long size)
+{
+    return bump(size);
+}
+
+void *acme_alloc2(unsigned long size, int flags)
+{
+    (void)flags;
+    return bump(size);
+}
