@@ -306,6 +306,66 @@ long neg_guarded_variable_len(unsigned int n, const char *src)
     return p[0];
 }
 
+/* Unguarded copy with kmalloc + memcpy (not malloc/memmove): tests that the
+ * unguarded checker fires regardless of which allocator/sink pair. Cap 32. */
+long pos_unguarded_memcpy_cap32(unsigned int n, const char *src)
+{
+    char *p = kmalloc(32, 0xcc0);
+    memcpy(p, src, n);
+    return p[0];
+}
+
+/* A branch dominates the sink but guards a FLAG, not the length n. The branch
+ * condition's backward slice does not intersect the length slice, so the copy
+ * is still unguarded from the length's perspective. Cap 64. */
+long pos_unguarded_flag_only_guard_cap64(unsigned int n, int flag, const char *src)
+{
+    char *p = malloc(64);
+    if (flag)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* Unguarded copy_from_user: a kernel sink, not just libc memcpy/memmove. The
+ * length n is completely unconstrained. Cap 16. */
+long pos_unguarded_copy_from_user_cap16(unsigned int n, const void *u)
+{
+    char *p = malloc(16);
+    copy_from_user(p, u, n);
+    return p[0];
+}
+
+/* Copy into a parameter buffer with no allocation anywhere. No capacity can be
+ * recovered, so neither checker fires — no finding, not even unguarded. */
+long neg_unguarded_no_alloc(char *buf, unsigned int n, const char *src)
+{
+    memcpy(buf, src, n);
+    return buf[0];
+}
+
+/* A WRONG guard exists (128 > 64) and mentions n. The solver checker fires
+ * (wrong bound), not the unguarded checker. This tests that the first-checker-
+ * wins ordering works: solver is more specific and takes priority. The finding
+ * is a confirmed wrong-bound overflow, not an unguarded copy. Cap 64. */
+long pos_wrong_guard_not_unguarded_cap64(unsigned int n, const char *src)
+{
+    char *p = malloc(64);
+    if (n <= 128)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* Null-check on the pointer, not the length. The branch dominates the sink but
+ * does NOT mention n — the unguarded checker should fire. A null check is not a
+ * bounds check. Cap 64. */
+long pos_unguarded_after_null_check_cap64(unsigned int n, const char *src)
+{
+    char *p = malloc(64);
+    if (p != 0)
+        memcpy(p, src, n);
+    return p[0];
+}
+
 /* kmalloc(n << 5, 0x20): size is variable; the flags constant 0x20 must never
  * be read as the capacity (the regression that started this work). */
 long neg_kmalloc_flags(unsigned int n, const char *src)

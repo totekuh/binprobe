@@ -71,6 +71,11 @@ EXPECT = {
     "pos_unknown_wrapper_const_cap64": {"source": "heap", "confidence": "high"},
     "pos_copy_to_user_cap16": {"source": "heap", "confidence": "high"},
     "pos_unguarded_copy_cap64": {"source": "heap", "confidence": "high"},
+    "pos_unguarded_memcpy_cap32": {"source": "heap", "confidence": "high"},
+    "pos_unguarded_flag_only_guard_cap64": {"source": "heap", "confidence": "high"},
+    "pos_unguarded_copy_from_user_cap16": {"source": "heap", "confidence": "high"},
+    "pos_unguarded_after_null_check_cap64": {"source": "heap", "confidence": "high"},
+    "pos_wrong_guard_not_unguarded_cap64": {"source": "heap", "confidence": "high"},
 }
 
 
