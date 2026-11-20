@@ -35,13 +35,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Install Ghidra
         run: |
-          GHIDRA_VERSION="11.3.2"
-          GHIDRA_DATE="20250415"
-          GHIDRA_URL="https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_${GHIDRA_VERSION}_build/ghidra_${GHIDRA_VERSION}_PUBLIC_${GHIDRA_DATE}.zip"
-          curl -sL "$GHIDRA_URL" -o /tmp/ghidra.zip
+          GHIDRA_URL=$(curl -sL https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/latest \
+            | python3 -c "import sys,json; r=json.load(sys.stdin); print(r['assets'][0]['browser_download_url'])")
+          echo "Downloading $GHIDRA_URL"
+          curl -fSL "$GHIDRA_URL" -o /tmp/ghidra.zip
           sudo unzip -q /tmp/ghidra.zip -d /opt
           sudo mv /opt/ghidra_* /opt/ghidra
 
