@@ -32,7 +32,23 @@ void *acme_alloc(unsigned long size);            /* single size argument */
 void *acme_alloc2(unsigned long size, int flags); /* size + flags */
 
 int snprintf(char *dst, size_t n, const char *fmt, ...);
+int vsnprintf(char *dst, size_t n, const char *fmt, void *ap);
 char *strncpy(char *dst, const char *src, size_t n);
+char *stpncpy(char *dst, const char *src, size_t n);
 long strscpy(char *dst, const char *src, size_t n);
+
+/* I/O sinks: write into caller buffer */
+long read(int fd, void *buf, size_t count);
+long recv(int fd, void *buf, size_t len, int flags);
+long recvfrom(int fd, void *buf, size_t len, int flags,
+              void *addr, void *addrlen);
+long pread(int fd, void *buf, size_t count, long offset);
+char *fgets(char *buf, int size, void *stream);
+
+/* I/O sinks: read from buffer (OOB read of source) */
+long write(int fd, const void *buf, size_t count);
+long send(int fd, const void *buf, size_t len, int flags);
+long sendto(int fd, const void *buf, size_t len, int flags,
+            const void *addr, size_t addrlen);
 
 #endif

@@ -76,6 +76,16 @@ EXPECT = {
     "pos_unguarded_copy_from_user_cap16": {"source": "heap", "confidence": "high"},
     "pos_unguarded_after_null_check_cap64": {"source": "heap", "confidence": "high"},
     "pos_wrong_guard_not_unguarded_cap64": {"source": "heap", "confidence": "high"},
+    "pos_stpncpy_cap16": {"source": "heap", "confidence": "high"},
+    "pos_vsnprintf_cap16": {"source": "heap", "confidence": "high"},
+    "pos_recv_cap16": {"source": "heap", "confidence": "high"},
+    "pos_recvfrom_cap16": {"source": "heap", "confidence": "high"},
+    "pos_read_cap32": {"source": "heap", "confidence": "high"},
+    "pos_pread_cap32": {"source": "heap", "confidence": "high"},
+    "pos_fgets_cap16": {"source": "heap", "confidence": "high"},
+    "pos_write_cap16": {"source": "heap", "confidence": "high"},
+    "pos_send_cap16": {"source": "heap", "confidence": "high"},
+    "pos_sendto_cap16": {"source": "heap", "confidence": "high"},
 }
 
 

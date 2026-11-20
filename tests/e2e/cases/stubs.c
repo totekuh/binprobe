@@ -111,6 +111,91 @@ long copy_to_user(void *dst, const void *src, unsigned long n)
     return 0;
 }
 
+int vsnprintf(char *dst, size_t n, const char *fmt, void *ap)
+{
+    (void)fmt;
+    (void)ap;
+    if (n)
+        dst[0] = 0;
+    return 0;
+}
+
+char *stpncpy(char *dst, const char *src, size_t n)
+{
+    char *r = dst;
+    while (n--)
+        *dst++ = *src++;
+    return r;
+}
+
+long read(int fd, void *buf, size_t count)
+{
+    (void)fd;
+    memset(buf, 0, count);
+    return (long)count;
+}
+
+long recv(int fd, void *buf, size_t len, int flags)
+{
+    (void)fd;
+    (void)flags;
+    memset(buf, 0, len);
+    return (long)len;
+}
+
+long recvfrom(int fd, void *buf, size_t len, int flags,
+              void *addr, void *addrlen)
+{
+    (void)fd;
+    (void)flags;
+    (void)addr;
+    (void)addrlen;
+    memset(buf, 0, len);
+    return (long)len;
+}
+
+long pread(int fd, void *buf, size_t count, long offset)
+{
+    (void)fd;
+    (void)offset;
+    memset(buf, 0, count);
+    return (long)count;
+}
+
+char *fgets(char *buf, int size, void *stream)
+{
+    (void)stream;
+    if (size > 0)
+        buf[0] = 0;
+    return buf;
+}
+
+long write(int fd, const void *buf, size_t count)
+{
+    (void)fd;
+    (void)buf;
+    return (long)count;
+}
+
+long send(int fd, const void *buf, size_t len, int flags)
+{
+    (void)fd;
+    (void)buf;
+    (void)flags;
+    return (long)len;
+}
+
+long sendto(int fd, const void *buf, size_t len, int flags,
+            const void *addr, size_t addrlen)
+{
+    (void)fd;
+    (void)buf;
+    (void)flags;
+    (void)addr;
+    (void)addrlen;
+    return (long)len;
+}
+
 void *acme_alloc(unsigned long size)
 {
     return bump(size);

@@ -11,6 +11,7 @@ by a length operand yet.
 """
 
 SINK_SPECS = {
+    # --- copy / move ---
     "memcpy": 2,
     "memmove": 2,
     "__memcpy": 2,
@@ -18,18 +19,36 @@ SINK_SPECS = {
     "_memcpy": 2,
     "_memmove": 2,
     "memset": 2,
+    # --- kernel copy ---
     "copy_from_user": 2,
     "_copy_from_user": 2,
     "copy_to_user": 2,
+    # --- string with length ---
     "strncpy": 2,
     "strncat": 2,
     "strlcpy": 2,
     "strlcat": 2,
     "strscpy": 2,
+    "stpcpy": None,
+    "stpncpy": 2,
+    # --- printf ---
     "snprintf": 1,
+    "vsnprintf": 1,
     "strcpy": None,
     "strcat": None,
     "sprintf": None,
+    "vsprintf": None,
+    # --- I/O sinks (write into buffer) ---
+    "recv": 2,
+    "recvfrom": 2,
+    "read": 2,
+    "pread": 2,
+    "pread64": 2,
+    "fgets": 1,
+    # --- I/O sinks (read from buffer — OOB read) ---
+    "write": 2,
+    "send": 2,
+    "sendto": 2,
 }
 
 # Destination-buffer argument index, when it is NOT arg 0. ``copy_to_user`` writes
@@ -37,6 +56,9 @@ SINK_SPECS = {
 # arg1, so capacity must be recovered for arg1, not arg0.
 SINK_DEST = {
     "copy_to_user": 1,
+    "write": 1,
+    "send": 1,
+    "sendto": 1,
 }
 
 

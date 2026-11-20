@@ -142,9 +142,111 @@ class TestSinkSpecs:
         sinks = find_sinks(f)
         assert len(sinks) == 1 and sinks[0].length_vn == "vn"
 
+    def test_stpncpy_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "stpncpy", [vn("vdst"), vn("vsrc"), vn("vn")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "stpncpy"
+        assert sinks[0].length_vn == "vn"
+
+    def test_vsnprintf_is_a_sink_with_length_at_arg1(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "vsnprintf", [vn("vdst"), vn("vn"), vn("vfmt")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "vsnprintf"
+        assert sinks[0].length_vn == "vn"
+
+    def test_recv_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls(
+                [(0, "recv", [vn("vfd"), vn("vbuf"), vn("vlen"), vn("vflags")])]
+            ),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "recv"
+        assert sinks[0].length_vn == "vlen"
+        assert sinks[0].dest_vn == "vfd"
+
+    def test_recvfrom_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls(
+                [(0, "recvfrom", [vn("vfd"), vn("vbuf"), vn("vlen"), vn("vf")])]
+            ),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].length_vn == "vlen"
+
+    def test_read_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "read", [vn("vfd"), vn("vbuf"), vn("vn")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "read"
+        assert sinks[0].length_vn == "vn"
+
+    def test_fgets_is_a_sink_with_length_at_arg1(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "fgets", [vn("vbuf"), vn("vn"), vn("vfp")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "fgets"
+        assert sinks[0].length_vn == "vn"
+
+    def test_pread_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "pread", [vn("vfd"), vn("vbuf"), vn("vn"), vn("voff")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].length_vn == "vn"
+
+    def test_write_dest_is_source_buffer_arg1(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "write", [vn("vfd"), vn("vbuf"), vn("vn")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].dest_vn == "vbuf"
+        assert sinks[0].length_vn == "vn"
+
+    def test_send_dest_is_source_buffer_arg1(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls(
+                [(0, "send", [vn("vfd"), vn("vbuf"), vn("vn"), vn("vflags")])]
+            ),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].dest_vn == "vbuf"
+        assert sinks[0].length_vn == "vn"
+
+    def test_sendto_dest_is_source_buffer_arg1(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "sendto", [vn("vfd"), vn("vbuf"), vn("vn"), vn("vf")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].dest_vn == "vbuf"
+
     def test_copy_to_user_dest_is_kernel_source_arg1(self):
-        # copy_to_user(user, kernel, n): dest buffer is the kernel source (arg1),
-        # not the user pointer (arg0).
         f = mkfunc(
             ops=[op(0, "CALL", addr="1000")],
             calls=_calls([(0, "copy_to_user", [vn("vuser"), vn("vkern"), vn("vn")])]),
