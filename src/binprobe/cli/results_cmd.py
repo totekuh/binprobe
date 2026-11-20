@@ -1,5 +1,6 @@
 """Results management subcommands."""
 
+import enum
 import json
 import logging
 import shutil
@@ -8,7 +9,13 @@ from typing import Optional
 
 import typer
 
+
+class OutputFormat(str, enum.Enum):
+    json = "json"
+    sarif = "sarif"
+
 from ..results_cache import RESULTS_DIR, list_results, read_manifest, read_verified
+from ..sarif import to_sarif
 
 log = logging.getLogger(__name__)
 
@@ -44,13 +51,54 @@ def results_list():
 @results_app.command("show")
 def results_show(
     hash_prefix: str = typer.Argument(..., help="SHA-256 hash (or prefix) of a cached result."),
+    fmt: Optional[OutputFormat] = typer.Option(
+        None,
+        "-f",
+        "--format",
+        help="Output format (omit for human-readable).",
+    ),
+    output: Optional[str] = typer.Option(
+        None,
+        "-o",
+        "--output",
+        help="Copy result files to this directory.",
+    ),
 ):
-    """Show the human-readable report from a cached result."""
-    matches = _find_entry(hash_prefix)
-    if matches is None:
+    """Show or export a cached scan result."""
+    entry = _find_entry(hash_prefix)
+    if entry is None:
         raise typer.Exit(code=1)
 
-    entry = matches
+    if output:
+        out_dir = Path(output).resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        copied = 0
+        for f in entry.iterdir():
+            if f.is_file():
+                shutil.copy2(f, out_dir / f.name)
+                copied += 1
+        typer.echo(f"exported {copied} files to {out_dir}")
+        return
+
+    if fmt == OutputFormat.json:
+        verified = read_verified(entry)
+        if verified is None:
+            typer.echo("no verified.json found")
+            raise typer.Exit(code=1)
+        typer.echo(json.dumps(verified, indent=2, default=str))
+        return
+
+    if fmt == OutputFormat.sarif:
+        verified = read_verified(entry)
+        if verified is None:
+            typer.echo("no verified.json found")
+            raise typer.Exit(code=1)
+        manifest = read_manifest(entry)
+        artifact_uri = manifest.get("binary") if manifest else None
+        sarif = to_sarif(verified, artifact_uri=artifact_uri)
+        typer.echo(json.dumps(sarif, indent=2, default=str))
+        return
+
     verified = read_verified(entry)
     if verified is None:
         typer.echo("no verified.json found")
@@ -63,8 +111,56 @@ def results_show(
         typer.echo(f"date:   {manifest.get('timestamp', '?')}")
         typer.echo()
 
+    _print_verified(verified)
+
+
+@results_app.command("clear")
+def results_clear(
+    force: bool = typer.Option(
+        False,
+        "--force",
+        "-f",
+        help="Skip confirmation prompt.",
+    ),
+):
+    """Delete all cached scan results."""
+    if not RESULTS_DIR.exists():
+        typer.echo("no results directory")
+        raise typer.Exit()
+
+    entries = [d for d in RESULTS_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    if not entries:
+        typer.echo("no cached results")
+        raise typer.Exit()
+
+    if not force:
+        typer.confirm(f"Delete {len(entries)} cached results?", abort=True)
+
+    for entry in entries:
+        shutil.rmtree(entry)
+    typer.echo(f"cleared {len(entries)} results")
+
+
+def _find_entry(hash_prefix):
+    """Find a single results entry by hash prefix. Returns path or None."""
+    if not RESULTS_DIR.exists():
+        typer.echo("no results directory")
+        return None
+
+    matches = [d for d in RESULTS_DIR.iterdir() if d.is_dir() and d.name.startswith(hash_prefix)]
+    if not matches:
+        typer.echo(f"no result matching '{hash_prefix}'")
+        return None
+    if len(matches) > 1:
+        typer.echo(f"ambiguous prefix '{hash_prefix}', matches {len(matches)} entries")
+        return None
+
+    return matches[0]
+
+
+def _print_verified(verified):
+    """Human-readable report from a verified.json dict."""
     confirmed = verified.get("confirmed", [])
-    unconfirmed = verified.get("unconfirmed", [])
     summary = verified.get("summary", {})
 
     typer.echo(
@@ -105,74 +201,3 @@ def results_show(
                 "    note:       signed guard — a negative length wraps to a huge copy"
             )
         typer.echo("    z3:         sat")
-
-
-@results_app.command("clear")
-def results_clear(
-    force: bool = typer.Option(
-        False,
-        "--force",
-        "-f",
-        help="Skip confirmation prompt.",
-    ),
-):
-    """Delete all cached scan results."""
-    if not RESULTS_DIR.exists():
-        typer.echo("no results directory")
-        raise typer.Exit()
-
-    entries = [d for d in RESULTS_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")]
-    if not entries:
-        typer.echo("no cached results")
-        raise typer.Exit()
-
-    if not force:
-        typer.confirm(f"Delete {len(entries)} cached results?", abort=True)
-
-    for entry in entries:
-        shutil.rmtree(entry)
-    typer.echo(f"cleared {len(entries)} results")
-
-
-@results_app.command("export")
-def results_export(
-    hash_prefix: str = typer.Argument(..., help="SHA-256 hash (or prefix) of a cached result."),
-    output: str = typer.Option(
-        ".",
-        "-o",
-        "--output",
-        help="Directory to copy results into.",
-    ),
-):
-    """Copy cached result files to a directory."""
-    entry = _find_entry(hash_prefix)
-    if entry is None:
-        raise typer.Exit(code=1)
-
-    out_dir = Path(output).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    copied = 0
-    for f in entry.iterdir():
-        if f.is_file():
-            shutil.copy2(f, out_dir / f.name)
-            copied += 1
-
-    typer.echo(f"exported {copied} files to {out_dir}")
-
-
-def _find_entry(hash_prefix):
-    """Find a single results entry by hash prefix. Returns path or None."""
-    if not RESULTS_DIR.exists():
-        typer.echo("no results directory")
-        return None
-
-    matches = [d for d in RESULTS_DIR.iterdir() if d.is_dir() and d.name.startswith(hash_prefix)]
-    if not matches:
-        typer.echo(f"no result matching '{hash_prefix}'")
-        return None
-    if len(matches) > 1:
-        typer.echo(f"ambiguous prefix '{hash_prefix}', matches {len(matches)} entries")
-        return None
-
-    return matches[0]

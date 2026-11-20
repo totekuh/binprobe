@@ -169,10 +169,6 @@ def run_scan(
         typer.echo(f"{c['function']}: {c['z3']['status']}")
 
     # Step 4: Store results
-    sarif = None
-    if sarif_out:
-        sarif = to_sarif(results, artifact_uri=str(target))
-
     if output:
         out_dir = Path(output).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -180,17 +176,19 @@ def run_scan(
             json.dump(candidates, f, indent=2)
         with open(out_dir / "verified.json", "w") as f:
             json.dump(results, f, indent=2)
-        if sarif is not None:
+        if sarif_out:
+            sarif = to_sarif(results, artifact_uri=str(target))
             with open(out_dir / "results.sarif", "w") as f:
                 json.dump(sarif, f, indent=2)
         log.info("results written to %s", out_dir)
     else:
         cache_key = file_hash or target.name
-        results_dir = write_results(cache_key, target, candidates, results, sarif)
+        results_dir = write_results(cache_key, target, candidates, results)
         log.info("results cached at %s", results_dir)
 
     # Report
     if sarif_out:
+        sarif = to_sarif(results, artifact_uri=str(target))
         typer.echo(json.dumps(sarif, indent=2, default=str))
     elif json_out:
         typer.echo(json.dumps(results, indent=2, default=str))
