@@ -13,7 +13,7 @@ adds per-case assertions where the point is a specific path (e.g. the out-param
 case must link at high confidence). The guard constant is intentionally not
 pinned: the compiler lowers ``<= K`` to ``< K+1``, so the raw bound varies.
 
-Skipped unless ``SEMBC_E2E=1`` and both the cross-compiler and ``ghidra-decomp``
+Skipped unless ``BINPROBE_E2E=1`` and both the cross-compiler and ``ghidra-decomp``
 are on PATH, so the default unit suite never needs Docker or Ghidra. ``make e2e``
 runs it inside the Docker image where both are present.
 """
@@ -26,8 +26,8 @@ from pathlib import Path
 
 import pytest
 
-from sem_boundcheck.pcode import detect
-from sem_boundcheck.verifier import verify_all
+from binprobe.pcode import detect
+from binprobe.verifier import verify_all
 
 HERE = Path(__file__).parent
 BUILD_SH = HERE / "build.sh"
@@ -35,13 +35,13 @@ CASES_C = HERE / "cases" / "cases.c"
 CC = os.environ.get("CC", "mipsel-linux-gnu-gcc")
 
 _ENABLED = (
-    os.environ.get("SEMBC_E2E") == "1"
+    os.environ.get("BINPROBE_E2E") == "1"
     and shutil.which(CC) is not None
     and shutil.which("ghidra-decomp") is not None
 )
 pytestmark = pytest.mark.skipif(
     not _ENABLED,
-    reason="e2e disabled; set SEMBC_E2E=1 with mipsel gcc + ghidra-decomp (make e2e)",
+    reason="e2e disabled; set BINPROBE_E2E=1 with mipsel gcc + ghidra-decomp (make e2e)",
 )
 
 _CASE_FUNCS = re.findall(r"^long (\w+)\(", CASES_C.read_text(), re.MULTILINE)

@@ -1,6 +1,6 @@
 """Decompilation cache keyed by binary SHA-256.
 
-Stores decompiled output in ~/.cache/sem-boundcheck/<sha256>/.
+Stores decompiled output in ~/.cache/binprobe/<sha256>/.
 Reuses cached output when hash matches, re-decompiles when it differs.
 """
 
@@ -14,8 +14,8 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-CACHE_DIR = Path.home() / ".cache" / "sem-boundcheck"
-MANIFEST_NAME = "sem_boundcheck_meta.json"
+CACHE_DIR = Path.home() / ".cache" / "binprobe"
+MANIFEST_NAME = "binprobe_meta.json"
 HASH_ALGO = "sha256"
 BUF_SIZE = 1 << 20  # 1 MiB read chunks
 

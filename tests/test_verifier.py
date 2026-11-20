@@ -6,7 +6,7 @@ confirmed/unconfirmed based on the ``z3_status`` field and formats the witness
 dict that CLI and SARIF consumers expect.
 """
 
-from sem_boundcheck.verifier import verify_all
+from binprobe.verifier import verify_all
 
 
 def _cand(z3_status="sat", z3_witness=None, **extra):

@@ -9,11 +9,11 @@ import pytest
 from _pcode_builders import A0, FIELD, blk, const, mkfunc, op, vn
 from _pcode_builders import calls as _calls
 
-from sem_boundcheck.pcode.capacity import allocation_fields
-from sem_boundcheck.pcode.cfg import Dominators
-from sem_boundcheck.pcode.dataflow import backward_slice
-from sem_boundcheck.pcode.model import Func
-from sem_boundcheck.pcode.pointers import dest_fields, resolve_pointer
+from binprobe.pcode.capacity import allocation_fields
+from binprobe.pcode.cfg import Dominators
+from binprobe.pcode.dataflow import backward_slice
+from binprobe.pcode.model import Func
+from binprobe.pcode.pointers import dest_fields, resolve_pointer
 
 
 class TestModel:
@@ -68,7 +68,7 @@ class TestDataflow:
         assert "x" in vns and "ptr" not in vns
 
     def test_slice_too_large_raises_not_truncates(self):
-        from sem_boundcheck.pcode.dataflow import SliceTooLarge
+        from binprobe.pcode.dataflow import SliceTooLarge
 
         f = mkfunc(
             ops=[
@@ -102,7 +102,7 @@ class TestDominators:
         # A no-pred stub is listed before the real entry; the dominator root must
         # be the block whose start == func.entry ("00001000"), not the first
         # predecessor-less block in list order.
-        from sem_boundcheck.pcode.cfg import _entry_block
+        from binprobe.pcode.cfg import _entry_block
 
         f = mkfunc(
             blocks=[

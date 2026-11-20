@@ -7,7 +7,7 @@ dict layout, the ``succ = [false_edge, true_edge]`` convention) stay consistent
 across the split test files.
 """
 
-from sem_boundcheck.pcode.model import Func
+from binprobe.pcode.model import Func
 
 FIELD = ("param_1/a0:4", 0xE018)  # a struct field at param_1 + 0xe018
 

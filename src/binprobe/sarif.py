@@ -1,6 +1,6 @@
 """SARIF 2.1.0 serialization of verification results.
 
-Turns the dict returned by :func:`sem_boundcheck.verifier.verify_all` into a
+Turns the dict returned by :func:`binprobe.verifier.verify_all` into a
 SARIF log so findings drop into code-scanning dashboards and IDEs. Confirmed
 (Z3-sat) candidates become ``error`` results; unconfirmed ones are omitted by
 default. We only have addresses, not source lines, so the sink address goes into
@@ -123,9 +123,9 @@ def to_sarif(results, artifact_uri=None):
             {
                 "tool": {
                     "driver": {
-                        "name": "sem-boundcheck",
+                        "name": "binprobe",
                         "version": __version__,
-                        "informationUri": "https://github.com/totekuh/sem-boundcheck",
+                        "informationUri": "https://github.com/totekuh/binprobe",
                         "rules": [_RULE],
                     }
                 },

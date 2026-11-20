@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from sem_boundcheck.cache import (
+from binprobe.cache import (
     HASH_ALGO,
     MANIFEST_NAME,
     decompile_to_cache,
@@ -34,8 +34,8 @@ def fake_binary_alt(tmp_path):
 
 @pytest.fixture
 def cache_home(tmp_path, monkeypatch):
-    cache_dir = tmp_path / ".cache" / "sem-boundcheck"
-    import sem_boundcheck.cache as cache_mod
+    cache_dir = tmp_path / ".cache" / "binprobe"
+    import binprobe.cache as cache_mod
 
     monkeypatch.setattr(cache_mod, "CACHE_DIR", cache_dir)
     return cache_dir
@@ -168,7 +168,7 @@ class TestDecompileToCache:
     def test_calls_ghidra_decomp(self, cache_home, fake_binary):
         file_hash = hash_file(fake_binary)
 
-        with patch("sem_boundcheck.cache.subprocess.run") as mock_run:
+        with patch("binprobe.cache.subprocess.run") as mock_run:
             mock_run.side_effect = _ghidra_writes(n_pcode=2)
 
             result_dir, n = decompile_to_cache(fake_binary, file_hash)
@@ -191,7 +191,7 @@ class TestDecompileToCache:
             assert data["n_functions"] == 2
 
     def test_raises_on_failure(self, cache_home, fake_binary):
-        with patch("sem_boundcheck.cache.subprocess.run") as mock_run:
+        with patch("binprobe.cache.subprocess.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=1, stderr="Ghidra error")
             with pytest.raises(RuntimeError, match="ghidra-decomp failed"):
                 decompile_to_cache(fake_binary)
@@ -204,7 +204,7 @@ class TestDecompileToCache:
         final.mkdir(parents=True)
         (final / "OLD.pcode.json").write_text("{}")
         (final / "stale.c").write_text("x")
-        with patch("sem_boundcheck.cache.subprocess.run") as mock_run:
+        with patch("binprobe.cache.subprocess.run") as mock_run:
             mock_run.side_effect = _ghidra_writes(n_pcode=1)
             decompile_to_cache(fake_binary, file_hash)
         names = {p.name for p in (cache_home / file_hash / "functions").glob("*")}
@@ -214,7 +214,7 @@ class TestDecompileToCache:
 
     def test_raises_when_exit0_but_no_pcode(self, cache_home, fake_binary):
         # Exit 0 with no *.pcode.json must not be cached as a clean (empty) scan.
-        with patch("sem_boundcheck.cache.subprocess.run") as mock_run:
+        with patch("binprobe.cache.subprocess.run") as mock_run:
             mock_run.side_effect = _ghidra_writes(only_c=True)  # a .c but no pcode
             with pytest.raises(RuntimeError, match="no .*pcode.json"):
                 decompile_to_cache(fake_binary)
@@ -288,7 +288,7 @@ class TestEnsureDecomp:
         assert n == 1
 
     def test_decompiles_on_cache_miss(self, cache_home, fake_binary):
-        with patch("sem_boundcheck.cache.subprocess.run") as mock_run:
+        with patch("binprobe.cache.subprocess.run") as mock_run:
             mock_run.side_effect = _ghidra_writes(n_pcode=1)
 
             _result_dir, _h, cached, n = ensure_decomp(fake_binary)

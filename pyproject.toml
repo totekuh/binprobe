@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "sem-boundcheck"
+name = "binprobe"
 dynamic = ["version"]
-description = "Find allocation/guard mismatches in binary drivers via Ghidra high-pcode data-flow + Z3"
+description = "Binary vulnerability prober: data-flow analysis over Ghidra high-pcode + Z3"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
@@ -34,15 +34,15 @@ dev = [
 ]
 
 [project.scripts]
-sem-boundcheck = "sem_boundcheck.cli:main"
+binprobe = "binprobe.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/totekuh/sem-boundcheck"
-Repository = "https://github.com/totekuh/sem-boundcheck"
-Issues = "https://github.com/totekuh/sem-boundcheck/issues"
+Homepage = "https://github.com/totekuh/binprobe"
+Repository = "https://github.com/totekuh/binprobe"
+Issues = "https://github.com/totekuh/binprobe/issues"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/sem_boundcheck"]
+packages = ["src/binprobe"]
 
 [tool.hatch.version]
-path = "src/sem_boundcheck/__init__.py"
+path = "src/binprobe/__init__.py"

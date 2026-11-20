@@ -1,4 +1,4 @@
-"""CLI entry point for sem-boundcheck."""
+"""CLI entry point for binprobe."""
 
 import json
 import re
@@ -163,7 +163,7 @@ def main(
         except re.error as e:
             raise click.BadParameter(f"--function is not a valid regex: {e}") from e
 
-    click.echo(f"[*] sem-boundcheck v{__version__}")
+    click.echo(f"[*] binprobe v{__version__}")
     click.echo(f"[*] target: {target}")
 
     # Step 1: Decompile to high-pcode (cached)

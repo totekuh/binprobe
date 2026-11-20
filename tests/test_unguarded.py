@@ -7,14 +7,14 @@ and runs the checker directly. No Ghidra, Docker or binary needed.
 from _pcode_builders import blk, const, mkfunc, op, vn
 from _pcode_builders import calls as _calls
 
-from sem_boundcheck.pcode.allocs import find_allocations
-from sem_boundcheck.pcode.capacity import recover_capacity
-from sem_boundcheck.pcode.cfg import Dominators
-from sem_boundcheck.pcode.checkers import SinkContext
-from sem_boundcheck.pcode.dataflow import backward_slice
-from sem_boundcheck.pcode.sinks import find_sinks
-from sem_boundcheck.pcode.solver import compare_ops
-from sem_boundcheck.pcode.unguarded import UnguardedCopyChecker
+from binprobe.pcode.allocs import find_allocations
+from binprobe.pcode.capacity import recover_capacity
+from binprobe.pcode.cfg import Dominators
+from binprobe.pcode.checkers import SinkContext
+from binprobe.pcode.dataflow import backward_slice
+from binprobe.pcode.sinks import find_sinks
+from binprobe.pcode.solver import compare_ops
+from binprobe.pcode.unguarded import UnguardedCopyChecker
 
 checker = UnguardedCopyChecker()
 
@@ -53,7 +53,7 @@ def _make_ctx(ops, blocks, calls, varnodes=()):
         cbr_block = f.block_of_seq.get(fop["seq"])
         if cbr_block is None:
             continue
-        from sem_boundcheck.pcode.model import input_vn as _iv
+        from binprobe.pcode.model import input_vn as _iv
 
         inputs = fop.get("inputs", [])
         if len(inputs) < 2:

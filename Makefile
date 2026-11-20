@@ -1,11 +1,11 @@
 .PHONY: install uninstall test lint clean e2e
 
 install:
-	pipx uninstall sem-boundcheck || echo "Not installed, skipping uninstall"
+	pipx uninstall binprobe || echo "Not installed, skipping uninstall"
 	pipx install --force .
 
 uninstall:
-	pipx uninstall sem-boundcheck
+	pipx uninstall binprobe
 
 test:
 	pipx run ruff check src/ tests/
@@ -29,6 +29,6 @@ e2e:
 # never copied in, so there is nothing of it to clean here.
 clean:
 	rm -rf results/ ./*-results/
-	rm -rf ~/.cache/sem-boundcheck/
+	rm -rf ~/.cache/binprobe/
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +
 	rm -rf .pytest_cache/ .ruff_cache/ build/ dist/ src/*.egg-info/

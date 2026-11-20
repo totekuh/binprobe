@@ -4,8 +4,8 @@ Pure-python: no Ghidra, Docker or binary. The filter helper and the SARIF
 builder both operate on plain dicts, so they are exercised directly.
 """
 
-from sem_boundcheck.cli import _apply_filters
-from sem_boundcheck.sarif import RULE_ID, to_sarif
+from binprobe.cli import _apply_filters
+from binprobe.sarif import RULE_ID, to_sarif
 
 
 def _cand(function="f", confidence="high", gap=10):
@@ -83,7 +83,7 @@ class TestToSarif:
         assert "$schema" in s
         assert len(s["runs"]) == 1
         driver = s["runs"][0]["tool"]["driver"]
-        assert driver["name"] == "sem-boundcheck"
+        assert driver["name"] == "binprobe"
         assert driver["rules"][0]["id"] == RULE_ID
 
     def test_one_result_per_confirmed(self):

@@ -1,4 +1,4 @@
-# sem-boundcheck
+# binprobe
 
 Find allocation/guard mismatches in binary drivers via **Ghidra high-pcode data-flow + Z3**.
 
@@ -47,26 +47,26 @@ when you pass a directory of pre-generated `*.pcode.json`.
 
 ```bash
 # Full pipeline: decompile to high-pcode + detect + verify
-sem-boundcheck firmware.ko
+binprobe firmware.ko
 
 # Scan a directory of pre-generated *.pcode.json directly
-sem-boundcheck ./decompiled/functions/
+binprobe ./decompiled/functions/
 
 # JSON output
-sem-boundcheck firmware.ko --json-output
+binprobe firmware.ko --json-output
 
 # SARIF 2.1.0 output (also written to results.sarif)
-sem-boundcheck firmware.ko --sarif
+binprobe firmware.ko --sarif
 
 # Keep only high-confidence findings with a gap of at least 16 bytes, in
 # functions whose name matches a regex
-sem-boundcheck firmware.ko --confidence high --min-gap 16 --function '^RTMP'
+binprobe firmware.ko --confidence high --min-gap 16 --function '^RTMP'
 
 # Parallelise detection (0 = one worker per CPU, 1 = serial)
-sem-boundcheck firmware.ko --jobs 0
+binprobe firmware.ko --jobs 0
 
 # Force re-decompilation (ignore cache)
-sem-boundcheck firmware.ko --force-decomp
+binprobe firmware.ko --force-decomp
 ```
 
 Results are written to a self-describing directory (or `-o DIR`):

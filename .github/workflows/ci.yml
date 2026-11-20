@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff
+      - run: ruff check src/ tests/
+      - run: ruff format --check src/ tests/
+
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install z3-solver click pytest ghidra-decomp
+      - run: PYTHONPATH=src pytest tests/ --rootdir=. -v
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install mipsel cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-mipsel-linux-gnu libc6-dev-mipsel-cross
+
+      - name: Install Ghidra
+        run: |
+          GHIDRA_VERSION="11.3.2"
+          GHIDRA_DATE="20250415"
+          GHIDRA_URL="https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_${GHIDRA_VERSION}_build/ghidra_${GHIDRA_VERSION}_PUBLIC_${GHIDRA_DATE}.zip"
+          curl -sL "$GHIDRA_URL" -o /tmp/ghidra.zip
+          unzip -q /tmp/ghidra.zip -d /opt
+          mv /opt/ghidra_* /opt/ghidra
+          echo "GHIDRA_INSTALL_DIR=/opt/ghidra" >> "$GITHUB_ENV"
+
+      - name: Install Python deps
+        run: pip install z3-solver click pytest ghidra-decomp
+
+      - name: Cross-compile test cases
+        run: bash tests/e2e/build.sh
+        env:
+          CC: mipsel-linux-gnu-gcc
+          BUILD_DIR: tests/e2e/build
+
+      - name: Run e2e suite
+        run: PYTHONPATH=src pytest tests/e2e -v --rootdir=.
+        env:
+          BINPROBE_E2E: "1"
+          CC: mipsel-linux-gnu-gcc

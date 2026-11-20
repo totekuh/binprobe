@@ -8,8 +8,8 @@
  * Every name here is a public libc/kernel symbol (or, for alloc_buf, a generic
  * "*alloc*" out-param helper matched by the detector's name heuristic) — nothing
  * is specific to any target driver. */
-#ifndef SEMBC_E2E_SINK_H
-#define SEMBC_E2E_SINK_H
+#ifndef BINPROBE_E2E_SINK_H
+#define BINPROBE_E2E_SINK_H
 
 #include <stddef.h>
 

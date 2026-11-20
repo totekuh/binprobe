@@ -7,8 +7,8 @@ suite for integrated detection on real compiled code.
 from _pcode_builders import calls as _calls
 from _pcode_builders import const, mkfunc, op, vn
 
-from sem_boundcheck.pcode.allocs import find_allocations
-from sem_boundcheck.pcode.sinks import find_sinks
+from binprobe.pcode.allocs import find_allocations
+from binprobe.pcode.sinks import find_sinks
 
 
 class TestAllocSize:
