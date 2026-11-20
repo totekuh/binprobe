@@ -53,7 +53,9 @@ def _print_report(results):
         guarded = c.get("guard_type") != "none"
         typer.echo(f"{c['function']} @ {Path(c['file']).name}")
         if guarded:
-            typer.echo(f"    sink:       {c.get('sink', '?')} (length bounded by guard)")
+            typer.echo(
+                f"    sink:       {c.get('sink', '?')} (length bounded by guard)"
+            )
         else:
             typer.echo(f"    sink:       {c.get('sink', '?')} (no bounds check)")
         typer.echo(

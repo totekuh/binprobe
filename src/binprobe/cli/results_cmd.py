@@ -5,7 +5,6 @@ import json
 import logging
 import shutil
 from pathlib import Path
-from typing import Optional
 
 import typer
 
@@ -13,6 +12,7 @@ import typer
 class OutputFormat(str, enum.Enum):
     json = "json"
     sarif = "sarif"
+
 
 from ..results_cache import RESULTS_DIR, list_results, read_manifest, read_verified
 from ..sarif import to_sarif
@@ -41,7 +41,9 @@ def results_list():
                 ts = ts.split("T")[0]
             confirmed = manifest.get("n_confirmed", "?")
             candidates = manifest.get("n_candidates", "?")
-            typer.echo(f"{d.name[:12]}  {name}  {ts}  {candidates} candidates, {confirmed} confirmed")
+            typer.echo(
+                f"{d.name[:12]}  {name}  {ts}  {candidates} candidates, {confirmed} confirmed"
+            )
         else:
             typer.echo(f"{d.name[:12]}  (no manifest)")
 
@@ -50,14 +52,16 @@ def results_list():
 
 @results_app.command("show")
 def results_show(
-    hash_prefix: str = typer.Argument(..., help="SHA-256 hash (or prefix) of a cached result."),
-    fmt: Optional[OutputFormat] = typer.Option(
+    hash_prefix: str = typer.Argument(
+        ..., help="SHA-256 hash (or prefix) of a cached result."
+    ),
+    fmt: OutputFormat | None = typer.Option(  # noqa: B008
         None,
         "-f",
         "--format",
         help="Output format (omit for human-readable).",
     ),
-    output: Optional[str] = typer.Option(
+    output: str | None = typer.Option(
         None,
         "-o",
         "--output",
@@ -128,7 +132,9 @@ def results_clear(
         typer.echo("no results directory")
         raise typer.Exit()
 
-    entries = [d for d in RESULTS_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    entries = [
+        d for d in RESULTS_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")
+    ]
     if not entries:
         typer.echo("no cached results")
         raise typer.Exit()
@@ -147,7 +153,11 @@ def _find_entry(hash_prefix):
         typer.echo("no results directory")
         return None
 
-    matches = [d for d in RESULTS_DIR.iterdir() if d.is_dir() and d.name.startswith(hash_prefix)]
+    matches = [
+        d
+        for d in RESULTS_DIR.iterdir()
+        if d.is_dir() and d.name.startswith(hash_prefix)
+    ]
     if not matches:
         typer.echo(f"no result matching '{hash_prefix}'")
         return None
@@ -179,7 +189,9 @@ def _print_verified(verified):
         guarded = c.get("guard_type") != "none"
         typer.echo(f"{c['function']} @ {Path(c['file']).name}")
         if guarded:
-            typer.echo(f"    sink:       {c.get('sink', '?')} (length bounded by guard)")
+            typer.echo(
+                f"    sink:       {c.get('sink', '?')} (length bounded by guard)"
+            )
         else:
             typer.echo(f"    sink:       {c.get('sink', '?')} (no bounds check)")
         typer.echo(

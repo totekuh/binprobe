@@ -4,7 +4,7 @@ Pure-python: no Ghidra, Docker or binary. The filter helper and the SARIF
 builder both operate on plain dicts, so they are exercised directly.
 """
 
-from binprobe.cli import _apply_filters
+from binprobe.cli.scan import _apply_filters
 from binprobe.sarif import RULE_ID, to_sarif
 
 

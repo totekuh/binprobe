@@ -1,4 +1,12 @@
-.PHONY: install uninstall test lint clean e2e
+.PHONY: help install uninstall test lint clean e2e
+
+help:
+	@echo "install    Install via pipx"
+	@echo "uninstall  Remove pipx install"
+	@echo "test       Lint + unit tests"
+	@echo "lint       Ruff check + format"
+	@echo "e2e        End-to-end tests (Docker + Ghidra)"
+	@echo "clean      Remove caches and build artifacts"
 
 install:
 	pipx uninstall binprobe || echo "Not installed, skipping uninstall"

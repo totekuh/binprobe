@@ -80,7 +80,9 @@ def verify_all(candidates):
 
     log.info(
         "%d candidates: %d confirmed, %d unconfirmed",
-        len(candidates), len(confirmed), len(unconfirmed),
+        len(candidates),
+        len(confirmed),
+        len(unconfirmed),
     )
     return {
         "confirmed": confirmed,

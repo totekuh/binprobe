@@ -1,7 +1,6 @@
 """CLI entry point for binprobe."""
 
 import logging
-from typing import Optional
 
 import typer
 
@@ -51,14 +50,18 @@ def main(
         datefmt="%H:%M:%S",
     )
     if ctx.invoked_subcommand is None:
-        typer.echo(f"binprobe {__version__} — run 'binprobe scan --help' or 'binprobe --help'")
+        typer.echo(
+            f"binprobe {__version__} — run 'binprobe scan --help' or 'binprobe --help'"
+        )
         raise typer.Exit()
 
 
 @app.command()
 def scan(
-    target: str = typer.Argument(..., help="Binary file (.ko, ELF) or directory of *.pcode.json files."),
-    output: Optional[str] = typer.Option(
+    target: str = typer.Argument(
+        ..., help="Binary file (.ko, ELF) or directory of *.pcode.json files."
+    ),
+    output: str | None = typer.Option(
         None,
         "-o",
         "--output",
@@ -83,19 +86,19 @@ def scan(
         help="Force re-decompilation even if cache is valid.",
         rich_help_panel="Decompilation",
     ),
-    confidence: Optional[str] = typer.Option(
+    confidence: str | None = typer.Option(
         None,
         "--confidence",
         help="Keep only candidates with this capacity confidence (high or low).",
         rich_help_panel="Filtering",
     ),
-    min_gap: Optional[int] = typer.Option(
+    min_gap: int | None = typer.Option(
         None,
         "--min-gap",
         help="Keep only candidates whose gap (bytes) is at least this.",
         rich_help_panel="Filtering",
     ),
-    function: Optional[str] = typer.Option(
+    function: str | None = typer.Option(
         None,
         "--function",
         help="Keep only candidates whose function name matches this regex.",
