@@ -16,5 +16,5 @@ services:
     environment:
       GHIDRA_INSTALL_DIR: /opt/ghidra
       BINPROBE_E2E: "1"
-      CC: mipsel-linux-gnu-gcc
+      BINPROBE_E2E_ARCHS: "mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc"
       PYTHONPATH: /app/src

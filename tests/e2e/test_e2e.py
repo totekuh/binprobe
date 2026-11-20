@@ -1,9 +1,10 @@
-"""End-to-end detector tests over a freshly cross-compiled MIPS:LE:32 binary.
+"""End-to-end detector tests over freshly cross-compiled binaries.
 
-The suite compiles ``cases/cases.c`` (authored positive/negative patterns) with a
-mipsel cross-compiler, runs the real ``ghidra-decomp --pcode`` pipeline, then
-``detect`` + Z3 ``verify`` and asserts per function. Nothing is vendored: the
-binary and its pcode are built on the fly and discarded.
+The suite compiles ``cases/cases.c`` with each cross-compiler listed in
+``BINPROBE_E2E_ARCHS`` (comma-separated, default: mipsel-linux-gnu-gcc),
+runs the real ``ghidra-decomp --pcode`` pipeline, then ``detect`` + Z3
+``verify`` and asserts per function. Nothing is vendored: the binaries and
+their pcode are built on the fly and discarded.
 
 Expectation is the function-name contract:
   * ``pos_*`` must be a Z3-confirmed overflow;
@@ -13,9 +14,9 @@ adds per-case assertions where the point is a specific path (e.g. the out-param
 case must link at high confidence). The guard constant is intentionally not
 pinned: the compiler lowers ``<= K`` to ``< K+1``, so the raw bound varies.
 
-Skipped unless ``BINPROBE_E2E=1`` and both the cross-compiler and ``ghidra-decomp``
-are on PATH, so the default unit suite never needs Docker or Ghidra. ``make e2e``
-runs it inside the Docker image where both are present.
+Skipped unless ``BINPROBE_E2E=1`` and at least one listed compiler and
+``ghidra-decomp`` are on PATH, so the default unit suite never needs Docker or
+Ghidra. ``make e2e`` runs it inside the Docker image where both are present.
 """
 
 import os
@@ -32,25 +33,23 @@ from binprobe.verifier import verify_all
 HERE = Path(__file__).parent
 BUILD_SH = HERE / "build.sh"
 CASES_C = HERE / "cases" / "cases.c"
-CC = os.environ.get("CC", "mipsel-linux-gnu-gcc")
 
-_ENABLED = (
-    os.environ.get("BINPROBE_E2E") == "1"
-    and shutil.which(CC) is not None
-    and shutil.which("ghidra-decomp") is not None
-)
+# Discover available cross-compilers from the environment.
+_ARCHS_ENV = os.environ.get("BINPROBE_E2E_ARCHS", "mipsel-linux-gnu-gcc")
+_ALL_CCS = [cc.strip() for cc in _ARCHS_ENV.split(",") if cc.strip()]
+_HAS_GHIDRA_DECOMP = shutil.which("ghidra-decomp") is not None
+_ENABLED = os.environ.get("BINPROBE_E2E") == "1" and _HAS_GHIDRA_DECOMP
+_AVAILABLE_CCS = [cc for cc in _ALL_CCS if shutil.which(cc)] if _ENABLED else []
+
 pytestmark = pytest.mark.skipif(
-    not _ENABLED,
-    reason="e2e disabled; set BINPROBE_E2E=1 with mipsel gcc + ghidra-decomp (make e2e)",
+    not _AVAILABLE_CCS,
+    reason="e2e disabled; set BINPROBE_E2E=1 with cross-compilers + ghidra-decomp (make e2e)",
 )
 
 _CASE_FUNCS = re.findall(r"^long (\w+)\(", CASES_C.read_text(), re.MULTILINE)
 POSITIVES = [f for f in _CASE_FUNCS if f.startswith("pos_")]
 NEGATIVES = [f for f in _CASE_FUNCS if f.startswith("neg_")]
 
-# Extra per-case assertions on the winning candidate, keyed by function name.
-# ``source``/``confidence`` match the candidate dict; ``link`` is a substring the
-# capacity detail must contain (which recovery path proved the buffer).
 EXPECT = {
     "pos_outparam_void_cap64": {
         "source": "heap",
@@ -88,12 +87,21 @@ EXPECT = {
     "pos_sendto_cap16": {"source": "heap", "confidence": "high"},
 }
 
+# Per-arch skip list for known arch-specific failures (e.g. Ghidra pcode
+# quirks on a specific target). Add entries as (cc, function_name).
+ARCH_SKIP = set()
 
-@pytest.fixture(scope="session")
-def pipeline(tmp_path_factory):
-    """Compile + decompile + detect + verify once; return results by function."""
-    build_dir = tmp_path_factory.mktemp("e2e_build")
-    env = {**os.environ, "BUILD_DIR": str(build_dir)}
+
+def _arch_label(cc):
+    """Short label from a cross-compiler name: 'mipsel-linux-gnu-gcc' -> 'mipsel'."""
+    return cc.split("-")[0]
+
+
+def _run_pipeline(cc, tmp_path_factory):
+    """Compile + decompile + detect + verify for one arch."""
+    label = _arch_label(cc)
+    build_dir = tmp_path_factory.mktemp(f"e2e_{label}")
+    env = {**os.environ, "BUILD_DIR": str(build_dir), "CC": cc}
     proc = subprocess.run(
         ["bash", str(BUILD_SH)],
         check=False,
@@ -103,7 +111,7 @@ def pipeline(tmp_path_factory):
     )
     if proc.returncode != 0:
         raise RuntimeError(
-            f"build.sh failed (exit {proc.returncode})\n"
+            f"build.sh failed for {cc} (exit {proc.returncode})\n"
             f"stdout: {proc.stdout}\nstderr: {proc.stderr}"
         )
     decomp = Path(proc.stdout.strip().splitlines()[-1])
@@ -116,7 +124,22 @@ def pipeline(tmp_path_factory):
     return {
         "confirmed": {c["function"] for c in verdicts["confirmed"]},
         "candidates": by_func,
+        "cc": cc,
     }
+
+
+# Cache pipelines per session so each arch compiles only once.
+_pipeline_cache = {}
+
+
+@pytest.fixture(scope="session")
+def pipeline_factory(tmp_path_factory):
+    def get(cc):
+        if cc not in _pipeline_cache:
+            _pipeline_cache[cc] = _run_pipeline(cc, tmp_path_factory)
+        return _pipeline_cache[cc]
+
+    return get
 
 
 def test_cases_discovered():
@@ -124,30 +147,49 @@ def test_cases_discovered():
     assert NEGATIVES, "no neg_* cases found in cases.c"
 
 
+@pytest.mark.parametrize(
+    "cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS]
+)
 @pytest.mark.parametrize("fn", POSITIVES)
-def test_positive_confirmed(pipeline, fn):
+def test_positive_confirmed(pipeline_factory, cc, fn):
+    if (cc, fn) in ARCH_SKIP:
+        pytest.skip(f"{fn} skipped on {_arch_label(cc)}")
+    pipeline = pipeline_factory(cc)
+    arch = _arch_label(cc)
     assert fn in pipeline["confirmed"], (
-        f"{fn} expected a confirmed overflow; "
+        f"[{arch}] {fn} expected a confirmed overflow; "
         f"candidates={pipeline['candidates'].get(fn)}"
     )
     cand = pipeline["candidates"][fn][0]
     m = re.search(r"_cap(\d+)$", fn)
     if m:
         cap = int(m.group(1))
-        assert cand["alloc_size"] == cap, f"{fn} capacity {cand['alloc_size']} != {cap}"
+        assert cand["alloc_size"] == cap, (
+            f"[{arch}] {fn} capacity {cand['alloc_size']} != {cap}"
+        )
     exp = EXPECT.get(fn, {})
     if "source" in exp:
         assert cand["capacity_source"] == exp["source"]
     if "confidence" in exp:
-        assert cand["capacity_confidence"] == exp["confidence"]
+        assert cand["capacity_confidence"] == exp["confidence"], (
+            f"[{arch}] {fn} confidence {cand['capacity_confidence']!r} != {exp['confidence']!r}"
+        )
     if "link" in exp:
         assert exp["link"] in cand["alloc_call"], (
-            f"{fn} detail {cand['alloc_call']!r} lacks {exp['link']!r}"
+            f"[{arch}] {fn} detail {cand['alloc_call']!r} lacks {exp['link']!r}"
         )
 
 
+@pytest.mark.parametrize(
+    "cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS]
+)
 @pytest.mark.parametrize("fn", NEGATIVES)
-def test_negative_not_confirmed(pipeline, fn):
+def test_negative_not_confirmed(pipeline_factory, cc, fn):
+    if (cc, fn) in ARCH_SKIP:
+        pytest.skip(f"{fn} skipped on {_arch_label(cc)}")
+    pipeline = pipeline_factory(cc)
+    arch = _arch_label(cc)
     assert fn not in pipeline["confirmed"], (
-        f"{fn} must not be confirmed; candidates={pipeline['candidates'].get(fn)}"
+        f"[{arch}] {fn} must not be confirmed; "
+        f"candidates={pipeline['candidates'].get(fn)}"
     )
