@@ -56,6 +56,13 @@ SINK_SPECS = {
 # arg1, so capacity must be recovered for arg1, not arg0.
 SINK_DEST = {
     "copy_to_user": 1,
+    # I/O read-into-buffer: fd is arg0, buffer is arg1
+    "recv": 1,
+    "recvfrom": 1,
+    "read": 1,
+    "pread": 1,
+    "pread64": 1,
+    # I/O read-from-buffer: fd is arg0, source buffer is arg1
     "write": 1,
     "send": 1,
     "sendto": 1,

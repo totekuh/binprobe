@@ -173,7 +173,7 @@ class TestSinkSpecs:
         assert len(sinks) == 1
         assert sinks[0].callee == "recv"
         assert sinks[0].length_vn == "vlen"
-        assert sinks[0].dest_vn == "vfd"
+        assert sinks[0].dest_vn == "vbuf"
 
     def test_recvfrom_is_a_sink_with_length_at_arg2(self):
         f = mkfunc(
@@ -195,6 +195,7 @@ class TestSinkSpecs:
         assert len(sinks) == 1
         assert sinks[0].callee == "read"
         assert sinks[0].length_vn == "vn"
+        assert sinks[0].dest_vn == "vbuf"
 
     def test_fgets_is_a_sink_with_length_at_arg1(self):
         f = mkfunc(
