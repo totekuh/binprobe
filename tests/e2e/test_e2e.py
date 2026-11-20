@@ -86,11 +86,15 @@ def pipeline(tmp_path_factory):
     env = {**os.environ, "BUILD_DIR": str(build_dir)}
     proc = subprocess.run(
         ["bash", str(BUILD_SH)],
-        check=True,
         capture_output=True,
         text=True,
         env=env,
     )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"build.sh failed (exit {proc.returncode})\n"
+            f"stdout: {proc.stdout}\nstderr: {proc.stderr}"
+        )
     decomp = Path(proc.stdout.strip().splitlines()[-1])
     candidates, _n_funcs, _n_sinks, _failures = detect(decomp)
     verdicts = verify_all(candidates)
