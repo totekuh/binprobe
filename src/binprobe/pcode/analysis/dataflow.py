@@ -10,7 +10,7 @@ follow *all* input varnodes of each defining op, so pointer arithmetic and SSA
 phi nodes are transparent without special-casing.
 """
 
-from .model import input_const, input_vn
+from ..ir.model import input_const, input_vn
 
 
 class SliceTooLarge(Exception):

@@ -22,9 +22,9 @@ classifiers = [
     "Topic :: Security",
 ]
 dependencies = [
-    "click",
-    "z3-solver",
-    "ghidra-decomp",
+    "click>=8.0",
+    "z3-solver>=4.12",
+    "ghidra-decomp>=1.1.0",
 ]
 
 [dependency-groups]

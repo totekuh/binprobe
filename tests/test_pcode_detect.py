@@ -8,8 +8,8 @@ detection on real compiled code is covered by the Docker e2e suite.
 from _pcode_builders import blk, const, func_dict, mkfunc, op, vn
 from _pcode_builders import calls as _calls
 
+from binprobe.pcode.analysis.sinks import find_sinks
 from binprobe.pcode.detector import detect, detect_in_func
-from binprobe.pcode.sinks import find_sinks
 
 
 class TestGuardConst:

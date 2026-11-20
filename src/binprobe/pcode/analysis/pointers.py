@@ -13,8 +13,8 @@ global), while a value produced by a ``LOAD``/``CALL`` resolves to an opaque
 displacements folded along the way.
 """
 
+from ..ir.model import input_const, input_vn
 from .dataflow import SliceTooLarge
-from .model import input_const, input_vn
 
 _TRANSPARENT = {"CAST", "COPY", "INT_ZEXT", "INT_SEXT", "SUBPIECE", "MULTIEQUAL"}
 _ADD = {"INT_ADD", "PTRADD"}

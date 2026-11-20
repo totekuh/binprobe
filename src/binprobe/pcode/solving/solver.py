@@ -17,8 +17,8 @@ overflow constraint is always unsigned.
 
 from z3 import UGT, ULE, ULT, And, BitVec, BitVecVal, Not, Optimize, Or, Solver, sat
 
-from .checkers import Checker
-from .model import input_const, input_vn, op_output_vn
+from ..analysis.checkers import Checker
+from ..ir.model import input_const, input_vn, op_output_vn
 
 # ---------------------------------------------------------------------------
 # Pre-filter constants (unchanged from guards.py)

@@ -8,7 +8,7 @@ real — any length exceeding the buffer size overflows.
 No solver needed: this is a set-intersection check on the backward slices.
 """
 
-from .checkers import Checker
+from ..analysis.checkers import Checker
 
 
 class UnguardedCopyChecker(Checker):

@@ -9,11 +9,11 @@ import pytest
 from _pcode_builders import A0, FIELD, blk, const, mkfunc, op, vn
 from _pcode_builders import calls as _calls
 
-from binprobe.pcode.capacity import allocation_fields
-from binprobe.pcode.cfg import Dominators
-from binprobe.pcode.dataflow import backward_slice
-from binprobe.pcode.model import Func
-from binprobe.pcode.pointers import dest_fields, resolve_pointer
+from binprobe.pcode.analysis.capacity import allocation_fields
+from binprobe.pcode.analysis.dataflow import backward_slice
+from binprobe.pcode.analysis.pointers import dest_fields, resolve_pointer
+from binprobe.pcode.ir.cfg import Dominators
+from binprobe.pcode.ir.model import Func
 
 
 class TestModel:
@@ -68,7 +68,7 @@ class TestDataflow:
         assert "x" in vns and "ptr" not in vns
 
     def test_slice_too_large_raises_not_truncates(self):
-        from binprobe.pcode.dataflow import SliceTooLarge
+        from binprobe.pcode.analysis.dataflow import SliceTooLarge
 
         f = mkfunc(
             ops=[
@@ -102,7 +102,7 @@ class TestDominators:
         # A no-pred stub is listed before the real entry; the dominator root must
         # be the block whose start == func.entry ("00001000"), not the first
         # predecessor-less block in list order.
-        from binprobe.pcode.cfg import _entry_block
+        from binprobe.pcode.ir.cfg import _entry_block
 
         f = mkfunc(
             blocks=[

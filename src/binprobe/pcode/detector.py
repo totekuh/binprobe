@@ -18,15 +18,15 @@ libc/kernel names and the ``alloc`` substring, never by any one driver's symbols
 
 from pathlib import Path
 
-from .allocs import find_allocations
-from .capacity import recover_capacity
-from .cfg import Dominators
-from .checkers import SinkContext, run_checkers
-from .dataflow import SliceTooLarge, backward_slice
-from .model import Func, input_vn
-from .sinks import find_sinks
-from .solver import SolverGuardChecker, compare_ops
-from .unguarded import UnguardedCopyChecker
+from .analysis.allocs import find_allocations
+from .analysis.capacity import recover_capacity
+from .analysis.checkers import SinkContext, run_checkers
+from .analysis.dataflow import SliceTooLarge, backward_slice
+from .analysis.sinks import find_sinks
+from .ir.cfg import Dominators
+from .ir.model import Func, input_vn
+from .solving.solver import SolverGuardChecker, compare_ops
+from .solving.unguarded import UnguardedCopyChecker
 
 # Checkers run in order; first one that returns candidates wins.
 # SolverGuardChecker is more specific (wrong bound) than UnguardedCopyChecker

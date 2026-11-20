@@ -11,7 +11,7 @@ Linking an allocation to the buffer a sink writes, and the resulting capacity +
 confidence, lives in :mod:`capacity`.
 """
 
-from .model import input_vn, op_output_vn
+from ..ir.model import input_vn, op_output_vn
 
 # Well-known allocator names (kernel + libc). The generic ``"alloc" in name``
 # test below catches most; this set covers names that lack the substring.

@@ -16,9 +16,9 @@ Sources, no driver-specific knowledge:
 4. **Unlinked / stack** — low-confidence fallbacks.
 """
 
+from ..ir.model import input_const, input_vn, op_output_vn
 from .allocs import find_allocations
 from .dataflow import backward_slice
-from .model import input_const, input_vn, op_output_vn
 from .pointers import dest_fields, resolve_pointer
 
 

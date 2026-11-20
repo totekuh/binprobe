@@ -8,8 +8,8 @@ Docker e2e suite exercises the same tiers on real compiled code.
 from _pcode_builders import A0, const, mkfunc, op, vn
 from _pcode_builders import calls as _calls
 
-from binprobe.pcode.capacity import recover_capacity
-from binprobe.pcode.sinks import find_sinks
+from binprobe.pcode.analysis.capacity import recover_capacity
+from binprobe.pcode.analysis.sinks import find_sinks
 
 
 class TestCapacity:

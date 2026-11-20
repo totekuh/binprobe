@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .cfg import Dominators
-    from .model import Func
+    from ..ir.cfg import Dominators
+    from ..ir.model import Func
     from .sinks import Sink
 
 

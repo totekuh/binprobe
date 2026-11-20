@@ -6,7 +6,7 @@ directly, and asserts the solver result. No Ghidra, Docker or binary needed.
 
 from _pcode_builders import const, mkfunc, op, vn
 
-from binprobe.pcode.solver import (
+from binprobe.pcode.solving.solver import (
     check_guard_overflow,
     compare_ops,
     plausible_guard,

@@ -3,14 +3,18 @@
 Consumes the ``*.pcode.json`` sidecars emitted by ``ghidra-decomp --pcode`` and
 finds buffer-overflow candidates: a write sink whose length operand is bounded by
 a guard constant larger than the destination buffer's capacity.
+
+Subpackages:
+
+- ``ir`` — pcode IR data model and control-flow graph primitives
+- ``analysis`` — sinks, allocators, dataflow, capacity, pointers, checkers
+- ``solving`` — Z3-based verification and unguarded-copy detection
 """
 
 __all__ = ["detect"]
 
 
 def __getattr__(name):
-    # Lazy so importing submodules (model, cfg, dataflow) does not require the
-    # whole package to import cleanly.
     if name == "detect":
         from .detector import detect
 
