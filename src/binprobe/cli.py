@@ -45,39 +45,42 @@ def _print_report(results):
     n_confirmed = summary.get("confirmed_overflows", 0)
     n_unconfirmed = summary.get("unconfirmed", 0)
 
-    log.info(
-        "%d candidates, %d satisfiable, %d unsatisfiable",
-        total, n_confirmed, n_unconfirmed,
+    click.echo(
+        f"\n{total} candidates, {n_confirmed} satisfiable, {n_unconfirmed} unsatisfiable"
     )
 
     if not confirmed:
-        log.info("no satisfiable mismatches found")
+        click.echo("no satisfiable mismatches found")
         return
 
+    click.echo()
     for c in confirmed:
         z = c["z3"]
-        log.info("%s @ %s", c["function"], Path(c["file"]).name)
-        log.info("    sink:       %s (length bounded by guard)", c.get("sink", "?"))
-        log.info(
-            "    capacity:   %s (%dB) via %s [%s confidence]",
-            c["alloc_hex"], c["alloc_size"], c["alloc_call"],
-            c.get("capacity_confidence", "?"),
+        guarded = c.get("guard_type") != "none"
+        click.echo(f"{c['function']} @ {Path(c['file']).name}")
+        if guarded:
+            click.echo(f"    sink:       {c.get('sink', '?')} (length bounded by guard)")
+        else:
+            click.echo(f"    sink:       {c.get('sink', '?')} (no bounds check)")
+        click.echo(
+            f"    capacity:   {c['alloc_hex']} ({c['alloc_size']}B) via {c['alloc_call']}"
+            f" [{c.get('capacity_confidence', '?')} confidence]"
         )
-        log.info("    guard:      %s", c["guard_check"])
-        log.info("    guard max:  %s (%dB)", c["guard_hex"], c["guard_const"])
-        log.info(
-            "    gap:        %dB — guard permits %dB more than capacity",
-            z["gap"], z["gap"],
-        )
-        log.info(
-            "    example:    length %dB passes guard, exceeds capacity by %dB",
-            z["data_size"], z["overflow_bytes"],
+        click.echo(f"    guard:      {c['guard_check']}")
+        if guarded:
+            click.echo(f"    guard max:  {c['guard_hex']} ({c['guard_const']}B)")
+            click.echo(
+                f"    gap:        {z['gap']}B — guard permits {z['gap']}B more than capacity"
+            )
+        click.echo(
+            f"    example:    length {z['data_size']}B passes guard, "
+            f"exceeds capacity by {z['overflow_bytes']}B"
         )
         if z.get("signed_guard"):
-            log.warning(
+            click.echo(
                 "    note:       signed guard — a negative length wraps to a huge copy"
             )
-        log.info("    z3:         sat")
+        click.echo("    z3:         sat")
 
 
 def _results_dir(output, target, file_hash):
@@ -240,10 +243,11 @@ def main(
         log.info("%d candidates after filter", len(candidates))
 
     for c in candidates:
-        log.info(
-            "  %s: capacity=%s guard=%s gap=%sB",
-            c["function"], c["alloc_hex"], c["guard_hex"], c["gap"],
-        )
+        if c["gap"] is not None:
+            detail = f"guard={c['guard_hex']} gap={c['gap']}B"
+        else:
+            detail = "unguarded"
+        log.info("  %s: capacity=%s %s", c["function"], c["alloc_hex"], detail)
 
     candidates_path = results_dir / "candidates.json"
     with open(candidates_path, "w") as f:
@@ -254,9 +258,10 @@ def main(
     results = verify_all(candidates)
     for c in results["confirmed"]:
         z = c["z3"]
-        log.info("%s: sat — gap %sB", c["function"], z["gap"])
+        gap = f"gap {z['gap']}B" if z["gap"] is not None else "unguarded"
+        click.echo(f"{c['function']}: sat — {gap}")
     for c in results["unconfirmed"]:
-        log.info("%s: %s", c["function"], c["z3"]["status"])
+        click.echo(f"{c['function']}: {c['z3']['status']}")
 
     verified_path = results_dir / "verified.json"
     with open(verified_path, "w") as f:
