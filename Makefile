@@ -29,6 +29,6 @@ e2e:
 # never copied in, so there is nothing of it to clean here.
 clean:
 	rm -rf results/ ./*-results/
-	rm -rf ~/.cache/binprobe/
+	rm -rf ~/.cache/binprobe/ ~/.cache/binprobe/results/
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +
 	rm -rf .pytest_cache/ .ruff_cache/ build/ dist/ src/*.egg-info/

@@ -1,0 +1,198 @@
+"""Scan command: the main detection pipeline."""
+
+import json
+import logging
+import re
+from pathlib import Path
+
+import typer
+
+from .. import __version__
+from ..cache import ensure_decomp
+from ..pcode import detect
+from ..results_cache import write_results
+from ..sarif import to_sarif
+from ..verifier import verify_all
+
+log = logging.getLogger(__name__)
+
+
+def _apply_filters(candidates, confidence, min_gap, function):
+    func_re = re.compile(function) if function else None
+    out = []
+    for c in candidates:
+        if confidence and c.get("capacity_confidence") != confidence:
+            continue
+        if min_gap is not None and c.get("gap", 0) < min_gap:
+            continue
+        if func_re and not func_re.search(c.get("function", "")):
+            continue
+        out.append(c)
+    return out
+
+
+def _print_report(results):
+    confirmed = results.get("confirmed", [])
+    summary = results.get("summary", {})
+
+    total = summary.get("total_candidates", 0)
+    n_confirmed = summary.get("confirmed_overflows", 0)
+    n_unconfirmed = summary.get("unconfirmed", 0)
+
+    typer.echo(
+        f"\n{total} candidates, {n_confirmed} satisfiable, {n_unconfirmed} unsatisfiable"
+    )
+
+    if not confirmed:
+        typer.echo("no satisfiable mismatches found")
+        return
+
+    typer.echo()
+    for c in confirmed:
+        z = c["z3"]
+        guarded = c.get("guard_type") != "none"
+        typer.echo(f"{c['function']} @ {Path(c['file']).name}")
+        if guarded:
+            typer.echo(f"    sink:       {c.get('sink', '?')} (length bounded by guard)")
+        else:
+            typer.echo(f"    sink:       {c.get('sink', '?')} (no bounds check)")
+        typer.echo(
+            f"    capacity:   {c['alloc_hex']} ({c['alloc_size']}B) via {c['alloc_call']}"
+            f" [{c.get('capacity_confidence', '?')} confidence]"
+        )
+        typer.echo(f"    guard:      {c['guard_check']}")
+        if guarded:
+            typer.echo(f"    guard max:  {c['guard_hex']} ({c['guard_const']}B)")
+            typer.echo(
+                f"    gap:        {z['gap']}B — guard permits {z['gap']}B more than capacity"
+            )
+        typer.echo(
+            f"    example:    length {z['data_size']}B passes guard, "
+            f"exceeds capacity by {z['overflow_bytes']}B"
+        )
+        if z.get("signed_guard"):
+            typer.echo(
+                "    note:       signed guard — a negative length wraps to a huge copy"
+            )
+        typer.echo("    z3:         sat")
+
+
+def run_scan(
+    target,
+    output,
+    json_out,
+    sarif_out,
+    force_decomp,
+    confidence,
+    min_gap,
+    function,
+    jobs,
+):
+    target = Path(target).resolve()
+
+    if jobs < 0:
+        log.error("--jobs must be >= 0 (0 = one worker per CPU)")
+        raise typer.Exit(code=1)
+    if function:
+        try:
+            re.compile(function)
+        except re.error as e:
+            log.error("--function is not a valid regex: %s", e)
+            raise typer.Exit(code=1)
+
+    log.info("binprobe v%s", __version__)
+    log.info("target: %s", target)
+
+    # Step 1: Decompile to high-pcode (cached)
+    decomp = None
+    file_hash = None
+    if target.is_dir():
+        decomp = target
+        log.info("target is directory, skipping decompilation")
+    elif target.is_file():
+        if force_decomp:
+            from ..cache import decompile_to_cache, hash_file
+
+            file_hash = hash_file(target)
+            log.info("sha256: %s", file_hash)
+            log.info("forced re-decompilation...")
+            decomp, n = decompile_to_cache(target, file_hash)
+            log.info("decompiled %d functions", n)
+        else:
+            decomp, file_hash, cached, n = ensure_decomp(target)
+            log.info("sha256: %s", file_hash)
+            if cached:
+                log.info("cache hit: %d functions", n)
+            else:
+                log.info("cache miss, decompiling...")
+                log.info("decompiled %d functions", n)
+    else:
+        log.error("target not found: %s", target)
+        raise typer.Exit(code=1)
+
+    # Step 2: Sink-anchored data-flow detection over high-pcode
+    log.info("detecting overflow candidates (pcode data-flow)...")
+    candidates, n_funcs, n_sinks, failures = detect(decomp, jobs=jobs)
+    log.info(
+        "%d functions, %d write sinks, %d candidates", n_funcs, n_sinks, len(candidates)
+    )
+
+    if failures:
+        log.warning("%d file(s) failed to load/analyse:", len(failures))
+        for f in failures[:20]:
+            log.warning("  %s", f)
+        if len(failures) > 20:
+            log.warning("  ... and %d more", len(failures) - 20)
+        if n_funcs == 0:
+            log.error("no functions analysed — aborting")
+            raise typer.Exit(code=2)
+
+    if confidence or min_gap is not None or function:
+        candidates = _apply_filters(candidates, confidence, min_gap, function)
+        log.info("%d candidates after filter", len(candidates))
+
+    for c in candidates:
+        if c["gap"] is not None:
+            detail = f"guard={c['guard_hex']} gap={c['gap']}B"
+        else:
+            detail = "unguarded"
+        log.info("  %s: capacity=%s %s", c["function"], c["alloc_hex"], detail)
+
+    # Step 3: Z3 verdict
+    log.info("verifying with z3...")
+    results = verify_all(candidates)
+    for c in results["confirmed"]:
+        z = c["z3"]
+        gap = f"gap {z['gap']}B" if z["gap"] is not None else "unguarded"
+        typer.echo(f"{c['function']}: sat — {gap}")
+    for c in results["unconfirmed"]:
+        typer.echo(f"{c['function']}: {c['z3']['status']}")
+
+    # Step 4: Store results
+    sarif = None
+    if sarif_out:
+        sarif = to_sarif(results, artifact_uri=str(target))
+
+    if output:
+        out_dir = Path(output).resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with open(out_dir / "candidates.json", "w") as f:
+            json.dump(candidates, f, indent=2)
+        with open(out_dir / "verified.json", "w") as f:
+            json.dump(results, f, indent=2)
+        if sarif is not None:
+            with open(out_dir / "results.sarif", "w") as f:
+                json.dump(sarif, f, indent=2)
+        log.info("results written to %s", out_dir)
+    else:
+        cache_key = file_hash or target.name
+        results_dir = write_results(cache_key, target, candidates, results, sarif)
+        log.info("results cached at %s", results_dir)
+
+    # Report
+    if sarif_out:
+        typer.echo(json.dumps(sarif, indent=2, default=str))
+    elif json_out:
+        typer.echo(json.dumps(results, indent=2, default=str))
+    else:
+        _print_report(results)

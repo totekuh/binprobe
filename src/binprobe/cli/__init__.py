@@ -1,0 +1,122 @@
+"""CLI entry point for binprobe."""
+
+import logging
+from typing import Optional
+
+import typer
+
+from .. import __version__
+from .cache_cmd import cache_app
+from .results_cmd import results_app
+from .scan import run_scan
+
+log = logging.getLogger(__name__)
+
+
+def _version_callback(value: bool):
+    if value:
+        typer.echo(f"binprobe {__version__}")
+        raise typer.Exit()
+
+
+app = typer.Typer(
+    add_completion=False,
+    help="Static vulnerability scanner for compiled binaries.",
+)
+app.add_typer(cache_app, name="cache")
+app.add_typer(results_app, name="results")
+
+
+@app.callback(invoke_without_command=True)
+def main(
+    ctx: typer.Context,
+    version: bool = typer.Option(
+        False,
+        "-V",
+        "--version",
+        help="Show version and exit.",
+        callback=_version_callback,
+        is_eager=True,
+    ),
+    verbose: bool = typer.Option(
+        False,
+        "-v",
+        "--verbose",
+        help="Enable DEBUG logging.",
+    ),
+):
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    if ctx.invoked_subcommand is None:
+        typer.echo(f"binprobe {__version__} — run 'binprobe scan --help' or 'binprobe --help'")
+        raise typer.Exit()
+
+
+@app.command()
+def scan(
+    target: str = typer.Argument(..., help="Binary file (.ko, ELF) or directory of *.pcode.json files."),
+    output: Optional[str] = typer.Option(
+        None,
+        "-o",
+        "--output",
+        help="Results output directory.",
+        rich_help_panel="Output",
+    ),
+    json_out: bool = typer.Option(
+        False,
+        "--json-output",
+        help="Output JSON instead of human-readable report.",
+        rich_help_panel="Output",
+    ),
+    sarif_out: bool = typer.Option(
+        False,
+        "--sarif",
+        help="Emit SARIF 2.1.0 (also written to results.sarif). Wins over --json-output.",
+        rich_help_panel="Output",
+    ),
+    force_decomp: bool = typer.Option(
+        False,
+        "--force-decomp",
+        help="Force re-decompilation even if cache is valid.",
+        rich_help_panel="Decompilation",
+    ),
+    confidence: Optional[str] = typer.Option(
+        None,
+        "--confidence",
+        help="Keep only candidates with this capacity confidence (high or low).",
+        rich_help_panel="Filtering",
+    ),
+    min_gap: Optional[int] = typer.Option(
+        None,
+        "--min-gap",
+        help="Keep only candidates whose gap (bytes) is at least this.",
+        rich_help_panel="Filtering",
+    ),
+    function: Optional[str] = typer.Option(
+        None,
+        "--function",
+        help="Keep only candidates whose function name matches this regex.",
+        rich_help_panel="Filtering",
+    ),
+    jobs: int = typer.Option(
+        0,
+        "--jobs",
+        help="Parallel worker processes for detection (0 = one per CPU, 1 = serial).",
+        rich_help_panel="Performance",
+    ),
+):
+    """Run the full scan pipeline: decompile, detect, verify."""
+    run_scan(
+        target=target,
+        output=output,
+        json_out=json_out,
+        sarif_out=sarif_out,
+        force_decomp=force_decomp,
+        confidence=confidence,
+        min_gap=min_gap,
+        function=function,
+        jobs=jobs,
+    )

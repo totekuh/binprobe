@@ -22,6 +22,7 @@ classifiers = [
     "Topic :: Security",
 ]
 dependencies = [
+    "typer>=0.9",
     "click>=8.0",
     "z3-solver>=4.12",
     "ghidra-decomp>=1.1.0",
@@ -34,7 +35,7 @@ dev = [
 ]
 
 [project.scripts]
-binprobe = "binprobe.cli:main"
+binprobe = "binprobe.cli:app"
 
 [project.urls]
 Homepage = "https://github.com/totekuh/binprobe"

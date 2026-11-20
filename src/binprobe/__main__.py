@@ -1,5 +1,5 @@
 """Allow running as python -m binprobe."""
 
-from .cli import main
+from .cli import app
 
-main()
+app()
