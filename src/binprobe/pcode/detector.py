@@ -16,6 +16,7 @@ Nothing here is target-specific: sinks and allocators are matched by generic
 libc/kernel names and the ``alloc`` substring, never by any one driver's symbols.
 """
 
+import logging
 from pathlib import Path
 
 from .analysis.allocs import find_allocations
@@ -27,6 +28,8 @@ from .ir.cfg import Dominators
 from .ir.model import Func, input_vn
 from .solving.solver import SolverGuardChecker, compare_ops
 from .solving.unguarded import UnguardedCopyChecker
+
+log = logging.getLogger(__name__)
 
 # Checkers run in order; first one that returns candidates wins.
 # SolverGuardChecker is more specific (wrong bound) than UnguardedCopyChecker
@@ -161,7 +164,9 @@ def _detect_file(pf):
         sinks = find_sinks(func)
         cands = detect_in_func(func, sinks=sinks)
     except (ValueError, KeyError, OSError, SliceTooLarge) as e:
+        log.debug("failed to analyse %s: %s: %s", pf, type(e).__name__, e)
         return (False, 0, [], f"{pf}: {type(e).__name__}: {e}")
+    log.debug("%s: %d sinks, %d candidates", pf, len(sinks), len(cands))
     return (True, len(sinks), cands, None)
 
 

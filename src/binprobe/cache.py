@@ -7,12 +7,15 @@ Reuses cached output when hash matches, re-decompiles when it differs.
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 CACHE_DIR = Path.home() / ".cache" / "binprobe"
 MANIFEST_NAME = "binprobe_meta.json"
@@ -41,6 +44,7 @@ def _read_manifest(decomp_dir):
     except (json.JSONDecodeError, OSError):
         # A corrupt/truncated manifest is treated as no manifest -> re-decompile,
         # rather than crashing on a half-written cache.
+        log.warning("corrupt or unreadable cache manifest %s, will re-decompile", manifest)
         return None
 
 

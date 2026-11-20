@@ -8,6 +8,10 @@ This module splits them and builds the witness dict for downstream consumers
 There is no second solver call — the detection-time proof is authoritative.
 """
 
+import logging
+
+log = logging.getLogger(__name__)
+
 
 def _z3_result(candidate):
     """Build the z3 result dict from the detection-time proof."""
@@ -74,6 +78,10 @@ def verify_all(candidates):
         else:
             unconfirmed.append(entry)
 
+    log.info(
+        "%d candidates: %d confirmed, %d unconfirmed",
+        len(candidates), len(confirmed), len(unconfirmed),
+    )
     return {
         "confirmed": confirmed,
         "unconfirmed": unconfirmed,

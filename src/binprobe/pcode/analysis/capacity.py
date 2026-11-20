@@ -16,10 +16,14 @@ Sources, no driver-specific knowledge:
 4. **Unlinked / stack** — low-confidence fallbacks.
 """
 
+import logging
+
 from ..ir.model import input_const, input_vn, op_output_vn
 from .allocs import find_allocations
 from .dataflow import backward_slice
 from .pointers import dest_fields, resolve_pointer
+
+log = logging.getLogger(__name__)
 
 
 def _alloc_return_vn(func, alloc_seq):
@@ -246,4 +250,5 @@ def recover_capacity(func, sink, allocs=None):
         if stack is not None:
             return stack, "stack", "low", f"stack extent {stack}"
 
+    log.debug("no capacity recovered for sink %s in %s", sink.callee, func.name)
     return None, None, None, None

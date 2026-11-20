@@ -15,10 +15,14 @@ correctly because the guard constraint uses signed comparison operators while th
 overflow constraint is always unsigned.
 """
 
+import logging
+
 from z3 import UGT, ULE, ULT, And, BitVec, BitVecVal, Not, Optimize, Or, Solver, sat
 
 from ..analysis.checkers import Checker
 from ..ir.model import input_const, input_vn, op_output_vn
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Pre-filter constants (unchanged from guards.py)
@@ -247,6 +251,7 @@ def check_guard_overflow(
     s.add(UGT(len_bv, cap_bv))
 
     if s.check() != sat:
+        log.debug("guard check unsat for capacity=%d width=%d", capacity, width_bits)
         return None
 
     witness = s.model()[len_bv].as_long()

@@ -1,6 +1,7 @@
 """CLI entry point for binprobe."""
 
 import json
+import logging
 import re
 import sys
 from pathlib import Path
@@ -12,6 +13,8 @@ from .cache import ensure_decomp
 from .pcode import detect
 from .sarif import to_sarif
 from .verifier import verify_all
+
+log = logging.getLogger(__name__)
 
 
 def _apply_filters(candidates, confidence, min_gap, function):
@@ -42,37 +45,39 @@ def _print_report(results):
     n_confirmed = summary.get("confirmed_overflows", 0)
     n_unconfirmed = summary.get("unconfirmed", 0)
 
-    click.echo(
-        f"\n[*] {total} candidates, {n_confirmed} satisfiable, {n_unconfirmed} unsatisfiable"
+    log.info(
+        "%d candidates, %d satisfiable, %d unsatisfiable",
+        total, n_confirmed, n_unconfirmed,
     )
 
     if not confirmed:
-        click.echo("[-] no satisfiable mismatches found")
+        log.info("no satisfiable mismatches found")
         return
 
-    click.echo()
     for c in confirmed:
         z = c["z3"]
-        click.echo(f"[+] {c['function']} @ {Path(c['file']).name}")
-        click.echo(f"    sink:       {c.get('sink', '?')} (length bounded by guard)")
-        click.echo(
-            f"    capacity:   {c['alloc_hex']} ({c['alloc_size']}B) via {c['alloc_call']}"
-            f" [{c.get('capacity_confidence', '?')} confidence]"
+        log.info("%s @ %s", c["function"], Path(c["file"]).name)
+        log.info("    sink:       %s (length bounded by guard)", c.get("sink", "?"))
+        log.info(
+            "    capacity:   %s (%dB) via %s [%s confidence]",
+            c["alloc_hex"], c["alloc_size"], c["alloc_call"],
+            c.get("capacity_confidence", "?"),
         )
-        click.echo(f"    guard:      {c['guard_check']}")
-        click.echo(f"    guard max:  {c['guard_hex']} ({c['guard_const']}B)")
-        click.echo(
-            f"    gap:        {z['gap']}B — guard permits {z['gap']}B more than capacity"
+        log.info("    guard:      %s", c["guard_check"])
+        log.info("    guard max:  %s (%dB)", c["guard_hex"], c["guard_const"])
+        log.info(
+            "    gap:        %dB — guard permits %dB more than capacity",
+            z["gap"], z["gap"],
         )
-        click.echo(
-            f"    example:    length {z['data_size']}B passes guard, "
-            f"exceeds capacity by {z['overflow_bytes']}B"
+        log.info(
+            "    example:    length %dB passes guard, exceeds capacity by %dB",
+            z["data_size"], z["overflow_bytes"],
         )
         if z.get("signed_guard"):
-            click.echo(
+            log.warning(
                 "    note:       signed guard — a negative length wraps to a huge copy"
             )
-        click.echo("    z3:         sat")
+        log.info("    z3:         sat")
 
 
 def _results_dir(output, target, file_hash):
@@ -134,6 +139,12 @@ def _results_dir(output, target, file_hash):
     default=0,
     help="Parallel worker processes for detection (0 = one per CPU, 1 = serial).",
 )
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Enable DEBUG logging.",
+)
 @click.version_option(version=__version__)
 def main(
     target,
@@ -145,6 +156,7 @@ def main(
     min_gap,
     function,
     jobs,
+    verbose,
 ):
     """Find allocation/guard mismatches in binary drivers.
 
@@ -153,6 +165,12 @@ def main(
     Pipeline: Ghidra decompilation (high-pcode) -> sink-anchored data-flow
     detection -> Z3 verdict.
     """
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
     target = Path(target).resolve()
 
     if jobs < 0:
@@ -163,67 +181,68 @@ def main(
         except re.error as e:
             raise click.BadParameter(f"--function is not a valid regex: {e}") from e
 
-    click.echo(f"[*] binprobe v{__version__}")
-    click.echo(f"[*] target: {target}")
+    log.info("binprobe v%s", __version__)
+    log.info("target: %s", target)
 
     # Step 1: Decompile to high-pcode (cached)
     decomp = None
     file_hash = None
     if target.is_dir():
         decomp = target
-        click.echo("[*] target is directory, skipping decompilation")
+        log.info("target is directory, skipping decompilation")
     elif target.is_file():
         if force_decomp:
             from .cache import decompile_to_cache, hash_file
 
             file_hash = hash_file(target)
-            click.echo(f"[*] sha256: {file_hash}")
-            click.echo("[*] forced re-decompilation...")
+            log.info("sha256: %s", file_hash)
+            log.info("forced re-decompilation...")
             decomp, n = decompile_to_cache(target, file_hash)
-            click.echo(f"[+] decompiled {n} functions")
+            log.info("decompiled %d functions", n)
         else:
             decomp, file_hash, cached, n = ensure_decomp(target)
-            click.echo(f"[*] sha256: {file_hash}")
+            log.info("sha256: %s", file_hash)
             if cached:
-                click.echo(f"[+] cache hit: {n} functions")
+                log.info("cache hit: %d functions", n)
             else:
-                click.echo("[*] cache miss, decompiling...")
-                click.echo(f"[+] decompiled {n} functions")
+                log.info("cache miss, decompiling...")
+                log.info("decompiled %d functions", n)
     else:
-        click.echo(f"[-] error: {target} not found", err=True)
+        log.error("target not found: %s", target)
         sys.exit(1)
 
     results_dir = _results_dir(output, target, file_hash)
     results_dir.mkdir(parents=True, exist_ok=True)
-    click.echo(f"[*] results: {results_dir}")
+    log.info("results: %s", results_dir)
 
     # Step 2: Sink-anchored data-flow detection over high-pcode
-    click.echo("[*] detecting overflow candidates (pcode data-flow)...")
+    log.info("detecting overflow candidates (pcode data-flow)...")
     candidates, n_funcs, n_sinks, failures = detect(decomp, jobs=jobs)
-    click.echo(
-        f"[+] {n_funcs} functions, {n_sinks} write sinks, {len(candidates)} candidates"
+    log.info(
+        "%d functions, %d write sinks, %d candidates", n_funcs, n_sinks, len(candidates)
     )
 
     # Load/analysis failures are reported, never swallowed. A few unparseable
     # functions in a large binary are tolerated (exit 0); a scan where NOTHING
     # parsed is almost certainly broken (schema drift, bad decomp) — fail loud.
     if failures:
-        click.echo(f"[-] {len(failures)} file(s) failed to load/analyse:", err=True)
+        log.warning("%d file(s) failed to load/analyse:", len(failures))
         for f in failures[:20]:
-            click.echo(f"    {f}", err=True)
+            log.warning("  %s", f)
         if len(failures) > 20:
-            click.echo(f"    ... and {len(failures) - 20} more", err=True)
+            log.warning("  ... and %d more", len(failures) - 20)
         if n_funcs == 0:
-            click.echo("[-] no functions analysed — aborting", err=True)
+            log.error("no functions analysed — aborting")
             sys.exit(2)
 
     if confidence or min_gap is not None or function:
         candidates = _apply_filters(candidates, confidence, min_gap, function)
-        click.echo(f"[*] {len(candidates)} candidates after filter")
+        log.info("%d candidates after filter", len(candidates))
 
     for c in candidates:
-        click.echo(
-            f"    {c['function']}: capacity={c['alloc_hex']} guard={c['guard_hex']} gap={c['gap']}B"
+        log.info(
+            "  %s: capacity=%s guard=%s gap=%sB",
+            c["function"], c["alloc_hex"], c["guard_hex"], c["gap"],
         )
 
     candidates_path = results_dir / "candidates.json"
@@ -231,13 +250,13 @@ def main(
         json.dump(candidates, f, indent=2)
 
     # Step 3: Z3 verdict
-    click.echo("[*] verifying with z3...")
+    log.info("verifying with z3...")
     results = verify_all(candidates)
     for c in results["confirmed"]:
         z = c["z3"]
-        click.echo(f"[+] {c['function']}: sat — gap {z['gap']}B")
+        log.info("%s: sat — gap %sB", c["function"], z["gap"])
     for c in results["unconfirmed"]:
-        click.echo(f"[-] {c['function']}: {c['z3']['status']}")
+        log.info("%s: %s", c["function"], c["z3"]["status"])
 
     verified_path = results_dir / "verified.json"
     with open(verified_path, "w") as f:
