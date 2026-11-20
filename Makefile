@@ -8,13 +8,13 @@ uninstall:
 	pipx uninstall binprobe
 
 test:
-	pipx run ruff check src/ tests/
-	pipx run ruff format --check src/ tests/
-	PYTHONPATH=src pytest tests/ --rootdir=. -v
+	uv run ruff check src/ tests/
+	uv run ruff format --check src/ tests/
+	uv run pytest tests/ --rootdir=. -v
 
 lint:
-	pipx run ruff check src/ tests/
-	pipx run ruff format --check src/ tests/
+	uv run ruff check src/ tests/
+	uv run ruff format --check src/ tests/
 
 # End-to-end suite: cross-compile the authored C cases to MIPS:LE:32, decompile
 # with ghidra-decomp, then run detect + Z3 verify against them. Needs Docker and
