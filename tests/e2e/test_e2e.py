@@ -86,6 +86,7 @@ def pipeline(tmp_path_factory):
     env = {**os.environ, "BUILD_DIR": str(build_dir)}
     proc = subprocess.run(
         ["bash", str(BUILD_SH)],
+        check=False,
         capture_output=True,
         text=True,
         env=env,

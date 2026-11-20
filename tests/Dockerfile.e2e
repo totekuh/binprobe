@@ -2,13 +2,13 @@
 # Python package and ghidra-decomp. Ghidra itself is NOT baked in — it is mounted
 # read-only from the host at /opt/ghidra by docker-compose.e2e.yml, keeping the
 # image small and the build offline.
-# trixie ships JDK 21 (Ghidra 12.x requires Java >= 21) and the mipsel cross gcc.
+# trixie ships JDK 25; Ghidra 12.2 requires Java >= 23.
 FROM debian:trixie-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc-mipsel-linux-gnu \
         libc6-dev-mipsel-cross \
-        openjdk-21-jdk-headless \
+        openjdk-25-jdk-headless \
         python3 \
         python3-pip \
         ca-certificates \
@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Point Ghidra straight at the JDK so its launcher does not try to detect and
 # save a jdk_home into the read-only install mount.
-ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+ENV JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
 ENV PATH=$JAVA_HOME/bin:$PATH
 
 # Runtime deps for the package and the test runner, plus ghidra-decomp. Installed
