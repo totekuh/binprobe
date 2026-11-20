@@ -1,6 +1,8 @@
 # binprobe
 
-Find allocation/guard mismatches in binary drivers via **Ghidra high-pcode data-flow + Z3**.
+[![CI](https://github.com/totekuh/binprobe/actions/workflows/ci.yml/badge.svg)](https://github.com/totekuh/binprobe/actions/workflows/ci.yml)
+
+Binary vulnerability prober: sink-anchored data-flow analysis over **Ghidra high-pcode + Z3**.
 
 Discovers heap buffer overflows where a bounds check exists but uses the wrong constant,
 so the guard permits more bytes than the destination buffer holds.
@@ -97,7 +99,7 @@ make e2e    # Docker: cross-compile authored MIPS C cases and run the full
 No driver binary lives in the repo. Unit tests build pcode models in memory; the
 end-to-end suite (`tests/e2e/`) cross-compiles its own `pos_*`/`neg_*` cases to a
 MIPS:LE:32 shared object and exercises the real pipeline. `make e2e` needs Docker and a
-host Ghidra (`GHIDRA_INSTALL_DIR`, Java 21+).
+host Ghidra (`GHIDRA_INSTALL_DIR`, Java 23+).
 
 ## Limitations
 
