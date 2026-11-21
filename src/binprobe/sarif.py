@@ -16,6 +16,7 @@ SARIF_SCHEMA = (
 )
 
 RULE_ID = "guard-capacity-mismatch"
+RULE_ID_UNGUARDED = "unguarded-copy"
 
 _RULE = {
     "id": RULE_ID,
@@ -31,6 +32,43 @@ _RULE = {
         )
     },
     "defaultConfiguration": {"level": "error"},
+    "relationships": [
+        {
+            "target": {"id": "787", "toolComponent": {"name": "CWE"}},
+            "kinds": ["superset"],
+        }
+    ],
+}
+
+_RULE_UNGUARDED = {
+    "id": RULE_ID_UNGUARDED,
+    "name": "UnguardedCopy",
+    "shortDescription": {"text": "Copy sink with runtime-variable length and no bounds check"},
+    "fullDescription": {
+        "text": (
+            "A write sink copies a runtime-variable number of bytes into a "
+            "fixed-size buffer with no dominating branch constraining the length."
+        )
+    },
+    "defaultConfiguration": {"level": "error"},
+    "relationships": [
+        {
+            "target": {"id": "120", "toolComponent": {"name": "CWE"}},
+            "kinds": ["superset"],
+        }
+    ],
+}
+
+_CWE_TAXONOMY = {
+    "name": "CWE",
+    "version": "4.15",
+    "organization": "MITRE",
+    "shortDescription": {"text": "Common Weakness Enumeration"},
+    "isComprehensive": False,
+    "taxa": [
+        {"id": "787", "name": "Out-of-bounds Write"},
+        {"id": "120", "name": "Buffer Copy without Checking Size of Input"},
+    ],
 }
 
 
@@ -53,12 +91,18 @@ def _message(c):
     return " | ".join(str(p) for p in parts)
 
 
+def _rule_id(c):
+    if c.get("z3", {}).get("model") == "unguarded_copy":
+        return RULE_ID_UNGUARDED
+    return RULE_ID
+
+
 def _result(c, artifact_uri=None):
     # The analyzed artifact (the binary) when known; otherwise the per-function
     # pcode sidecar. The sidecar path is always kept in properties["pcode_file"].
     uri = artifact_uri or c.get("file", "")
     return {
-        "ruleId": RULE_ID,
+        "ruleId": _rule_id(c),
         "level": "error",
         "message": {"text": _message(c)},
         "locations": [
@@ -126,9 +170,10 @@ def to_sarif(results, artifact_uri=None):
                         "name": "binprobe",
                         "version": __version__,
                         "informationUri": "https://github.com/totekuh/binprobe",
-                        "rules": [_RULE],
+                        "rules": [_RULE, _RULE_UNGUARDED],
                     }
                 },
+                "taxonomies": [_CWE_TAXONOMY],
                 "results": [_result(c, artifact_uri) for c in confirmed],
             }
         ],

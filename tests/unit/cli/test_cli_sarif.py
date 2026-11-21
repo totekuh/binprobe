@@ -5,7 +5,7 @@ builder both operate on plain dicts, so they are exercised directly.
 """
 
 from binprobe.cli.scan import _apply_filters
-from binprobe.sarif import RULE_ID, to_sarif
+from binprobe.sarif import RULE_ID, RULE_ID_UNGUARDED, to_sarif
 
 
 def _cand(function="f", confidence="high", gap=10):
@@ -113,3 +113,58 @@ class TestToSarif:
         )
         # the per-function pcode sidecar is retained for debugging
         assert r["properties"]["pcode_file"] == "x.pcode.json"
+
+    def _unguarded_results(self):
+        c = _cand("vuln_unguarded")
+        c["guard_check"] = None
+        c["guard_const"] = None
+        c["guard_hex"] = None
+        c["gap"] = None
+        c["z3"] = {
+            "status": "sat",
+            "model": "unguarded_copy",
+            "data_size": 65,
+            "overflow_bytes": 1,
+            "width_bits": 32,
+            "signed_guard": False,
+            "gap": None,
+        }
+        return {
+            "confirmed": [c],
+            "unconfirmed": [],
+            "summary": {"total_candidates": 1, "confirmed_overflows": 1, "unconfirmed": 0},
+        }
+
+    def test_unguarded_copy_uses_own_rule_id(self):
+        s = to_sarif(self._unguarded_results())
+        r = s["runs"][0]["results"][0]
+        assert r["ruleId"] == RULE_ID_UNGUARDED
+
+    def test_wrong_bound_keeps_original_rule_id(self):
+        res = self._results()
+        res["confirmed"][0]["z3"]["model"] = "single_write"
+        s = to_sarif(res)
+        assert s["runs"][0]["results"][0]["ruleId"] == RULE_ID
+
+    def test_both_rules_in_driver(self):
+        s = to_sarif(self._results())
+        rule_ids = {r["id"] for r in s["runs"][0]["tool"]["driver"]["rules"]}
+        assert rule_ids == {RULE_ID, RULE_ID_UNGUARDED}
+
+    def test_cwe_taxonomy_present(self):
+        s = to_sarif(self._results())
+        taxonomies = s["runs"][0]["taxonomies"]
+        assert len(taxonomies) == 1
+        assert taxonomies[0]["name"] == "CWE"
+        taxa_ids = {t["id"] for t in taxonomies[0]["taxa"]}
+        assert "787" in taxa_ids
+        assert "120" in taxa_ids
+
+    def test_cwe_relationship_on_rules(self):
+        s = to_sarif(self._results())
+        rules = s["runs"][0]["tool"]["driver"]["rules"]
+        for rule in rules:
+            assert "relationships" in rule
+            rel = rule["relationships"][0]
+            assert rel["target"]["toolComponent"]["name"] == "CWE"
+            assert rel["kinds"] == ["superset"]

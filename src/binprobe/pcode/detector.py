@@ -144,6 +144,8 @@ def _dedup_sort(candidates):
         )
         if key not in seen:
             seen[key] = c
+        else:
+            log.debug("dedup: dropped duplicate %s/%s", c["function"], c.get("sink", "?"))
     out = list(seen.values())
 
     def sort_key(c):
