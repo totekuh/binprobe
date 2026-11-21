@@ -1,10 +1,11 @@
-.PHONY: help install uninstall test lint clean e2e
+.PHONY: help install uninstall test unit lint clean e2e
 
 help:
 	@echo "install    Install via pipx"
 	@echo "uninstall  Remove pipx install"
 	@echo "test       Lint + unit tests"
-	@echo "lint       Ruff check + format"
+	@echo "unit       Unit tests only"
+	@echo "lint       Ruff + mypy"
 	@echo "e2e        End-to-end tests (Docker + Ghidra)"
 	@echo "clean      Remove caches and build artifacts"
 
@@ -15,11 +16,10 @@ install:
 uninstall:
 	pipx uninstall binprobe
 
-test:
-	uv run ruff check src/ tests/
-	uv run ruff format --check src/ tests/
-	uv run mypy src/binprobe/
-	uv run pytest tests/ --rootdir=. -v
+test: lint unit
+
+unit:
+	uv run pytest tests/unit/ -v
 
 lint:
 	uv run ruff check src/ tests/
