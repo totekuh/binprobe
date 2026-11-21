@@ -14,6 +14,7 @@ services:
       - ..:/app
       - ${GHIDRA_INSTALL_DIR:-/usr/share/ghidra}:/opt/ghidra:ro
     working_dir: /app
+    command: ["bash", "-c", "mkdir -p /tmp/e2e-home && exec python3 -m pytest tests/e2e -v --rootdir=."]
     environment:
       GHIDRA_INSTALL_DIR: /opt/ghidra
       BINPROBE_E2E: "1"
