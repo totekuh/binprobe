@@ -12,6 +12,12 @@ extent, so an unlinked capacity can be wrong.
 Copy *loops* (`STORE` under a CFG back-edge) are not yet detected. Only call-based write
 sinks are covered.
 
+## Product sinks require one constant factor
+
+For sinks whose length is a product of two arguments (`fread`, `fwrite`: `size × count`),
+one factor must be a constant for the detector to reason about the effective byte count.
+When both are variable the sink is skipped.
+
 ## Reliability
 
 The analysis fails loudly rather than silently. A `*.pcode.json` that cannot be parsed

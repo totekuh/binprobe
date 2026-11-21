@@ -4,8 +4,9 @@ Detection is **sink-anchored data-flow** over Ghidra SSA high-pcode (the
 `*.pcode.json` emitted by `ghidra-decomp --pcode`). For each function:
 
 1. **Find write sinks** — calls to generic copy functions (`memcpy`, `memmove`,
-   `copy_from_user`, `strncpy`, `snprintf`, …) whose length operand is a positional
-   argument.
+   `copy_from_user`, `strncpy`, `snprintf`, `fread`, `wmemcpy`, …) whose length operand
+   is a positional argument. For product sinks like `fread(buf, size, count, stream)`,
+   the effective length is `size × count`; one factor must be a constant.
 2. **Slice the length** — backward def-use slice of the sink's length operand.
 3. **Link a guard (with direction)** — among the `CBRANCH` compares whose block
    *dominates* the sink, find those whose operands share a varnode with the length slice

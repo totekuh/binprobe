@@ -39,9 +39,9 @@ binprobe firmware.ko -v
 
 ## Results
 
-Results are written to a self-describing directory (or `-o DIR`):
-`./<stem>-<hash12>-results/` for a binary, `./<dirname>-results/` for a pcode directory.
-Each holds `candidates.json`, `verified.json`, and `results.sarif` (when `--sarif` is used).
+When `-o DIR` is given, results are written there: `candidates.json`, `verified.json`, and
+`results.sarif` (when `--sarif`). Otherwise results are auto-cached in
+`~/.cache/binprobe/results/<sha256>/` and can be managed with `binprobe results list|show|clear`.
 
 ## Example output
 

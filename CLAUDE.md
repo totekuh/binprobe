@@ -1,0 +1,296 @@
+# CLAUDE.md
+
+Guidance for working in this repo.
+
+## What this is
+
+`binprobe` finds overflow vulnerabilities in binary drivers via two detection strategies:
+(1) allocation/guard mismatches — a bounds check exists but compares against the wrong
+constant, so the guard permits more bytes than the destination buffer holds; and
+(2) unguarded copies — a copy sink with a runtime-variable length into a fixed-size buffer
+and no dominating branch constraining the length at all. Target domain is Ghidra-decompiled
+kernel modules (`.ko`). The sample binary is kept OUTSIDE the repo at
+`/home/witchtape/bug-bounty/tp-link-router/decompiled/mt_wifi.ko` and is never copied in;
+run the tool against that path directly. There is no `data/` dir.
+
+Python package, `src/` layout, `typer` CLI, installed via `pipx`. Entry point:
+`binprobe` → `binprobe.cli:app`.
+
+Detection is **sink-anchored data-flow over Ghidra high-pcode** — not semgrep, not regex,
+not angr. All of those were removed (see "History"). The engine is deterministic and
+generic: it matches only public libc/kernel function names, never any target's own symbols.
+
+## Pipeline
+
+Sequence lives in `cli/scan.py:run_scan()`:
+
+1. **Decompile + cache** (`cache.py`) — run `ghidra-decomp --combined --pcode` on the
+   binary, cache output in `~/.cache/binprobe/<sha256>/`. Cache keyed by file SHA-256
+   with a manifest that records the function count; reused only on hash match AND matching
+   on-disk `*.pcode.json` count (a partial/legacy cache is a miss), re-run on mismatch or
+   `--force-decomp`. Decompiles into a temp dir then atomically swaps it in under a per-hash
+   lock; raises if ghidra exits 0 with zero functions. Skipped when the target is already a
+   directory of `*.pcode.json`.
+2. **Detect** (`pcode/` package) — sink-anchored data-flow over the per-function
+   `*.pcode.json`. Emits deduped `candidates`, sorted high-confidence first then by gap.
+   `detect(decomp_dir, jobs=1)` returns `(candidates, n_funcs, n_sinks, failures)`; a file
+   that fails to load/parse goes into `failures` (never silently skipped). Parallel across
+   files: `jobs=1` (library default) is the serial loop; the CLI passes `--jobs` (default
+   0 = one worker per CPU) over a `ProcessPoolExecutor`. The final `_dedup_sort` is
+   order-independent, so output is identical for any `jobs` (unit-pinned in
+   `TestParallelDetect`). The CLI prints failures to stderr and exits non-zero only when
+   NOTHING parsed.
+3. **Verify** (`verifier.py`) — splits candidates into `confirmed`/`unconfirmed` and formats
+   the Z3 witness dict for CLI/SARIF consumers. The overflow is already Z3-proved at
+   detection time (by `pcode/solving/solver.py`) for wrong-bound guards, or trivially true
+   for unguarded copies (`z3_status == "not_applicable"`), so there is no second solver
+   call — the verifier reads `z3_status`/`z3_witness` from the candidate and builds the
+   result entry.
+4. **Store results** — when `-o DIR` is given, writes `candidates.json`, `verified.json`,
+   and `results.sarif` (only when `--sarif`) to that directory. When no `-o`, results are
+   auto-cached in `~/.cache/binprobe/results/<hash>/` via `results_cache.py`.
+
+CLI candidate filters `--confidence {high,medium,low}` / `--min-gap N` / `--function REGEX`
+run between detect and verify (shrinking both the written file and the Z3 workload);
+`sarif.py:to_sarif` renders the `verify_all` result as SARIF 2.1.0 (confirmed candidates →
+`error` results).
+
+**Subcommands** beyond `scan`: `binprobe cache list|clear|info` (inspect/manage the
+decompilation cache) and `binprobe results list|show|clear` (inspect/manage cached scan
+results). Implemented in `cli/cache_cmd.py` and `cli/results_cmd.py`.
+
+## The detector (`src/binprobe/pcode/`)
+
+Split into three subpackages (`ir/`, `analysis/`, `solving/`) plus the top-level
+orchestrator:
+
+**`pcode/ir/` — intermediate representation**
+
+- `model.py` — load one `*.pcode.json` and index it: `ops[seq]` (seq == index), `defmap`
+  (output vn → defining seq), `block_of_seq`, `varnodes`, `rodata` (addr → value).
+  `from_dict` validates loudly: `schema_version == 7`, `ops` key present, `ops[i].seq == i`.
+- `cfg.py` — iterative dominator sets from `succ`/`pred` (dominance is NOT in the JSON),
+  iterated in reverse-postorder; `Dominators.dominates(a, b)`. `_entry_block` roots at the
+  block whose start == `func.entry`.
+
+**`pcode/analysis/` — data-flow and sink/allocation discovery**
+
+- `dataflow.py` — `backward_slice(vn)` → reachable varnodes + constants, crossing CAST/COPY/
+  PTRADD/MULTIEQUAL/etc. uniformly. `opaque` set stops the walk at given opcodes. Raises
+  `SliceTooLarge` at its cap instead of returning a truncated slice.
+- `sinks.py` — generic copy-call sinks (`SINK_SPECS`: callee → length arg index, or a
+  `{"count": N, "size": M}` dict for product sinks like `fread`/`fwrite` where the
+  effective length is arg[size] × arg[count]). `Sink.length_multiplier` carries the
+  constant factor when one of the two product args is constant (both-variable → skip).
+  Dest is arg 0 unless overridden in `SINK_DEST` (`copy_to_user` → arg 1: the bounded
+  buffer is its kernel source, not the user destination; also includes I/O sinks: `recv`,
+  `read`, `write`, `send`, `sendto`, `pread`, `pread64`, `recvfrom`). Wide-char sinks
+  (`wmemcpy`, `wmemmove`, `wmemset`, `wcsncpy`, `wcsncat`) and NUL-terminated variants
+  (`wcscpy`, `wcscat`) are also tracked.
+- `pointers.py` — `resolve_pointer(vn)` → `(base_key, offset)` folding add/sub offsets;
+  `dest_fields(dest_vn)` → the set of struct fields a destination buffer may be loaded from.
+- `allocs.py` — allocator discovery + constant sizing only (`"alloc" in name` +
+  `KNOWN_ALLOCATORS`, `ALLOC_SPECS`); `find_allocations` records `unknown`/`var_arg_vns`.
+  `SKIP_ALLOCATORS` excludes page-order allocators.
+- `capacity.py` — `recover_capacity(func, sink, allocs=None)` links a buffer to its
+  allocation (direct / out-param via INDIRECT / field-matched; see below) and the stack
+  fallback.
+- `checkers.py` — pluggable detection architecture. Defines `Checker` base class,
+  `SinkContext` dataclass (the shared per-sink state computed once by the detector loop),
+  and `run_checkers()` which runs registered checkers in order — first one that returns
+  candidates wins (more specific checkers listed first to avoid double-reporting).
+
+**`pcode/solving/` — overflow proof strategies**
+
+- `solver.py` — `SolverGuardChecker(Checker)`: Z3-based guard reasoning for the
+  wrong-bound bug class. For each dominating branch, encodes the compare as a Z3 bitvector
+  expression and asks: does a length exist that passes the guard AND exceeds capacity? The
+  solver natively handles direction, polarity, `BOOL_NEGATE`, AND/OR — no manual truth
+  table. Uses `Optimize().maximize()` to find the true admitted max. Lower-bound guards (no
+  upper bound on length) return None. Signed-guard wrap (negative length → huge `size_t`
+  copy) is modelled correctly because the guard uses signed comparison while the overflow
+  assertion is unsigned. For product sinks (`length_multiplier > 1`), the solver divides
+  capacity by the multiplier for the Z3 query, then scales `max_len` and `witness` back to
+  bytes for reporting. Also exports `compare_ops(func)` used by the detector.
+- `unguarded.py` — `UnguardedCopyChecker(Checker)`: detects the missing-bounds-check bug
+  class. Fires when NO dominating branch's condition slice intersects the length slice — the
+  copy length is completely unconstrained. No solver needed: a pure set-intersection check.
+  Returns `z3_status == "not_applicable"` with a trivial witness (`capacity + 1`).
+
+**`pcode/detector.py` — orchestrator**
+
+- For each function: finds sinks, recovers capacity, backward-slices the length, builds a
+  `SinkContext`, and dispatches through `CHECKERS = [SolverGuardChecker(),
+  UnguardedCopyChecker()]` via `run_checkers()`. `SolverGuardChecker` is listed first (more
+  specific: wrong bound) so it takes priority over `UnguardedCopyChecker` (no bound at all).
+  `find_allocations`, `find_sinks`, the compare-op list, dominators and per-varnode
+  `backward_slice` are each computed once per function; the per-sink loop only re-tests
+  dominance and runs the checkers.
+
+**Top-level modules (`src/binprobe/`)**
+
+- `confidence.py` — `Confidence(str, Enum)` with `high`/`medium`/`low` plus `.rank()` and
+  `.at_least()` for filtering. Used by CLI, checkers, and capacity.
+- `results_cache.py` — scan-results cache keyed by binary SHA-256
+  (`~/.cache/binprobe/results/<hash>/`). Mirrors the decompilation cache pattern from
+  `cache.py`.
+- `cli/` — typer CLI package: `__init__.py` (app + main callback), `scan.py` (pipeline
+  driver), `cache_cmd.py` (`binprobe cache` subcommands), `results_cmd.py` (`binprobe
+  results` subcommands).
+
+## Key design notes / gotchas
+
+- **pcode schema v7 shapes.** Addresses are bare hex (no `0x`). `ops[i]["seq"] == i`
+  (index directly). An op input is a varnode ref `{"vn","size","space"}` or an inlined
+  `{"const","size"}`. A CALL op's `inputs[0]` is the call target; `calls[].args` has it
+  stripped. `block.ops` is NOT seq-sorted. `storage.kind` ∈ {register, unassigned, compound,
+  stack}. `locals` can be empty.
+- **Guard↔length linking (the core analysis).** A naive "slice the length → find the guard"
+  FAILS on the reference bug: the copied length is bare `__n` but the guard bounds a *sum*
+  (`__n + field <= __n_00 + 0x92a`). They relate only through a shared sub-term. The detector
+  links a compare to a sink length when the compare's operand slice shares a varnode with the
+  length slice — not by assuming the guard sits on the length's own def-chain
+  (`detector.py:detect_in_func`).
+- **Guard direction + polarity** (`pcode/solving/solver.py`). Linking a compare is not
+  enough — the solver must know which operand is the length (from slice intersection in
+  `detector.py`) and what edge the sink runs on (`succ[0]`=condition-false,
+  `succ[1]`=condition-true). Instead of a hand-rolled truth table, the compare is encoded as
+  a Z3 bitvector expression and the branch edge is asserted or negated — Z3 natively
+  determines whether the guard is an upper bound, lower bound, or unconstrained. Lower-bound
+  guards (no upper ceiling on length) are filtered out (`Optimize.maximize` returns the full
+  bitvector range). The bound constant is harvested from the non-length operand through
+  value-arithmetic (INT_ADD/SUB/MULT/shift), stopping at LOAD/STORE/CALL/PTRADD/PTRSUB;
+  `plausible_guard` keeps `16 ≤ g ≤ 0x1000000`, below the `0xfff00000` bitmask floor.
+  Condition chains through `BOOL_NEGATE`, `AND`, `OR` are encoded recursively as
+  `Not(...)`, `And(...)`, `Or(...)` — no conservative skip for any combination.
+- **Unguarded-copy detection** (`pcode/solving/unguarded.py`). Pure slice intersection: for
+  each dominating branch, check if its condition slice intersects the length slice. If NONE
+  do, the length is completely unconstrained — flag it. No Z3 needed; the proof is by
+  construction. If even one branch mentions the length, skip (the `SolverGuardChecker`
+  handles whether that guard is correct).
+- **Checker dispatch** (`pcode/analysis/checkers.py`). `CHECKERS` in `detector.py` lists
+  `SolverGuardChecker` before `UnguardedCopyChecker`. First match wins. This prevents
+  double-reporting: a sink with a wrong-bound guard is flagged as wrong-bound (more
+  specific), not as unguarded.
+- **Capacity linking** (`pcode/analysis/capacity.py:recover_capacity`) — buffer →
+  allocation, high confidence only when actually linked:
+  1. *direct* — the destination derives (def-use) from an allocation's return (`p = alloc(n);
+     memcpy(p, ...)`);
+  2. *out-param* — an allocator that returns its buffer through a pointer argument
+     (`os_alloc_mem(&p, n)`, or `posix_memalign` which also returns a status): gated on an
+     `INDIRECT` at the call address whose output reaches the dest, NOT on a void return.
+  3. *field-matched* — the allocation's return is stored into a struct field the destination
+     is loaded from (`allocation_fields` ∩ `dest_fields`). Order-independent: on the
+     reference bug the alloc is textually *after* the sink.
+  When several equally-linked allocations disagree on size, the largest is taken at *low*
+  confidence (never arbitrarily picked). Otherwise it falls back to the single / smallest
+  constant allocation (low) or a stack extent — and the stack extent applies ONLY when the
+  dest is based on a stack slot (`storage.kind == "stack"`), so a param/global/heap dest with
+  an unrelated scratch local can't borrow that local's size.
+- **Allocation size is argument-aware** (`pcode/analysis/allocs.py:ALLOC_SPECS`). Known
+  public allocators are read only at their size (or count*size) argument;
+  `__kmalloc(size, flags)` reads arg0, so a GFP-flags constant is never mistaken for the
+  capacity. `devm_*` managed allocators carry the struct device at arg0, so their size/count
+  indices are shifted right by one (`devm_kmalloc {"size":1}`,
+  `devm_kcalloc {"count":1,"size":2}`) — without the spec they would hit the generic
+  fallback and mis-read the device pointer or flags. `krealloc`/`realloc` take the pointer
+  at arg0 (`{"size":1}`). Unknown `*alloc*` wrappers fall back to the lone plausible size
+  constant — but `recover_capacity` drops such a wrapper when the copied length derives from
+  one of its *variable* args (then the constant is a flag and the variable is the real size:
+  `p = acme(n, GFP); memcpy(p, src, n)`), which keeps the real
+  `RTMP_AllocateFragPacketBuffer(ptr, 2048)` finding while refusing the flag. The
+  exclusive-compare gate means a `< capacity+1` bound (max == capacity, found by
+  `Optimize.maximize`) is a safe fit, not a one-byte bug.
+- **Z3 does real work at detection time** (`pcode/solving/solver.py`). Each wrong-bound
+  candidate is proven by a bitvector query that encodes the actual pcode compare (including
+  condition chains through AND/OR/NEGATE) and asserts the branch edge — the solver determines
+  direction, polarity, and feasibility from the comparison semantics. Its concrete value:
+  signed-compare wrap (a negative length permitted by a signed guard reads as a huge
+  `size_t`), exact-fit rejection (`max == capacity` → unsat), and OR-condition handling (the
+  solver determines whether the length-bounding disjunct is the one that fires, without
+  conservative skips). Keep the Z3 surface in QF_BV: `BitVec`, `ULE/ULT/UGT`, `Solver`,
+  `Optimize`.
+
+## Deferred / not yet built
+
+- **Loop sinks** — `STORE` under a CFG back-edge (copy loops). `blocks` expose `loop_header`
+  and `back_edges`, so the data is there; detection is a planned follow-up (most copy loops
+  have variable bounds → nothing to flag, so it needs a confirmed positive case first).
+
+## History (why the rewrite)
+
+The original pipeline was semgrep + regex constant-scraping + a tautological Z3 stage +
+an angr stage that proved only reachability. On the installed semgrep (1.176.0) it returned
+0 allocation findings on the fixtures — empirically broken, not just weak — and the
+comparator paired every alloc constant with every guard constant with no data-flow link.
+All of it (`scanner.py`, `comparator.py`, `verifier.py`'s old form, `symbolic.py`,
+`address_resolver.py`, `rules/`, semgrep + angr deps) was deleted and replaced by the
+pcode engine above. Enabler: `ghidra-decomp` v1.1.0 `--pcode` (spec at
+`~/tools/ghidra-decomp/HANDOFF_pcode_export.md`), schema_version 7.
+
+## Commands
+
+```bash
+make install        # pipx uninstall + install (reliably picks up source changes)
+make uninstall      # pipx uninstall
+make test           # lint + unit tests
+make unit           # unit tests only (uv run pytest tests/unit/ -v)
+make lint           # ruff check + ruff format --check + mypy
+make e2e            # Docker: cross-compile the MIPS cases + run the full pipeline
+make clean          # remove results dirs, decompile cache, py/pytest/ruff caches
+make help           # list available targets
+```
+
+**No driver artifact lives in the repo.** Two test layers:
+
+- **Unit** — pure-python, every `Func` built in-memory with `mkfunc`; no Ghidra, Docker or
+  binary. Tests are organized into subpackages under `tests/unit/`:
+  `cli/test_cache.py` (cache management), `cli/test_cli_sarif.py` (CLI + SARIF output),
+  `pcode/test_pcode_model.py` (model/cfg/dataflow/pointers),
+  `pcode/test_pcode_allocs.py` (alloc sizing + sink specs),
+  `pcode/test_pcode_capacity.py` (capacity linking),
+  `pcode/test_pcode_detect.py` (guard/polarity/parallel),
+  `solving/test_solver.py` (Z3 guard reasoning),
+  `solving/test_unguarded.py` (unguarded-copy detection),
+  `verifier/test_verifier.py`. The shared builders (`vn`/`const`/`op`/`blk`/`mkfunc`/
+  `func_dict`/`calls`, `FIELD`, `A0`) live in `tests/unit/_pcode_builders.py` — a
+  non-collected helper (leading underscore) imported as a sibling module. Run with
+  `uv run pytest tests/unit/ -v`.
+- **End-to-end** (`tests/e2e/`) — `make e2e` cross-compiles authored C cases to a
+  MIPS:LE:32 shared object in Docker, runs the real `ghidra-decomp --pcode` → `detect` →
+  Z3 pipeline, and asserts every `pos_*` is a confirmed overflow and every `neg_*` is not.
+  Cases are split into category subdirectories under `tests/e2e/cases/`:
+  `allocs/alloc_variants.c`, `guards/guard_basic.c`, `guards/guard_compound.c`,
+  `negatives/negatives.c`, `sinks/sink_io.c`, `sinks/sink_string.c`,
+  `sinks/sink_wchar.c`, `sinks/sink_buffered_io.c`, `unguarded/unguarded.c` — with
+  shared `stubs.c` (local sink/allocator stubs so each call
+  stays a named direct call; a PIC `.so` otherwise collapses imports into `_MIPS_STUBS_`)
+  and `sink.h`. `tests/e2e/build.sh` handles cross-compilation. The compose file lives at
+  `tests/docker-compose.e2e.yml` (its build context / app mount are the repo root, `..`);
+  the image (`tests/Dockerfile.e2e`) mounts the host Ghidra read-only
+  (`GHIDRA_INSTALL_DIR`, needs Java 23+); `.c` sources are tracked, binaries/pcode are
+  gitignored build artifacts. CI downloads the latest Ghidra release automatically. Add
+  coverage by writing a `pos_*_cap<N>` / `neg_*` function in the appropriate category file.
+  A fixture that needs a specific pcode condition shape can pin its own
+  `__attribute__((optimize("O0")))` (e.g. `pos_compound_and_guard_cap16` /
+  `neg_or_guard_conservative`, which need a single BOOL_AND / BOOL_OR branch that the
+  file's `-O1` would split into two).
+
+The real driver is checked only **manually, outside the suite**: run the installed CLI
+against the external `.ko` and confirm the known highs still surface.
+
+## Conventions
+
+- **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
+  crossing it. Current largest is `solver.py` (399), then `test_pcode_allocs.py` (~348),
+  `test_cache.py` (~330), `test_solver.py` (~329), `capacity.py` (~253). The `cli.py` →
+  `cli/` package split and the `pcode/` → `pcode/{ir,analysis,solving}/` subpackage splits
+  were driven by this rule.
+- Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).
+- Add new sinks in `pcode/analysis/sinks.py:SINK_SPECS` (callee → arg index for simple
+  sinks, or `{"count": N, "size": M}` dict for product sinks) and allocators in
+  `pcode/analysis/allocs.py:ALLOC_SPECS` (public name → size arg index) or
+  `KNOWN_ALLOCATORS` — always generic public names, never a target's own symbols.
+- Add a new detection strategy by subclassing `Checker` in a new module under
+  `pcode/solving/` and appending to `CHECKERS` in `detector.py`.
+- Keep prose/docs/commits in normal English regardless of chat style.
