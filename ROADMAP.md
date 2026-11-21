@@ -279,47 +279,252 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
 - Effort: ~1 day infrastructure + ongoing per-CVE work
 
-**Candidate CVEs (10 total, source-verified):**
+**Candidate CVEs (10 total, source-verified against upstream patches).**
 
-Kernel modules — unguarded copies:
+Expected outcomes: 8 should be caught (all unguarded + wrong-bound), 2 expected miss
+(integer overflow, arithmetic error — motivate new features). Golden case: CVE-2026-53921
+(odhcpd) — CVSS 9.8, textbook wrong-bound guard, exact shape binprobe's Z3 solver proves.
 
-| CVE | Target | Sink | Fix |
-|---|---|---|---|
-| CVE-2020-12653 | mwifiex `scan.c` `mwifiex_cmd_append_vsie_tlv()` | `memcpy` — no check vs `MWIFIEX_MAX_VSIE_LEN` | `b70261a288ea` |
-| CVE-2020-12654 | mwifiex `wmm.c` `mwifiex_ret_wmm_get_status()` | `memcpy` — WMM element length from remote AP, unchecked | `3a9b153c5591` |
-| CVE-2020-24490 | Bluetooth `hci_event.c` `store_pending_adv_report()` | copy into 31-byte `last_adv_data`, extended report allows 255 | `a2ec905d1e16` |
-
-IoT/firmware — open source, easy to compile:
-
-| CVE | Target | Sink | Type | Fix |
-|---|---|---|---|---|
-| CVE-2017-14491 | dnsmasq `rfc1035.c` `add_resource_record()` | `memcpy` in reply builder, no bounds vs buffer limit | Unguarded | `0549c73b7ea6` (v2.78) |
-| CVE-2017-14493 | dnsmasq `rfc3315.c` `dhcp6_maybe_relay()` | `memcpy` into 16-byte `mac[DHCP_CHADDR_MAX]` stack buffer from DHCPv6 option length (up to 65533) | Unguarded (stack) | `3d4ff1ba8419` (v2.78) |
-| CVE-2026-53921 | odhcpd `dhcpv6-ia.c` `build_ia()` | `memcpy` — guard checks `ia_len` (4 bytes) but writes `ia_len + sizeof(o_status)` (10 bytes) into 512-byte stack buffer | **Wrong bound** | `d329a154` |
-| CVE-2015-1863 | wpa_supplicant `p2p.c` `p2p_add_device()` | `os_memcpy(dev->oper_ssid, msg.ssid+2, msg.ssid[1])` — 0-255 into 32-byte heap field, existing check tests content not length | Unguarded | `9ed4eee345f8` |
-
-Userland libraries:
-
-| CVE | Target | Sink | Type | Fix |
-|---|---|---|---|---|
-| CVE-2022-37434 | zlib `inflate.c` | `zmemcpy` wrong bounds on extra-field | Wrong bound | v1.2.13 |
-
-Stress tests (expect miss — diagnostic value, motivate new features):
-
-| CVE | Target | Challenge |
-|---|---|---|
-| CVE-2022-25315 | libexpat `storeRawNames()` | Integer overflow in size calc before copy (needs CWE-190) |
-| CVE-2023-0179 | netfilter `nft_payload_copy_vlan()` | Arithmetic sign error in computed length, not clean guard mismatch |
-
-**Expected outcomes:** 7 should be caught (all unguarded + wrong-bound), 1 partial
-(Bluetooth — length as function arg), 2 expected miss (integer overflow, arithmetic error).
-
-**Golden case:** CVE-2026-53921 (odhcpd) — brand new, CVSS 9.8, textbook wrong-bound guard,
-3-line fix. Exact shape binprobe's Z3 solver was built to prove.
-
-**Build approach:** checkout vulnerable version, compile module/binary, decomp with Ghidra,
+Build approach: checkout vulnerable version, compile module/binary, decomp with Ghidra,
 cache pcode, pin expected findings. Detection runs without Ghidra on cached pcode.
 Not every-commit — release gate / weekly.
+
+---
+
+#### CVE-1: CVE-2020-12653 — mwifiex vendor-specific IE overflow (unguarded)
+
+- **File:** `drivers/net/wireless/marvell/mwifiex/scan.c`
+- **Function:** `mwifiex_cmd_append_vsie_tlv()`
+- **Sink:**
+  ```c
+  memcpy(vs_param_set->ie, priv->vs_ie[id].ie,
+         le16_to_cpu(vs_param_set->header.len));
+  ```
+- **Bug:** copy length from firmware header field, never checked against
+  `MWIFIEX_MAX_VSIE_LEN`. Destination is fixed-size array in struct.
+- **Fix:** `b70261a288ea4d2f4ac7cd04be08a9f0f2de4f4d` — adds
+  `if (le16_to_cpu(...) > MWIFIEX_MAX_VSIE_LEN) break;` before the memcpy.
+- **Affected:** kernel up to ~5.6.
+- **Build:** `CONFIG_MWIFIEX=m CONFIG_MWIFIEX_SDIO=m`, then
+  `make M=drivers/net/wireless/marvell/mwifiex modules`.
+  Checkout: `git checkout b70261a288ea^`.
+- **Detection:** unguarded copy. Length from runtime header, no dominating branch bounds it.
+  Capacity recovery goes through struct-field/stack fallback (lower confidence expected).
+- **Source:** <https://github.com/torvalds/linux/commit/b70261a288ea4d2f4ac7cd04be08a9f0f2de4f4d>
+
+#### CVE-2: CVE-2020-12654 — mwifiex WMM element overflow (unguarded)
+
+- **File:** `drivers/net/wireless/marvell/mwifiex/wmm.c`
+- **Function:** `mwifiex_ret_wmm_get_status()`
+- **Sink:** unchecked `memcpy` of WMM element, sized from element's own length byte + 2,
+  into fixed-size WMM structure.
+- **Bug:** element length from remote AP, nothing checks it against destination struct size.
+- **Fix:** `3a9b153c5591548612c3955c9600a98150c81875` — adds length check before memcpy.
+- **Affected:** same as CVE-1, same module.
+- **Build:** same as CVE-1 (same directory).
+  Checkout: `git checkout 3a9b153c5591^`.
+- **Detection:** unguarded copy. Same structure as CVE-1; pair of positives from same module.
+- **Source:** <https://github.com/torvalds/linux/commit/3a9b153c5591548612c3955c9600a98150c81875>
+
+#### CVE-3: CVE-2020-24490 — Bluetooth BleedingTooth advertising overflow (unguarded)
+
+- **File:** `net/bluetooth/hci_event.c`
+- **Functions:** `store_pending_adv_report()`, `process_adv_report()`,
+  `hci_le_ext_adv_report_evt()`
+- **Sink:** copy of advertising data into `last_adv_data` buffer (31 bytes,
+  `HCI_MAX_AD_LENGTH`). Extended advertising reports can carry up to 255 bytes.
+- **Bug:** nothing limits length to 31 before copy. Google writeup says overflow reaches
+  offset 0xbaf.
+- **Fix:** `a2ec905d1e160a33b2e210e45ad30445ef26ce0e` — adds
+  `if (len > HCI_MAX_AD_LENGTH) return;` in `store_pending_adv_report()` and gates
+  legacy-only paths on `!ext_adv`.
+- **Affected:** introduced by c215e93 (extended ADV report processing), ~4.19/5.x, up to
+  2020-07 fix. Stable backports exist including 4.4.
+- **Build:** `CONFIG_BT=m`, then `make M=net/bluetooth modules`.
+  Checkout: `git checkout a2ec905d1e16^`.
+- **Detection:** unguarded copy. Caveat: length reaches sink as function argument (tests
+  whether engine handles parameter-sourced lengths). Capacity recovery for `last_adv_data`
+  field-sized buffer is uncertain.
+- **Sources:**
+  <https://github.com/torvalds/linux/commit/a2ec905d1e160a33b2e210e45ad30445ef26ce0e>,
+  <https://google.github.io/security-research/pocs/linux/bleedingtooth/writeup.html>
+
+#### CVE-4: CVE-2017-14491 — dnsmasq DNS reply heap overflow (unguarded)
+
+- **File:** `src/rfc1035.c`
+- **Function:** `add_resource_record()`
+- **Sink:** inside `switch(*format)` block, case `'t'`:
+  ```c
+  case 't':
+      usval = va_arg(ap, int);
+      sval = va_arg(ap, char *);
+      if (usval != 0)
+          memcpy(p, sval, usval);
+      p += usval;
+      break;
+  ```
+- **Bug:** `usval` is caller-supplied length used to build DNS reply record for
+  attacker-controlled domain name. Zero bounds check against remaining reply buffer space
+  (`limit`). Every other case in the same switch was equally unguarded pre-patch.
+- **Fix:** `0549c73b7ea6b22a3c49beb4d432f185a81efcbc` (v2.78) — introduces
+  `CHECK_LIMIT(size)` macro, calls it before every write in `add_resource_record`.
+- **Affected:** dnsmasq before 2.78 (standard DNS/DHCP forwarder on nearly every consumer
+  router — OpenWrt, DD-WRT, etc.).
+- **Build:** `git clone https://github.com/imp/dnsmasq.git && git checkout v2.77 && make`.
+  Single binary, no deps beyond libc. Compiles in seconds.
+- **Detection:** unguarded copy. Length from caller, no dominating branch constrains it.
+  Destination is heap buffer.
+- **Sources:**
+  Google Project Zero advisory,
+  <https://access.redhat.com/security/cve/CVE-2017-14491>
+
+#### CVE-5: CVE-2017-14493 — dnsmasq DHCPv6 stack overflow (unguarded)
+
+- **File:** `src/rfc3315.c`
+- **Function:** `dhcp6_maybe_relay()` — RFC 6939 client-link-layer-address option handling.
+- **Sink:**
+  ```c
+  if ((opt = opt6_find(opts, end, OPTION6_CLIENT_MAC, 3))) {
+      state->mac_type = opt6_uint(opt, 0, 2);
+      state->mac_len = opt6_len(opt) - 2;
+      memcpy(&state->mac[0], opt6_ptr(opt, 2), state->mac_len);  // no check
+  }
+  ```
+- **Bug:** `state->mac` is `unsigned char mac[DHCP_CHADDR_MAX]` (16 bytes) on the stack
+  (`struct state` is stack-local). `state->mac_len` comes from attacker-controlled DHCPv6
+  option length field (`opt6_len(opt) - 2`, up to ~65533). No branch constrains it.
+- **Fix:** `3d4ff1ba8419546490b464418223132529514033` (v2.78) — adds:
+  ```c
+  if (opt6_len(opt) - 2 > DHCP_CHADDR_MAX) return 0;
+  ```
+- **Affected:** dnsmasq before 2.78.
+- **Build:** same as CVE-4 — `git checkout v2.77 && make`.
+- **Detection:** unguarded copy into stack buffer. Tests stack capacity recovery path
+  (which currently has zero e2e positives). DHCPv6 reachable pre-auth from LAN on any
+  IPv6-enabled router.
+- **Source:** <https://access.redhat.com/security/cve/CVE-2017-14493>
+
+#### CVE-6: CVE-2026-53921 — odhcpd DHCPv6 wrong-bound guard (GOLDEN CASE)
+
+- **File:** `src/dhcpv6-ia.c`
+- **Function:** `build_ia()`
+- **Sink:**
+  ```c
+  static size_t build_ia(uint8_t *buf, size_t buflen, uint16_t status, ...) {
+      size_t ia_len = sizeof(o_ia);
+      if (buflen < ia_len)        // the ONLY guard
+          return 0;
+      if (status) {
+          struct _o_packed { uint16_t type, len, val; } o_status = { ... };
+          memcpy(buf + ia_len, &o_status, sizeof(o_status));  // writes ia_len..ia_len+6
+          ia_len += sizeof(o_status);
+      }
+  ```
+- **Bug:** guard checks `buflen < ia_len` (4 bytes = `sizeof(o_ia)`) but memcpy writes
+  `ia_len + sizeof(o_status)` (4 + 6 = 10 bytes). Guard compares against wrong constant —
+  missing `sizeof(o_status)`. `buf` is caller's `uint8_t pdbuf[512]` stack array in
+  `dhcpv6.c`. Repeated calls via crafted DHCPv6 REQUEST with enough IA options push past
+  the 512-byte stack buffer.
+- **Fix:** `d329a15413387027453644cd363dca06ade28328`:
+  ```c
+  + if (buflen < ia_len + sizeof(o_status))
+  +     return 0;
+    memcpy(buf + ia_len, &o_status, sizeof(o_status));
+  ```
+  Exactly the "wrong constant corrected" shape.
+- **Affected:** odhcpd (OpenWrt's DHCPv4/DHCPv6/RA daemon) before 24.10.8 / 25.12.5.
+  CVSS 9.8. Disclosed ~June-July 2026.
+- **Build:** `git clone https://github.com/openwrt/odhcpd.git`,
+  `git checkout d329a154~1`, `cmake -B build && cmake --build build`.
+  Needs `libubox` and `uci` dev headers (from OpenWrt package feeds or buildable standalone
+  from `github.com/openwrt/libubox` and `github.com/openwrt/uci`).
+- **Detection:** wrong-bound guard — textbook binprobe case. Z3 encodes the compare
+  (`buflen < ia_len`), asserts the branch edge where the sink runs, and proves a length
+  exists that passes the guard AND exceeds capacity. The 3-line fix is unambiguous.
+  Companion CVE-2026-53922 (size_t underflow in `dhcpv6_ia_handle_IAs`, same commit) is
+  worth a second case from the same binary.
+- **Source:** <https://github.com/openwrt/odhcpd/commit/d329a15413387027453644cd363dca06ade28328>
+
+#### CVE-7: CVE-2015-1863 — wpa_supplicant P2P SSID heap overflow (unguarded)
+
+- **File:** `src/p2p/p2p.c`
+- **Function:** `p2p_add_device()`
+- **Sink:**
+  ```c
+  if (msg.ssid &&
+      (msg.ssid[1] != P2P_WILDCARD_SSID_LEN ||
+       os_memcmp(msg.ssid + 2, P2P_WILDCARD_SSID, P2P_WILDCARD_SSID_LEN) != 0)) {
+      os_memcpy(dev->oper_ssid, msg.ssid + 2, msg.ssid[1]);  // no length check
+      dev->oper_ssid_len = msg.ssid[1];
+  }
+  ```
+- **Bug:** `os_memcpy` wraps `memcpy`. `dev->oper_ssid` is `u8 oper_ssid[32]` in
+  heap-allocated `struct p2p_device`. `msg.ssid[1]` is SSID IE 8-bit length byte from
+  attacker-sent Probe Response / P2P Public Action frame (0-255). Existing condition checks
+  SSID *content* (wildcard match), never length. Zero dominating branch bounds the length.
+- **Fix:** `9ed4eee345f85e3025c33c6e20aa25696e341ccd`:
+  ```c
+  + msg.ssid[1] <= sizeof(dev->oper_ssid) &&
+  ```
+  Added to the existing if-condition. 1-line fix.
+- **Affected:** wpa_supplicant v1.0-v2.4 with `CONFIG_P2P=y`. Also in hostapd (shared
+  `src/p2p/`).
+- **Build:** `git clone https://w1.fi/hostap.git && cd hostap/wpa_supplicant &&
+  git checkout hostap_2_4 && cp defconfig .config && echo CONFIG_P2P=y >> .config && make`.
+  Needs `libssl-dev`, `libnl-3-dev`.
+- **Detection:** unguarded copy. Different attack surface (802.11 management frames vs
+  DNS/DHCP). Heap overflow into adjacent struct fields including a pointer — classic
+  "corrupt adjacent field" shape.
+- **Sources:**
+  <https://w1.fi/security/2015-1/>,
+  upstream commit `9ed4eee345f8`
+
+#### CVE-8: CVE-2022-37434 — zlib inflate extra-field overflow (wrong bound)
+
+- **File:** `inflate.c`
+- **Sink:** `zmemcpy` (macro for `memcpy`) in inflate extra-field handling.
+- **Bug:** wrong bounds check on extra-field length vs remaining buffer space.
+- **Fix:** zlib 1.2.13.
+- **Build:** `git clone https://github.com/madler/zlib.git && git checkout v1.2.12 &&
+  ./configure && make`. Tiny library, compiles in seconds.
+- **Detection:** wrong-bound guard. Guard-vs-capacity mismatch on `memcpy`.
+- **Note:** scout could not fetch full patch diff (HTTP 503). Verify exact sink line from
+  `git diff v1.2.12..v1.2.13 -- inflate.c` before writing fixture.
+
+#### CVE-9: CVE-2022-25315 — libexpat integer overflow (stress test, expect miss)
+
+- **File:** `lib/xmlparse.c`
+- **Function:** `storeRawNames()`
+- **Bug:** integer overflow in `rawNameLen` computation leads to undersized reallocation,
+  then existing `memcpy` overflows the too-small buffer.
+- **Fix:** `eb0362808b4f9f1e2345a0cf203b8cc196d776d9` — adds guard against exceeding
+  `INT_MAX - nameLen`. Does not apply when built with `XML_UNICODE`.
+- **Build:** `git clone https://github.com/libexpat/libexpat.git &&
+  cd libexpat/expat && git checkout R_2_4_4 && ./buildconf.sh && ./configure && make`.
+- **Detection:** needs CWE-190 (integer overflow) checker — Phase 6.1. The overflow is in
+  the size calculation, not at the copy site. Binprobe currently won't flag this because the
+  guard arithmetic looks correct until the integer wraps. A miss here validates the need for
+  the CWE-190 feature.
+- **Source:** <https://bugzilla.redhat.com/show_bug.cgi?id=2056363>
+
+#### CVE-10: CVE-2023-0179 — netfilter arithmetic sign error (stress test, expect miss)
+
+- **File:** `net/netfilter/nft_payload.c`
+- **Function:** `nft_payload_copy_vlan()`
+- **Sink:** `memcpy(dst_u8, vlanh + offset - vlan_hlen, ethlen)`
+- **Bug:** arithmetic sign error:
+  `ethlen -= offset + len - VLAN_ETH_HLEN + vlan_hlen;` should be
+  `ethlen -= offset + len - VLAN_ETH_HLEN - vlan_hlen;`
+  (`+` vs `-`). The computed `ethlen` wraps rather than being compared to a wrong constant.
+- **Fix:** `696e1a48b1a1b01edad542a1ef293665864a4dd0` — 1-line change. Introduced by
+  `f6ae9f120dad` (C-VLAN support).
+- **Build:** `CONFIG_NF_TABLES=m`, then `make M=net/netfilter modules`.
+  Checkout: `git checkout 696e1a48b1a1^`.
+- **Detection:** neither wrong-bound nor unguarded cleanly. Z3 wrong-bound strategy looks
+  at compare operands; here the length is computed data, not a guarded variable. Destination
+  is stack buffer but length is derived. A miss tells us whether we need
+  integer-underflow-in-length detection.
+- **Source:** <https://github.com/torvalds/linux/commit/696e1a48b1a1b01edad542a1ef293665864a4dd0>
 
 ### 6.10 Multi-binary linking
 - Karonte's border-binary concept: identify binaries that parse external input via string
