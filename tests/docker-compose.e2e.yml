@@ -9,6 +9,7 @@ services:
     build:
       context: ..
       dockerfile: tests/Dockerfile.e2e
+    user: "${UID:-1000}:${GID:-1000}"
     volumes:
       - ..:/app
       - ${GHIDRA_INSTALL_DIR:-/usr/share/ghidra}:/opt/ghidra:ro
