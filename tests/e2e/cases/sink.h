@@ -51,4 +51,9 @@ long send(int fd, const void *buf, size_t len, int flags);
 long sendto(int fd, const void *buf, size_t len, int flags,
             const void *addr, size_t addrlen);
 
+/* A struct whose single pointer field holds an allocated buffer. */
+struct Sfm {
+    char *buf;
+};
+
 #endif

@@ -1,0 +1,142 @@
+/* Negative cases: none of these should produce a confirmed overflow.
+ * Guards are correct, capacity is unrecoverable, or the guard does not
+ * bound the copied length. */
+#include "sink.h"
+
+/* Lower-bound guard: n >= 16 is a minimum check, not an upper bound, so no
+ * overflow can be proven even though the buffer holds only 8 bytes. */
+long neg_lower_bound_guard(unsigned int n, const char *src)
+{
+    char *p = malloc(8);
+    if (n >= 16)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* Copy into a caller-provided buffer with an unrelated scratch local present.
+ * The scratch array's size must NOT be borrowed as the (unknown) capacity of
+ * the parameter buffer `buf`. */
+long neg_scratch_local_caller_buf(char *buf, unsigned int n, const char *src)
+{
+    char tmp[64];
+    tmp[n & 63] = src[0];
+    if (n <= 0x400)
+        memcpy(buf, src, n);
+    return buf[0] + tmp[0];
+}
+
+/* Unknown wrapper whose VARIABLE argument is the buffer size and whose only
+ * constant (0x20) is a flag. The copied length n is that same variable, so the
+ * buffer is n bytes and the copy fits — the flag must never be read as the
+ * capacity. The detector sees the length derive from the wrapper's variable arg
+ * and declines to trust the constant, so nothing fires. */
+long neg_unknown_wrapper_flag(unsigned int n, const char *src)
+{
+    char *p = acme_alloc2(n, 0x20);
+    if (n <= 128)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* Guard equals capacity. */
+long neg_exact_guard(unsigned int n, const char *src)
+{
+    char *p = malloc(128);
+    if (n <= 128)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* Exclusive bound of capacity+1 admits at most capacity. */
+long neg_exclusive_boundary(unsigned int n, const char *src)
+{
+    char *p = malloc(128);
+    if (n < 129)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* Correctly guarded variable-length copy: the guard is tight (n <= 64 into a
+ * 64B buffer). Neither checker should fire: the solver sees the guard is correct
+ * (unsat), and the unguarded checker sees the branch mentions n (guarded). */
+long neg_guarded_variable_len(unsigned int n, const char *src)
+{
+    char *p = malloc(64);
+    if (n <= 64)
+        memmove(p, src, n);
+    return p[0];
+}
+
+/* Copy into a parameter buffer with no allocation anywhere. No capacity can be
+ * recovered, so neither checker fires — no finding, not even unguarded. */
+long neg_unguarded_no_alloc(char *buf, unsigned int n, const char *src)
+{
+    memcpy(buf, src, n);
+    return buf[0];
+}
+
+/* recv with exact guard: guard == capacity, no overflow. */
+long neg_recv_exact(unsigned int n, int fd)
+{
+    char *p = malloc(64);
+    if (n <= 64)
+        recv(fd, p, n, 0);
+    return p[0];
+}
+
+/* read with no allocation: no capacity recoverable, no finding. */
+long neg_read_no_alloc(char *buf, unsigned int n, int fd)
+{
+    read(fd, buf, n);
+    return buf[0];
+}
+
+/* kmalloc(n << 5, 0x20): size is variable; the flags constant 0x20 must never
+ * be read as the capacity (the regression that started this work). */
+long neg_kmalloc_flags(unsigned int n, const char *src)
+{
+    char *p = kmalloc(n << 5, 0x20);
+    if (n <= 0x4b)
+        memset(p, 0, n << 5);
+    return p[0];
+}
+
+/* Correct guard into a stack buffer. */
+long neg_stack_ok(unsigned int n, const char *src)
+{
+    char buf[128];
+    if (n <= 128)
+        memcpy(buf, src, n);
+    return buf[0];
+}
+
+/* False link: the guard bounds `other`, but the copied length is `n`. The two
+ * backward slices share no varnode, so the guard does not bound this length and
+ * no candidate is emitted. Guards against the shared-varnode link over-firing. */
+long neg_false_link(const char *src, unsigned int n, unsigned int other)
+{
+    char buf[64];
+    if (other <= 0x1000)
+        memcpy(buf, src, n);
+    return buf[0];
+}
+
+/* kcalloc(8, 16) = 128, guard equals capacity: max admitted length == 128 is a
+ * safe fit (exercises count*size feeding the exclusive-bound gate). */
+long neg_kcalloc_exact(unsigned int n, const char *src)
+{
+    char *p = kcalloc(8, 16, 0);
+    if (n <= 128)
+        memcpy(p, src, n);
+    return p[0];
+}
+
+/* kcalloc with a variable count: the count is not constant, so no capacity is
+ * recovered (both count and size must be constant) and nothing is flagged. */
+long neg_kcalloc_var(unsigned int n, const char *src)
+{
+    char *p = kcalloc(n, 16, 0);
+    if (n <= 256)
+        memcpy(p, src, n);
+    return p[0];
+}

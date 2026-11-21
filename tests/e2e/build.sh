@@ -14,8 +14,9 @@ lib="$build/cases.so"
 # without needing a main(). -fno-builtin keeps memcpy/memset/memmove as real
 # calls (the sinks); -O1 keeps the guard/branch structure without aggressive
 # elision; -g aids symbolization.
-"$cc" -O1 -fno-builtin -fPIC -shared -g -o "$lib" \
-    "$here/cases/cases.c" "$here/cases/stubs.c"
+cases=$(find "$here/cases" -name '*.c' -type f)
+"$cc" -O1 -fno-builtin -fPIC -shared -g -I"$here/cases" -o "$lib" \
+    $cases
 
 rm -rf "$build/decomp"
 ghidra-decomp --combined --pcode -o "$build/decomp" "$lib"

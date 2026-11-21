@@ -32,7 +32,7 @@ from binprobe.verifier import verify_all
 
 HERE = Path(__file__).parent
 BUILD_SH = HERE / "build.sh"
-CASES_C = HERE / "cases" / "cases.c"
+CASES_DIR = HERE / "cases"
 
 # Discover available cross-compilers from the environment.
 _ARCHS_ENV = os.environ.get("BINPROBE_E2E_ARCHS", "mipsel-linux-gnu-gcc")
@@ -46,7 +46,11 @@ pytestmark = pytest.mark.skipif(
     reason="e2e disabled; set BINPROBE_E2E=1 with cross-compilers + ghidra-decomp (make e2e)",
 )
 
-_CASE_FUNCS = re.findall(r"^long (\w+)\(", CASES_C.read_text(), re.MULTILINE)
+_CASE_FUNCS = []
+for _cf in sorted(CASES_DIR.rglob("*.c")):
+    if _cf.name == "stubs.c":
+        continue
+    _CASE_FUNCS.extend(re.findall(r"^long (\w+)\(", _cf.read_text(), re.MULTILINE))
 POSITIVES = [f for f in _CASE_FUNCS if f.startswith("pos_")]
 NEGATIVES = [f for f in _CASE_FUNCS if f.startswith("neg_")]
 
