@@ -44,9 +44,7 @@ def _read_manifest(decomp_dir):
     except (json.JSONDecodeError, OSError):
         # A corrupt/truncated manifest is treated as no manifest -> re-decompile,
         # rather than crashing on a half-written cache.
-        log.warning(
-            "corrupt or unreadable cache manifest %s, will re-decompile", manifest
-        )
+        log.warning("corrupt or unreadable cache manifest %s, will re-decompile", manifest)
         return None
 
 

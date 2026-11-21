@@ -61,9 +61,7 @@ class TestCapacity:
         f = mkfunc(
             ops=[
                 op(0, "CALL", addr="2000"),  # no output: out-param allocator
-                op(
-                    1, "INDIRECT", out="vb", ins=[vn("vprev"), const(0x10)], addr="2000"
-                ),
+                op(1, "INDIRECT", out="vb", ins=[vn("vprev"), const(0x10)], addr="2000"),
                 op(2, "CALL", addr="2010"),
             ],
             calls=_calls(
@@ -81,9 +79,7 @@ class TestCapacity:
         # dest is a kmalloc return (CALL@); the stack extent must NOT be used.
         f = mkfunc(
             ops=[
-                op(
-                    0, "CALL", out="vp", addr="3000"
-                ),  # variable-size kmalloc -> no alloc
+                op(0, "CALL", out="vp", addr="3000"),  # variable-size kmalloc -> no alloc
                 op(1, "CALL", addr="3010"),
             ],
             calls=_calls(
@@ -187,9 +183,7 @@ class TestCapacity:
         f = mkfunc(
             ops=[
                 op(0, "CALL", out="vstatus", addr="2000"),  # returns status
-                op(
-                    1, "INDIRECT", out="vb", ins=[vn("vprev"), const(0x10)], addr="2000"
-                ),
+                op(1, "INDIRECT", out="vb", ins=[vn("vprev"), const(0x10)], addr="2000"),
                 op(2, "CALL", addr="2010"),
             ],
             calls=_calls(

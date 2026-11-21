@@ -76,9 +76,7 @@ class TestHashFile:
         assert all(c in "0123456789abcdef" for c in h)
 
     def test_real_binary(self):
-        mt_wifi = Path(
-            "/home/witchtape/bug-bounty/tp-link-router/decompiled/mt_wifi.ko"
-        )
+        mt_wifi = Path("/home/witchtape/bug-bounty/tp-link-router/decompiled/mt_wifi.ko")
         if mt_wifi.exists():
             h = hash_file(mt_wifi)
             assert len(h) == 64
@@ -242,9 +240,7 @@ class TestCacheCompleteness:
         return decomp_dir
 
     def test_hit_on_matching_count(self, cache_home, fake_binary):
-        decomp_dir = self._populate(
-            cache_home, fake_binary, n_files=2, manifest_count=2
-        )
+        decomp_dir = self._populate(cache_home, fake_binary, n_files=2, manifest_count=2)
         result, _h = get_cached_decomp(fake_binary)
         assert result == decomp_dir
 
@@ -296,9 +292,7 @@ class TestEnsureDecomp:
             assert n == 1
             mock_run.assert_called_once()
 
-    def test_different_binary_different_cache(
-        self, cache_home, fake_binary, fake_binary_alt
-    ):
+    def test_different_binary_different_cache(self, cache_home, fake_binary, fake_binary_alt):
         h1 = hash_file(fake_binary)
         h2 = hash_file(fake_binary_alt)
         assert h1 != h2

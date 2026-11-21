@@ -41,9 +41,7 @@ def _reverse_postorder(func, entry):
     while stack:
         b, i = stack.pop()
         succ = func.blocks_by_id.get(b, {}).get("succ", [])
-        while i < len(succ) and (
-            succ[i] in visited or succ[i] not in func.blocks_by_id
-        ):
+        while i < len(succ) and (succ[i] in visited or succ[i] not in func.blocks_by_id):
             i += 1
         if i < len(succ):
             stack.append((b, i + 1))

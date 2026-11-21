@@ -96,9 +96,7 @@ def detect_in_func(func, sinks=None):
     out = []
 
     for sink in sinks:
-        capacity, cap_source, cap_conf, cap_detail = recover_capacity(
-            func, sink, allocs=allocs
-        )
+        capacity, cap_source, cap_conf, cap_detail = recover_capacity(func, sink, allocs=allocs)
         if capacity is None:
             continue
 
@@ -146,6 +144,7 @@ def _dedup_sort(candidates):
         if key not in seen:
             seen[key] = c
     out = list(seen.values())
+
     def sort_key(c):
         conf = -Confidence.rank(c.get("capacity_confidence", ""))
         gap = c.get("gap")

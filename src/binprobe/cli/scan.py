@@ -40,9 +40,7 @@ def _print_report(results):
     n_confirmed = summary.get("confirmed_overflows", 0)
     n_unconfirmed = summary.get("unconfirmed", 0)
 
-    typer.echo(
-        f"\n{total} candidates, {n_confirmed} satisfiable, {n_unconfirmed} unsatisfiable"
-    )
+    typer.echo(f"\n{total} candidates, {n_confirmed} satisfiable, {n_unconfirmed} unsatisfiable")
 
     if not confirmed:
         typer.echo("no satisfiable mismatches found")
@@ -61,17 +59,13 @@ def _print_report(results):
         typer.echo(f"    guard:      {c['guard_check']}")
         if guarded:
             typer.echo(f"    guard max:  {c['guard_hex']} ({c['guard_const']} bytes)")
-            typer.echo(
-                f"    gap:        {z['gap']} bytes over capacity"
-            )
+            typer.echo(f"    gap:        {z['gap']} bytes over capacity")
         typer.echo(
             f"    example:    length {z['data_size']} bytes passes guard, "
             f"exceeds capacity by {z['overflow_bytes']} bytes"
         )
         if z.get("signed_guard"):
-            typer.echo(
-                "    note:       signed guard — a negative length wraps to a huge copy"
-            )
+            typer.echo("    note:       signed guard — a negative length wraps to a huge copy")
         typer.echo("    z3:         sat")
 
 
@@ -131,9 +125,7 @@ def run_scan(
     # Step 2: Sink-anchored data-flow detection over high-pcode
     log.info("detecting overflow candidates (pcode data-flow)...")
     candidates, n_funcs, n_sinks, failures = detect(decomp, jobs=jobs)
-    log.info(
-        "%d functions, %d write sinks, %d candidates", n_funcs, n_sinks, len(candidates)
-    )
+    log.info("%d functions, %d write sinks, %d candidates", n_funcs, n_sinks, len(candidates))
 
     if failures:
         log.warning("%d file(s) failed to load/analyse:", len(failures))

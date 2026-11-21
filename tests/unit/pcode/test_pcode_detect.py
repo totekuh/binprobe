@@ -85,9 +85,7 @@ class TestGuardPolarity:
         f = mkfunc(
             ops=[
                 op(0, "CALL", out="vp", addr="1000"),
-                op(
-                    1, "INT_LESSEQUAL", out="vc", ins=[const(16), vn("vn")], addr="1008"
-                ),
+                op(1, "INT_LESSEQUAL", out="vc", ins=[const(16), vn("vn")], addr="1008"),
                 op(2, "CBRANCH", ins=[vn("vt"), vn("vc")], addr="100c"),
                 op(3, "CALL", addr="1010"),
             ],
@@ -234,14 +232,10 @@ class TestParallelDetect:
     def test_malformed_file_reported_not_swallowed(self, tmp_path):
         import json
 
-        (tmp_path / "0001_good.pcode.json").write_text(
-            json.dumps(self._firing("good", 64, 128))
-        )
+        (tmp_path / "0001_good.pcode.json").write_text(json.dumps(self._firing("good", 64, 128)))
         # A file the loader rejects (future schema) must be surfaced, not treated
         # as a clean "no findings".
-        (tmp_path / "0002_bad.pcode.json").write_text(
-            json.dumps({"schema_version": 8, "ops": []})
-        )
+        (tmp_path / "0002_bad.pcode.json").write_text(json.dumps({"schema_version": 8, "ops": []}))
         cands, n_funcs, _n_sinks, failures = detect(tmp_path, jobs=1)
         assert len(cands) == 1  # the good function is still analysed
         assert n_funcs == 1

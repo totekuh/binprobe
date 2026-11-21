@@ -147,9 +147,7 @@ def test_cases_discovered():
     assert NEGATIVES, "no neg_* cases found in cases.c"
 
 
-@pytest.mark.parametrize(
-    "cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS]
-)
+@pytest.mark.parametrize("cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS])
 @pytest.mark.parametrize("fn", POSITIVES)
 def test_positive_confirmed(pipeline_factory, cc, fn):
     if (cc, fn) in ARCH_SKIP:
@@ -157,16 +155,13 @@ def test_positive_confirmed(pipeline_factory, cc, fn):
     pipeline = pipeline_factory(cc)
     arch = _arch_label(cc)
     assert fn in pipeline["confirmed"], (
-        f"[{arch}] {fn} expected a confirmed overflow; "
-        f"candidates={pipeline['candidates'].get(fn)}"
+        f"[{arch}] {fn} expected a confirmed overflow; candidates={pipeline['candidates'].get(fn)}"
     )
     cand = pipeline["candidates"][fn][0]
     m = re.search(r"_cap(\d+)$", fn)
     if m:
         cap = int(m.group(1))
-        assert cand["alloc_size"] == cap, (
-            f"[{arch}] {fn} capacity {cand['alloc_size']} != {cap}"
-        )
+        assert cand["alloc_size"] == cap, f"[{arch}] {fn} capacity {cand['alloc_size']} != {cap}"
     exp = EXPECT.get(fn, {})
     if "source" in exp:
         assert cand["capacity_source"] == exp["source"]
@@ -180,9 +175,7 @@ def test_positive_confirmed(pipeline_factory, cc, fn):
         )
 
 
-@pytest.mark.parametrize(
-    "cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS]
-)
+@pytest.mark.parametrize("cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS])
 @pytest.mark.parametrize("fn", NEGATIVES)
 def test_negative_not_confirmed(pipeline_factory, cc, fn):
     if (cc, fn) in ARCH_SKIP:
@@ -190,6 +183,5 @@ def test_negative_not_confirmed(pipeline_factory, cc, fn):
     pipeline = pipeline_factory(cc)
     arch = _arch_label(cc)
     assert fn not in pipeline["confirmed"], (
-        f"[{arch}] {fn} must not be confirmed; "
-        f"candidates={pipeline['candidates'].get(fn)}"
+        f"[{arch}] {fn} must not be confirmed; candidates={pipeline['candidates'].get(fn)}"
     )

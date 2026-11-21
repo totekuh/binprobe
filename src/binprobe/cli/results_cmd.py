@@ -17,6 +17,7 @@ class OutputFormat(str, enum.Enum):
     json = "json"
     sarif = "sarif"
 
+
 log = logging.getLogger(__name__)
 
 results_app = typer.Typer(
@@ -52,9 +53,7 @@ def results_list():
 
 @results_app.command("show")
 def results_show(
-    hash_prefix: str = typer.Argument(
-        ..., help="SHA-256 hash (or prefix) of a cached result."
-    ),
+    hash_prefix: str = typer.Argument(..., help="SHA-256 hash (or prefix) of a cached result."),
     fmt: OutputFormat | None = typer.Option(  # noqa: B008
         None,
         "-f",
@@ -142,9 +141,7 @@ def results_clear(
         typer.echo("no results directory")
         raise typer.Exit()
 
-    entries = [
-        d for d in RESULTS_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")
-    ]
+    entries = [d for d in RESULTS_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")]
     if not entries:
         typer.echo("no cached results")
         raise typer.Exit()
@@ -175,11 +172,7 @@ def _find_entry(hash_prefix):
         typer.echo("no results directory")
         return None
 
-    matches = [
-        d
-        for d in RESULTS_DIR.iterdir()
-        if d.is_dir() and d.name.startswith(hash_prefix)
-    ]
+    matches = [d for d in RESULTS_DIR.iterdir() if d.is_dir() and d.name.startswith(hash_prefix)]
     if not matches:
         typer.echo(f"no result matching '{hash_prefix}'")
         return None
@@ -221,15 +214,11 @@ def _print_verified(verified, confidence=None, total_confirmed=None):
         typer.echo(f"    guard:      {c['guard_check']}")
         if guarded:
             typer.echo(f"    guard max:  {c['guard_hex']} ({c['guard_const']} bytes)")
-            typer.echo(
-                f"    gap:        {z['gap']} bytes over capacity"
-            )
+            typer.echo(f"    gap:        {z['gap']} bytes over capacity")
         typer.echo(
             f"    example:    length {z['data_size']} bytes passes guard, "
             f"exceeds capacity by {z['overflow_bytes']} bytes"
         )
         if z.get("signed_guard"):
-            typer.echo(
-                "    note:       signed guard — a negative length wraps to a huge copy"
-            )
+            typer.echo("    note:       signed guard — a negative length wraps to a huge copy")
         typer.echo("    z3:         sat")

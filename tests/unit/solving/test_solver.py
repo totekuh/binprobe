@@ -67,9 +67,7 @@ class TestCheckGuardOverflow:
         f = mkfunc(ops=ops)
         lim = _len_idx_map_for(cmp["seq"], len_idx)
         cv = cond_vn if cond_vn is not None else "vc"
-        return check_guard_overflow(
-            f, cmp, len_idx, cv, sink_on_true, capacity, width, lim
-        )
+        return check_guard_overflow(f, cmp, len_idx, cv, sink_on_true, capacity, width, lim)
 
     # --- upper bound, sink on true ---
     def test_inclusive_upper_bound_over_capacity(self):

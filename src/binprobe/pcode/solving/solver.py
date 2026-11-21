@@ -114,9 +114,7 @@ def _build_condition(func, vn_id, depth, width, len_bv, len_idx_map, seen):
             sv = input_vn(sub)
             if sv is None:
                 continue
-            expr = _build_condition(
-                func, sv, depth + 1, width, len_bv, len_idx_map, seen
-            )
+            expr = _build_condition(func, sv, depth + 1, width, len_bv, len_idx_map, seen)
             if expr is not None:
                 parts.append(expr)
         if not parts:

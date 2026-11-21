@@ -163,9 +163,7 @@ def _drop_suspect_unknown(func, sink, allocs):
         a
         for a in allocs
         if not (
-            a["unknown"]
-            and a["var_arg_vns"]
-            and any(v in len_slice for v in a["var_arg_vns"])
+            a["unknown"] and a["var_arg_vns"] and any(v in len_slice for v in a["var_arg_vns"])
         )
     ]
 

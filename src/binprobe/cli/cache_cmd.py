@@ -22,9 +22,7 @@ def cache_list():
         typer.echo("no cache directory")
         raise typer.Exit()
 
-    entries = sorted(
-        d for d in CACHE_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")
-    )
+    entries = sorted(d for d in CACHE_DIR.iterdir() if d.is_dir() and not d.name.startswith("."))
     if not entries:
         typer.echo("cache is empty")
         raise typer.Exit()
@@ -53,9 +51,7 @@ def cache_clear(
         typer.echo("no cache directory")
         raise typer.Exit()
 
-    entries = [
-        d for d in CACHE_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")
-    ]
+    entries = [d for d in CACHE_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")]
     if not entries:
         typer.echo("cache is empty")
         raise typer.Exit()
@@ -70,18 +66,14 @@ def cache_clear(
 
 @cache_app.command("info")
 def cache_info(
-    hash_prefix: str = typer.Argument(
-        ..., help="SHA-256 hash (or prefix) of a cached entry."
-    ),
+    hash_prefix: str = typer.Argument(..., help="SHA-256 hash (or prefix) of a cached entry."),
 ):
     """Show details of a cached decompilation."""
     if not CACHE_DIR.exists():
         typer.echo("no cache directory")
         raise typer.Exit(code=1)
 
-    matches = [
-        d for d in CACHE_DIR.iterdir() if d.is_dir() and d.name.startswith(hash_prefix)
-    ]
+    matches = [d for d in CACHE_DIR.iterdir() if d.is_dir() and d.name.startswith(hash_prefix)]
     if not matches:
         typer.echo(f"no cache entry matching '{hash_prefix}'")
         raise typer.Exit(code=1)

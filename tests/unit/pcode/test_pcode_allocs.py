@@ -67,9 +67,7 @@ class TestAllocSize:
         # devm_kcalloc(dev, count, size): product of arg1*arg2.
         f = mkfunc(
             ops=[op(0, "CALL", out="v", addr="1000")],
-            calls=_calls(
-                [(0, "devm_kcalloc", [vn("vdev"), const(8), const(16), const(0x20)])]
-            ),
+            calls=_calls([(0, "devm_kcalloc", [vn("vdev"), const(8), const(16), const(0x20)])]),
         )
         assert [a["size"] for a in find_allocations(f)] == [128]
 
@@ -165,9 +163,7 @@ class TestSinkSpecs:
     def test_recv_is_a_sink_with_length_at_arg2(self):
         f = mkfunc(
             ops=[op(0, "CALL", addr="1000")],
-            calls=_calls(
-                [(0, "recv", [vn("vfd"), vn("vbuf"), vn("vlen"), vn("vflags")])]
-            ),
+            calls=_calls([(0, "recv", [vn("vfd"), vn("vbuf"), vn("vlen"), vn("vflags")])]),
         )
         sinks = find_sinks(f)
         assert len(sinks) == 1
@@ -178,9 +174,7 @@ class TestSinkSpecs:
     def test_recvfrom_is_a_sink_with_length_at_arg2(self):
         f = mkfunc(
             ops=[op(0, "CALL", addr="1000")],
-            calls=_calls(
-                [(0, "recvfrom", [vn("vfd"), vn("vbuf"), vn("vlen"), vn("vf")])]
-            ),
+            calls=_calls([(0, "recvfrom", [vn("vfd"), vn("vbuf"), vn("vlen"), vn("vf")])]),
         )
         sinks = find_sinks(f)
         assert len(sinks) == 1
@@ -229,9 +223,7 @@ class TestSinkSpecs:
     def test_send_dest_is_source_buffer_arg1(self):
         f = mkfunc(
             ops=[op(0, "CALL", addr="1000")],
-            calls=_calls(
-                [(0, "send", [vn("vfd"), vn("vbuf"), vn("vn"), vn("vflags")])]
-            ),
+            calls=_calls([(0, "send", [vn("vfd"), vn("vbuf"), vn("vn"), vn("vflags")])]),
         )
         sinks = find_sinks(f)
         assert len(sinks) == 1

@@ -126,9 +126,7 @@ def _alloc_size(callee, args):
 def _lone_const_size(args):
     """The single plausible-size constant among ``args``, or None if not unique."""
     plausible = [
-        c
-        for c in (a.get("const") for a in args)
-        if c is not None and MIN_SIZE <= c <= MAX_SIZE
+        c for c in (a.get("const") for a in args) if c is not None and MIN_SIZE <= c <= MAX_SIZE
     ]
     return plausible[0] if len(plausible) == 1 else None
 
@@ -169,9 +167,7 @@ def find_allocations(func):
                 # masquerading as the size (see ``recover_capacity``).
                 "unknown": callee not in ALLOC_SPECS,
                 "var_arg_vns": [
-                    input_vn(a)
-                    for a in args
-                    if "const" not in a and input_vn(a) is not None
+                    input_vn(a) for a in args if "const" not in a and input_vn(a) is not None
                 ],
             }
         )

@@ -18,9 +18,7 @@ from binprobe.pcode.ir.model import Func
 
 class TestModel:
     def test_indexes_ops_and_defmap(self):
-        f = mkfunc(
-            ops=[op(0, "COPY", out="v1", ins=[const(5)]), op(1, "INT_ADD", out="v2")]
-        )
+        f = mkfunc(ops=[op(0, "COPY", out="v1", ins=[const(5)]), op(1, "INT_ADD", out="v2")])
         assert f.schema_version == 7
         assert f.ops[1]["seq"] == 1
         assert f.defmap["v1"] == 0

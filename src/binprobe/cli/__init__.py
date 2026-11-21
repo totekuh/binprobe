@@ -51,9 +51,7 @@ def main(
         datefmt="%H:%M:%S",
     )
     if ctx.invoked_subcommand is None:
-        typer.echo(
-            f"binprobe {__version__} — run 'binprobe scan --help' or 'binprobe --help'"
-        )
+        typer.echo(f"binprobe {__version__} — run 'binprobe scan --help' or 'binprobe --help'")
         raise typer.Exit()
 
 
