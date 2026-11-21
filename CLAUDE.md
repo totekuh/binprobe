@@ -234,7 +234,6 @@ pcode engine above. Enabler: `ghidra-decomp` v1.1.0 `--pcode` (spec at
 make install        # pipx uninstall + install (reliably picks up source changes)
 make uninstall      # pipx uninstall
 make test           # lint + unit tests
-make unit           # unit tests only (uv run pytest tests/unit/ -v)
 make lint           # ruff check + ruff format --check + mypy
 make e2e            # Docker: cross-compile the MIPS cases + run the full pipeline
 make clean          # remove results dirs, decompile cache, py/pytest/ruff caches
