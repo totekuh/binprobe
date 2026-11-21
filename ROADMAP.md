@@ -105,20 +105,19 @@ Highest risk — could miss real bugs or report false positives.
 
 Quick competitive wins. ~2 hours total.
 
-### 2.1 Split unguarded-copy into own SARIF rule
-- Both bug classes share `guard-capacity-mismatch` rule ID
-- SARIF consumers (GitHub code scanning, DefectDojo) can't distinguish them
-- Route on `z3_status == "not_applicable"`
+### 2.1 Split unguarded-copy into own SARIF rule — DONE
+- ~~Both bug classes share `guard-capacity-mismatch` rule ID~~
+- New `unguarded-copy` rule ID, routed via `z3.model == "unguarded_copy"`
 - **Files:** `src/binprobe/sarif.py`
 
-### 2.2 Add CWE IDs to SARIF output
-- Add `relationships` to rules: CWE-787 (wrong bound), CWE-120 (unguarded)
-- Add `taxonomies` entry for CWE
-- Interoperable with security dashboards; nobody else has this
+### 2.2 Add CWE IDs to SARIF output — DONE
+- ~~No CWE IDs in SARIF~~
+- CWE-787 on wrong-bound rule, CWE-120 on unguarded rule, CWE taxonomy at run level
 - **Files:** `src/binprobe/sarif.py`
 
-### 2.3 Dedup logging
-- Log dropped duplicates at DEBUG level (cwe_checker does this; we silently drop)
+### 2.3 Dedup logging — DONE
+- ~~Silently drop duplicates~~
+- Dropped duplicates logged at DEBUG level
 - **Files:** `src/binprobe/pcode/detector.py`
 
 ---
