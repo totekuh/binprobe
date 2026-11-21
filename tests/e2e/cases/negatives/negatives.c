@@ -140,3 +140,14 @@ long neg_kcalloc_var(unsigned int n, const char *src)
         memcpy(p, src, n);
     return p[0];
 }
+
+/* Wide-char with exact guard — n < 17 admits at most 16, which fits the 16B
+ * buffer. The exclusive compare means max == capacity, so the solver returns
+ * unsat. No overflow. */
+long neg_wmemcpy_exact(unsigned int n, const void *src)
+{
+    char *p = malloc(16);
+    if (n < 17)
+        wmemcpy(p, src, n);
+    return p[0];
+}

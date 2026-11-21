@@ -31,6 +31,14 @@ SINK_SPECS = {
     "strscpy": 2,
     "stpcpy": None,
     "stpncpy": 2,
+    # --- wide-char copy / string ---
+    "wmemcpy": 2,
+    "wmemmove": 2,
+    "wmemset": 2,
+    "wcsncpy": 2,
+    "wcsncat": 2,
+    "wcscpy": None,
+    "wcscat": None,
     # --- printf ---
     "snprintf": 1,
     "vsnprintf": 1,

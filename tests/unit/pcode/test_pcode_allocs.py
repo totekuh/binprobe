@@ -248,3 +248,53 @@ class TestSinkSpecs:
         assert len(sinks) == 1
         assert sinks[0].dest_vn == "vkern"
         assert sinks[0].length_vn == "vn"
+
+    def test_wmemcpy_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "wmemcpy", [vn("vdst"), vn("vsrc"), vn("vn")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "wmemcpy"
+        assert sinks[0].length_vn == "vn"
+
+    def test_wmemmove_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "wmemmove", [vn("vdst"), vn("vsrc"), vn("vn")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "wmemmove"
+        assert sinks[0].length_vn == "vn"
+
+    def test_wmemset_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "wmemset", [vn("vdst"), vn("vc"), vn("vn")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "wmemset"
+        assert sinks[0].length_vn == "vn"
+
+    def test_wcsncpy_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "wcsncpy", [vn("vdst"), vn("vsrc"), vn("vn")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "wcsncpy"
+        assert sinks[0].length_vn == "vn"
+
+    def test_wcsncat_is_a_sink_with_length_at_arg2(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "wcsncat", [vn("vdst"), vn("vsrc"), vn("vn")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "wcsncat"
+        assert sinks[0].length_vn == "vn"

@@ -51,6 +51,13 @@ long send(int fd, const void *buf, size_t len, int flags);
 long sendto(int fd, const void *buf, size_t len, int flags,
             const void *addr, size_t addrlen);
 
+/* Wide-char copy / string sinks */
+void *wmemcpy(void *dst, const void *src, size_t n);
+void *wmemmove(void *dst, const void *src, size_t n);
+void *wmemset(void *dst, int c, size_t n);
+void *wcsncpy(void *dst, const void *src, size_t n);
+void *wcsncat(void *dst, const void *src, size_t n);
+
 /* A struct whose single pointer field holds an allocated buffer. */
 struct Sfm {
     char *buf;
