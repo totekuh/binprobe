@@ -74,3 +74,66 @@ class TestVerifyAll:
         entry = results["confirmed"][0]
         assert entry["z3"]["signed_guard"] is True
         assert entry["z3"]["data_size"] == 0xFFFFFFFF
+
+
+class TestUnguardedCopyVerifier:
+    """The z3_status == "not_applicable" path (unguarded copies)."""
+
+    def test_not_applicable_is_confirmed(self):
+        c = _cand(z3_status="not_applicable", z3_witness=None, guard_const=None)
+        results = verify_all([c])
+        assert results["summary"]["confirmed_overflows"] == 1
+        assert results["summary"]["unconfirmed"] == 0
+        assert results["confirmed"][0]["z3"]["status"] == "sat"
+
+    def test_not_applicable_witness_format(self):
+        c = _cand(z3_status="not_applicable", z3_witness=None, guard_const=None)
+        results = verify_all([c])
+        z3 = results["confirmed"][0]["z3"]
+        assert z3["model"] == "unguarded_copy"
+        assert z3["data_size"] == 0x801
+        assert z3["data_size_hex"] == "0x801"
+        assert z3["overflow_bytes"] == 1
+        assert z3["width_bits"] == 32
+        assert z3["signed_guard"] is False
+        assert z3["gap"] is None
+
+    def test_not_applicable_different_capacity(self):
+        c = _cand(z3_status="not_applicable", z3_witness=None, guard_const=None, alloc_size=256)
+        results = verify_all([c])
+        z3 = results["confirmed"][0]["z3"]
+        assert z3["data_size"] == 257
+        assert z3["data_size_hex"] == "0x101"
+
+    def test_not_applicable_mixed_with_sat(self):
+        candidates = [
+            _cand(
+                function="unguarded", z3_status="not_applicable", z3_witness=None, guard_const=None
+            ),
+            _cand(function="wrong_bound", z3_witness=2080),
+        ]
+        results = verify_all(candidates)
+        assert results["summary"]["confirmed_overflows"] == 2
+        assert results["summary"]["unconfirmed"] == 0
+        funcs = {e["function"] for e in results["confirmed"]}
+        assert funcs == {"unguarded", "wrong_bound"}
+
+    def test_not_applicable_mixed_with_unsat(self):
+        candidates = [
+            _cand(
+                function="unguarded", z3_status="not_applicable", z3_witness=None, guard_const=None
+            ),
+            _cand(function="safe", z3_status="unsat", z3_witness=None),
+        ]
+        results = verify_all(candidates)
+        assert results["summary"]["confirmed_overflows"] == 1
+        assert results["summary"]["unconfirmed"] == 1
+        assert results["confirmed"][0]["function"] == "unguarded"
+        assert results["unconfirmed"][0]["function"] == "safe"
+
+    def test_not_applicable_ignores_guard_const(self):
+        with_gc = _cand(z3_status="not_applicable", z3_witness=None, guard_const=0x92A)
+        without_gc = _cand(z3_status="not_applicable", z3_witness=None, guard_const=None)
+        r1 = verify_all([with_gc])["confirmed"][0]["z3"]
+        r2 = verify_all([without_gc])["confirmed"][0]["z3"]
+        assert r1 == r2

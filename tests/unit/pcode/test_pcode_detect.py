@@ -5,11 +5,14 @@ Pure-python: Funcs built in memory with the shared builders. Integrated
 detection on real compiled code is covered by the Docker e2e suite.
 """
 
+from unittest.mock import MagicMock
+
 from _pcode_builders import blk, const, func_dict, mkfunc, op, vn
 from _pcode_builders import calls as _calls
 
+from binprobe.pcode.analysis.checkers import Checker, SinkContext, run_checkers
 from binprobe.pcode.analysis.sinks import find_sinks
-from binprobe.pcode.detector import detect, detect_in_func
+from binprobe.pcode.detector import CHECKERS, detect, detect_in_func
 
 
 class TestGuardConst:
@@ -241,3 +244,75 @@ class TestParallelDetect:
         assert n_funcs == 1
         assert len(failures) == 1
         assert "0002_bad.pcode.json" in failures[0]
+
+
+class TestCheckerOrdering:
+    """run_checkers must return the first checker's results and skip later ones."""
+
+    def test_first_checker_wins(self):
+        first = MagicMock(spec=Checker)
+        first.check.return_value = [{"guard_type": "wrong_bound"}]
+        second = MagicMock(spec=Checker)
+        second.check.return_value = [{"guard_type": "none"}]
+        ctx = MagicMock(spec=SinkContext)
+
+        results = run_checkers([first, second], ctx)
+        assert results == [{"guard_type": "wrong_bound"}]
+        second.check.assert_not_called()
+
+    def test_fallback_to_second(self):
+        first = MagicMock(spec=Checker)
+        first.check.return_value = []
+        second = MagicMock(spec=Checker)
+        second.check.return_value = [{"guard_type": "none"}]
+        ctx = MagicMock(spec=SinkContext)
+
+        results = run_checkers([first, second], ctx)
+        assert results == [{"guard_type": "none"}]
+
+    def test_no_checkers_fire(self):
+        first = MagicMock(spec=Checker)
+        first.check.return_value = []
+        second = MagicMock(spec=Checker)
+        second.check.return_value = []
+        ctx = MagicMock(spec=SinkContext)
+
+        assert run_checkers([first, second], ctx) == []
+
+
+class TestSolverBeatsUnguarded:
+    """Wrong-bound guard must be classified as wrong_bound, not unguarded."""
+
+    def test_wrong_bound_guard_not_reported_as_unguarded(self):
+        # malloc(64) + if (n <= 128) memcpy(p, src, n)
+        # Guard mentions n AND is wrong (128 > 64).
+        # SolverGuardChecker should fire; UnguardedCopyChecker should not.
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "INT_LESSEQUAL", out="vc", ins=[vn("vn"), const(128)], addr="1008"),
+                op(2, "CBRANCH", ins=[vn("vt"), vn("vc")], addr="100c"),
+                op(3, "CALL", addr="1010"),
+            ],
+            blocks=[
+                blk(0, [], [2, 1], [0, 1, 2]),
+                blk(1, [0], [], [3]),
+                blk(2, [0], [], []),
+            ],
+            calls=_calls(
+                [
+                    (0, "malloc", [const(64)]),
+                    (3, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        cands = detect_in_func(f)
+        assert len(cands) == 1
+        assert cands[0]["guard_type"] == "wrong_bound"
+        assert cands[0]["z3_status"] == "sat"
+
+    def test_production_checkers_list_order(self):
+        # Structural: SolverGuardChecker is first in CHECKERS.
+        from binprobe.pcode.solving.solver import SolverGuardChecker
+
+        assert isinstance(CHECKERS[0], SolverGuardChecker)
