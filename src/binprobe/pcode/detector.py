@@ -19,6 +19,7 @@ libc/kernel names and the ``alloc`` substring, never by any one driver's symbols
 import logging
 from pathlib import Path
 
+from ..confidence import Confidence
 from .analysis.allocs import find_allocations
 from .analysis.capacity import recover_capacity
 from .analysis.checkers import SinkContext, run_checkers
@@ -145,10 +146,8 @@ def _dedup_sort(candidates):
         if key not in seen:
             seen[key] = c
     out = list(seen.values())
-    rank = {"high": 0, "low": 1}
-
     def sort_key(c):
-        conf = rank.get(c.get("capacity_confidence"), 2)
+        conf = -Confidence.rank(c.get("capacity_confidence", ""))
         gap = c.get("gap")
         # Unguarded findings have gap=None; sort them after wrong-bound.
         return (conf, 0 if gap is None else 1, -(gap or 0))

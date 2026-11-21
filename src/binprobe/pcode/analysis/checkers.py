@@ -14,6 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ...confidence import Confidence
+
 if TYPE_CHECKING:
     from ..ir.cfg import Dominators
     from ..ir.model import Func
@@ -28,7 +30,7 @@ class SinkContext:
     sink: Sink
     capacity: int
     cap_source: str
-    cap_conf: str
+    cap_conf: Confidence
     cap_detail: str
     len_vns: set
     sink_block: int

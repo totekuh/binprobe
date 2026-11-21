@@ -9,6 +9,7 @@ import typer
 
 from .. import __version__
 from ..cache import ensure_decomp
+from ..confidence import Confidence
 from ..pcode import detect
 from ..results_cache import write_results
 from ..sarif import to_sarif
@@ -19,10 +20,10 @@ log = logging.getLogger(__name__)
 
 def _apply_filters(candidates, confidence, min_gap, function):
     func_re = re.compile(function) if function else None
+    if confidence:
+        candidates = Confidence.at_least(candidates, confidence)
     out = []
     for c in candidates:
-        if confidence and c.get("capacity_confidence") != confidence:
-            continue
         if min_gap is not None and c.get("gap", 0) < min_gap:
             continue
         if func_re and not func_re.search(c.get("function", "")):

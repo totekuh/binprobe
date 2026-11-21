@@ -14,6 +14,7 @@ class OutputFormat(str, enum.Enum):
     sarif = "sarif"
 
 
+from ..confidence import Confidence
 from ..results_cache import RESULTS_DIR, list_results, read_manifest, read_verified
 from ..sarif import to_sarif
 
@@ -67,11 +68,11 @@ def results_show(
         "--output",
         help="Copy result files to this directory.",
     ),
-    confidence: str | None = typer.Option(
+    confidence: Confidence | None = typer.Option(
         None,
         "-c",
         "--confidence",
-        help="Filter by minimum confidence level (high, medium, low).",
+        help="Minimum confidence level (high, medium, low).",
     ),
 ):
     """Show or export a cached scan result."""
@@ -115,7 +116,7 @@ def results_show(
         raise typer.Exit(code=1)
 
     total_confirmed = len(verified.get("confirmed", []))
-    if confidence and confidence != "all":
+    if confidence is not None:
         verified = _filter_confidence(verified, confidence)
 
     manifest = read_manifest(entry)
@@ -157,17 +158,9 @@ def results_clear(
     typer.echo(f"cleared {len(entries)} results")
 
 
-_CONFIDENCE_RANK = {"high": 3, "medium": 2, "low": 1}
-
-
 def _filter_confidence(verified, min_level):
     """Return a copy of verified with only findings at or above min_level."""
-    threshold = _CONFIDENCE_RANK.get(min_level, 0)
-    filtered = [
-        c
-        for c in verified.get("confirmed", [])
-        if _CONFIDENCE_RANK.get(c.get("capacity_confidence", ""), 0) >= threshold
-    ]
+    filtered = Confidence.at_least(verified.get("confirmed", []), min_level)
     result = dict(verified)
     result["confirmed"] = filtered
     if "summary" in result:
@@ -208,7 +201,7 @@ def _print_verified(verified, confidence=None, total_confirmed=None):
         f"{summary.get('confirmed_overflows', 0)} satisfiable, "
         f"{summary.get('unconfirmed', 0)} unsatisfiable"
     )
-    if confidence and confidence != "all" and total_confirmed is not None:
+    if confidence is not None and total_confirmed is not None:
         line += f" (showing {len(confirmed)} {confidence} of {total_confirmed} confirmed)"
     typer.echo(line)
 

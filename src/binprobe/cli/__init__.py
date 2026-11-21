@@ -5,6 +5,7 @@ import logging
 import typer
 
 from .. import __version__
+from ..confidence import Confidence
 from .cache_cmd import cache_app
 from .results_cmd import results_app
 from .scan import run_scan
@@ -86,10 +87,10 @@ def scan(
         help="Force re-decompilation even if cache is valid.",
         rich_help_panel="Decompilation",
     ),
-    confidence: str | None = typer.Option(
+    confidence: Confidence | None = typer.Option(
         None,
         "--confidence",
-        help="Keep only candidates with this capacity confidence (high or low).",
+        help="Minimum confidence level (high, medium, low).",
         rich_help_panel="Filtering",
     ),
     min_gap: int | None = typer.Option(

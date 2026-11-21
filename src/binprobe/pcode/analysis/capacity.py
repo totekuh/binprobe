@@ -18,6 +18,8 @@ Sources, no driver-specific knowledge:
 
 import logging
 
+from ...confidence import Confidence
+
 from ..ir.model import input_const, input_vn, op_output_vn
 from .allocs import find_allocations
 from .dataflow import backward_slice
@@ -197,18 +199,18 @@ def recover_capacity(func, sink, allocs=None):
             if len(sizes) == 1:
                 a = linked[0]
                 size = a["size"]
-                return size, "heap", "high", f"{a['callee']}({size}) [direct]"
+                return size, "heap", Confidence.high, f"{a['callee']}({size}) [direct]"
             # Equally-linked allocations disagree: take the largest and downgrade.
             a = max(linked, key=lambda x: x["size"])
             size = a["size"]
             detail = f"{a['callee']}({size}) [direct, {len(linked)} links disagree]"
-            return size, "heap", "low", detail
+            return size, "heap", Confidence.low, detail
 
         # 1b. Out-param: an allocator that returns its buffer through a pointer
         #     argument (buffer reaches the dest via Ghidra's INDIRECT model).
         size = _outparam_capacity(func, allocs, dest_slice)
         if size is not None:
-            return size, "heap", "high", f"alloc({size}) [out-param]"
+            return size, "heap", Confidence.high, f"alloc({size}) [out-param]"
 
     # 2. Heap, field-matched: an allocation stored into a field the sink's
     #    destination buffer is loaded from.
@@ -221,25 +223,25 @@ def recover_capacity(func, sink, allocs=None):
                 field = min(matched)
                 size = alloc_by_field[field]
                 detail = f"alloc({size}) @field {field[0]}+{field[1]}"
-                return size, "heap", "high", detail
+                return size, "heap", Confidence.high, detail
             # Several distinct fields map to different sizes: ambiguous link,
             # take the largest at low confidence.
             size = max(sizes)
             return (
                 size,
                 "heap",
-                "low",
+                Confidence.low,
                 f"alloc({size}) @field [{len(matched)} disagree]",
             )
 
     # 3. Heap, unmatched — fall back to a single / smallest allocation.
     if len(allocs) == 1:
         a = allocs[0]
-        return a["size"], "heap", "low", f"{a['callee']}({a['size']}) [unlinked]"
+        return a["size"], "heap", Confidence.low, f"{a['callee']}({a['size']}) [unlinked]"
     if len(allocs) > 1:
         a = min(allocs, key=lambda x: x["size"])
         detail = f"{a['callee']}({a['size']}) [min of {len(allocs)}, unlinked]"
-        return a["size"], "heap", "low", detail
+        return a["size"], "heap", Confidence.low, detail
 
     # 4. Stack — a loose fallback (largest recovered local), applied ONLY when the
     #    destination is actually based on a stack slot. A param/global/heap
@@ -248,7 +250,7 @@ def recover_capacity(func, sink, allocs=None):
     if sink.dest_vn is not None and _is_stack_dest(func, sink.dest_vn):
         stack = _stack_capacity(func)
         if stack is not None:
-            return stack, "stack", "low", f"stack extent {stack}"
+            return stack, "stack", Confidence.low, f"stack extent {stack}"
 
     log.debug("no capacity recovered for sink %s in %s", sink.callee, func.name)
     return None, None, None, None
