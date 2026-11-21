@@ -96,7 +96,7 @@ def run_scan(
             re.compile(function)
         except re.error as e:
             log.error("--function is not a valid regex: %s", e)
-            raise typer.Exit(code=1)
+            raise typer.Exit(code=1) from None
 
     log.info("binprobe v%s", __version__)
     log.info("target: %s", target)

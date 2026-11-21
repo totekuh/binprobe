@@ -8,15 +8,14 @@ from pathlib import Path
 
 import typer
 
+from ..confidence import Confidence
+from ..results_cache import RESULTS_DIR, list_results, read_manifest, read_verified
+from ..sarif import to_sarif
+
 
 class OutputFormat(str, enum.Enum):
     json = "json"
     sarif = "sarif"
-
-
-from ..confidence import Confidence
-from ..results_cache import RESULTS_DIR, list_results, read_manifest, read_verified
-from ..sarif import to_sarif
 
 log = logging.getLogger(__name__)
 

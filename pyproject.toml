@@ -32,6 +32,7 @@ dependencies = [
 dev = [
     "pytest",
     "ruff>=0.9",
+    "mypy>=1.11",
 ]
 
 [project.scripts]
@@ -41,6 +42,22 @@ binprobe = "binprobe.cli:app"
 Homepage = "https://github.com/totekuh/binprobe"
 Repository = "https://github.com/totekuh/binprobe"
 Issues = "https://github.com/totekuh/binprobe/issues"
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+ignore_missing_imports = true
+files = ["src/binprobe"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 99
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["B008"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/binprobe"]

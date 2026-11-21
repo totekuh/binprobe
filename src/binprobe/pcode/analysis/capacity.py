@@ -19,7 +19,6 @@ Sources, no driver-specific knowledge:
 import logging
 
 from ...confidence import Confidence
-
 from ..ir.model import input_const, input_vn, op_output_vn
 from .allocs import find_allocations
 from .dataflow import backward_slice

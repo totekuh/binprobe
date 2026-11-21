@@ -18,11 +18,13 @@ uninstall:
 test:
 	uv run ruff check src/ tests/
 	uv run ruff format --check src/ tests/
+	uv run mypy src/binprobe/
 	uv run pytest tests/ --rootdir=. -v
 
 lint:
 	uv run ruff check src/ tests/
 	uv run ruff format --check src/ tests/
+	uv run mypy src/binprobe/
 
 # End-to-end suite: cross-compile the authored C cases to MIPS:LE:32, decompile
 # with ghidra-decomp, then run detect + Z3 verify against them. Needs Docker and
