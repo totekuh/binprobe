@@ -86,10 +86,12 @@ Highest risk — could miss real bugs or report false positives.
 - 1 structural assertion: `CHECKERS[0]` is `SolverGuardChecker`
 - **Files:** `tests/unit/pcode/test_pcode_detect.py`
 
-### 1.4 `results_cache.py` — entirely untested
-- `write_results`, `read_manifest`, `read_verified`, `list_results` — zero tests
-- Silent data corruption in cached results undetectable
-- **Files:** new `tests/unit/cli/test_results_cache.py`
+### 1.4 `results_cache.py` — DONE
+- ~~`write_results`, `read_manifest`, `read_verified`, `list_results` — zero tests~~
+- 16 tests in `test_results_cache.py`: write (file creation, manifest fields,
+  binary_path=None, roundtrip, sarif opt-out), read_manifest (valid/missing/corrupt),
+  read_verified (valid/missing/corrupt), list_results (empty/sorted/dotfile-skip/no-manifest)
+- **Files:** `tests/unit/cli/test_results_cache.py`
 
 ### 1.5 `_dedup_sort` — DONE
 - ~~Could silently drop valid findings or keep duplicates~~
