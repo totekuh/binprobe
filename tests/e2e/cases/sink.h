@@ -51,6 +51,10 @@ long send(int fd, const void *buf, size_t len, int flags);
 long sendto(int fd, const void *buf, size_t len, int flags,
             const void *addr, size_t addrlen);
 
+/* Buffered I/O sinks (length = size * count) */
+size_t fread(void *buf, size_t size, size_t count, void *stream);
+size_t fwrite(const void *buf, size_t size, size_t count, void *stream);
+
 /* Wide-char copy / string sinks */
 void *wmemcpy(void *dst, const void *src, size_t n);
 void *wmemmove(void *dst, const void *src, size_t n);

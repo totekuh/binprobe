@@ -196,6 +196,21 @@ long sendto(int fd, const void *buf, size_t len, int flags,
     return (long)len;
 }
 
+size_t fread(void *buf, size_t size, size_t count, void *stream)
+{
+    (void)stream;
+    memset(buf, 0, size * count);
+    return count;
+}
+
+size_t fwrite(const void *buf, size_t size, size_t count, void *stream)
+{
+    (void)buf;
+    (void)size;
+    (void)stream;
+    return count;
+}
+
 void *wmemcpy(void *dst, const void *src, size_t n)
 {
     char *d = dst;

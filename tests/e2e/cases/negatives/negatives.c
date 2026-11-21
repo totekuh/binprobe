@@ -151,3 +151,33 @@ long neg_wmemcpy_exact(unsigned int n, const void *src)
         wmemcpy(p, src, n);
     return p[0];
 }
+
+/* fread: elem_size=4, count guarded at 4, buffer=16B. Max bytes = 4 * 4 = 16
+ * == capacity. Exact fit, no overflow. */
+long neg_fread_exact(unsigned int count, void *fp)
+{
+    char *p = malloc(16);
+    if (count < 5)
+        fread(p, 4, count, fp);
+    return p[0];
+}
+
+/* fread: both size and count are variable — the detector cannot reason about
+ * the product without at least one constant factor. No finding. */
+long neg_fread_both_variable(unsigned int size, unsigned int count, void *fp)
+{
+    char *p = malloc(16);
+    if (count <= 64)
+        fread(p, size, count, fp);
+    return p[0];
+}
+
+/* fwrite: elem_size=1, count guarded at 16, buffer=16B. Max bytes = 16 * 1 = 16
+ * == capacity. No OOB read. */
+long neg_fwrite_exact(unsigned int count, void *fp)
+{
+    char *p = malloc(16);
+    if (count < 17)
+        fwrite(p, 1, count, fp);
+    return p[0];
+}

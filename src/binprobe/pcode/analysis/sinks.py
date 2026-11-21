@@ -57,6 +57,9 @@ SINK_SPECS = {
     "write": 2,
     "send": 2,
     "sendto": 2,
+    # --- buffered I/O (length = size * count) ---
+    "fread": {"count": 2, "size": 1},
+    "fwrite": {"count": 2, "size": 1},
 }
 
 # Destination-buffer argument index, when it is NOT arg 0. ``copy_to_user`` writes
@@ -78,15 +81,43 @@ SINK_DEST = {
 
 
 class Sink:
-    __slots__ = ("callee", "dest_vn", "length_size", "length_vn", "op", "seq")
+    __slots__ = (
+        "callee",
+        "dest_vn",
+        "length_multiplier",
+        "length_size",
+        "length_vn",
+        "op",
+        "seq",
+    )
 
-    def __init__(self, seq, callee, length_vn, length_size, dest_vn, op):
+    def __init__(self, seq, callee, length_vn, length_size, dest_vn, op, length_multiplier=1):
         self.seq = seq
         self.callee = callee
         self.length_vn = length_vn  # varnode id of the length operand, or None
         self.length_size = length_size  # byte width of that operand, or None
         self.dest_vn = dest_vn  # varnode id of the destination pointer, or None
         self.op = op
+        self.length_multiplier = length_multiplier  # for product sinks (fread: size*count)
+
+
+def _resolve_product_sink(args, spec):
+    """For a product sink (e.g. fread), resolve one constant factor and one variable.
+
+    Returns ``(length_vn, length_size, multiplier)`` or ``(None, None, 1)``
+    when both args are variable or both are constant.
+    """
+    size_idx, count_idx = spec["size"], spec["count"]
+    size_arg = args[size_idx] if size_idx < len(args) else {}
+    count_arg = args[count_idx] if count_idx < len(args) else {}
+    sc, cc = size_arg.get("const"), count_arg.get("const")
+    if sc is not None and cc is not None:
+        return None, None, 1  # both constant — fixed-size, not interesting
+    if sc is not None and sc >= 1:
+        return count_arg.get("vn"), count_arg.get("size"), sc
+    if cc is not None and cc >= 1:
+        return size_arg.get("vn"), size_arg.get("size"), cc
+    return None, None, 1  # both variable — can't reason about product
 
 
 def find_sinks(func):
@@ -94,24 +125,28 @@ def find_sinks(func):
 
     The destination buffer is positional arg 0 unless overridden in
     :data:`SINK_DEST` (e.g. ``copy_to_user``, whose bounded buffer is arg 1).
+    Product sinks (e.g. ``fread``: length = size * count) are supported when one
+    factor is a constant; the constant becomes :attr:`Sink.length_multiplier`.
     """
     out = []
     for call in func.calls:
         callee = call.get("callee") or ""
         if callee not in SINK_SPECS:
             continue
-        idx = SINK_SPECS[callee]
+        spec = SINK_SPECS[callee]
         args = call.get("args", [])
         length_vn = None
         length_size = None
-        if idx is not None and idx < len(args):
-            arg = args[idx]
+        multiplier = 1
+        if isinstance(spec, dict):
+            length_vn, length_size, multiplier = _resolve_product_sink(args, spec)
+        elif spec is not None and spec < len(args):
+            arg = args[spec]
             length_vn = arg.get("vn")
             length_size = arg.get("size")
-        # Only sinks we can bound by a length varnode are useful downstream.
         if length_vn is None:
             continue
         dest_idx = SINK_DEST.get(callee, 0)
         dest_vn = args[dest_idx].get("vn") if dest_idx < len(args) else None
-        out.append(Sink(call["seq"], callee, length_vn, length_size, dest_vn, call))
+        out.append(Sink(call["seq"], callee, length_vn, length_size, dest_vn, call, multiplier))
     return out

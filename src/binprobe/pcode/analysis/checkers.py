@@ -40,6 +40,7 @@ class SinkContext:
     sliced: Callable  # the per-function backward-slice cache
     compare_list: list  # all compare ops in the function
     alloc_line: int
+    length_multiplier: int  # 1 for simple sinks; >1 for product sinks (fread)
 
 
 class Checker:

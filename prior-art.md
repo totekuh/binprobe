@@ -368,8 +368,8 @@ work targets source code; kernel-driver taint analysis works on LLVM bitcode.
 | `fgets(buf, size, stream)` size=arg1 | cwe_checker, BinAbsInspector | Line input into buffer | **DONE** |
 | `fwrite(buf, size, count, stream)` | cwe_checker, Karonte | Reads source buffer (read OOB) | TODO (needs product) |
 | `vsnprintf` / `vsprintf` | cwe_checker | Varargs printf variants | **DONE** |
-| `wmemcpy` / `wmemmove` / `wmemset` | cwe_checker CWE-676 | Wide-char variants (niche) | TODO |
-| `wcscpy` / `wcsncpy` / `wcscat` / `wcsncat` | cwe_checker CWE-676 | Wide-char string ops (niche) | TODO |
+| `wmemcpy` / `wmemmove` / `wmemset` | cwe_checker CWE-676 | Wide-char variants (niche) | **DONE** |
+| `wcscpy` / `wcsncpy` / `wcscat` / `wcsncat` | cwe_checker CWE-676 | Wide-char string ops (niche) | **DONE** |
 | `stpcpy` / `stpncpy` | cwe_checker CWE-676 | Return pointer to end | **DONE** |
 | `realpath` | cwe_checker CWE-676 | Writes to buffer (PATH_MAX) | TODO |
 | `getwd` | cwe_checker CWE-676 | Deprecated, writes to buffer | TODO |
@@ -592,29 +592,32 @@ but tied to Ghidra JVM. Not transferable.
    function isn't truly noreturn (custom panic wrappers, overridden exit). Suppressing
    findings on reachable code is worse than an extra finding on dead code. Compilers already
    eliminate dead code after known noreturn calls.
+3. ~~**Wide-char sinks**~~ — **DONE.** wmemcpy, wmemmove, wmemset, wcsncpy, wcsncat
+   (length=arg2) + wcscpy, wcscat (None, NUL-terminated). Unit tests for all 5
+   length-bearing sinks, e2e positives (sink_wchar.c) + negative (neg_wmemcpy_exact).
 
 **High value, medium effort:**
-3. ~~**Multi-arch e2e testing**~~ — **DONE.** MIPS + ARM in Docker, parameterized by
+4. ~~**Multi-arch e2e testing**~~ — **DONE.** MIPS + ARM in Docker, parameterized by
    BINPROBE_E2E_ARCHS. Confirmed working on ARM with all 5 test cases passing.
-4. **CWE-190 checker (integer overflow)** — Z3 proves `count * elem_size` wraps past
+5. **CWE-190 checker (integer overflow)** — Z3 proves `count * elem_size` wraps past
    allocation. Same bitvector arithmetic. New Checker subclass.
 
 **Medium value, medium effort:**
-5. **Multi-level pointer resolution** — extend resolve_pointer to follow through one
+6. **Multi-level pointer resolution** — extend resolve_pointer to follow through one
    additional LOAD for nested struct patterns (`s->inner->buf`). Inspired by cwe_checker's
    recursive AbstractMemoryLocation.
-6. **Limited interprocedural backward slice** — follow CALL return values one level deep
+7. **Limited interprocedural backward slice** — follow CALL return values one level deep
    when callee is a small leaf function with constant return. Catches guard constants from
    helper functions.
-7. **CVE ground truth testing** — test against known-vulnerable binaries (MediaTek driver
+8. **CVE ground truth testing** — test against known-vulnerable binaries (MediaTek driver
    CVEs). Nobody else does this — would be strongest validation in the field.
 
 **Medium value, high effort:**
-8. **CWE-789 checker (excessive allocation)** — same capacity reasoning, inverse direction.
+9. **CWE-789 checker (excessive allocation)** — same capacity reasoning, inverse direction.
    `malloc(user_input)` with no upper bound.
-9. **Loop sinks** — STORE under back-edge. Study BOIL paper first. Loop_header and
-   back_edges already in our pcode schema.
-10. **Multi-binary linking** — Karonte's border-binary concept. Shared data keys (env vars,
+10. **Loop sinks** — STORE under back-edge. Study BOIL paper first. Loop_header and
+    back_edges already in our pcode schema.
+11. **Multi-binary linking** — Karonte's border-binary concept. Shared data keys (env vars,
     files, sockets). Needs design work.
 
 ## Things NOT worth borrowing (investigated, ruled out)

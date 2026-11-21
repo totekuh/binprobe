@@ -124,6 +124,7 @@ def detect_in_func(func, sinks=None):
             sliced=sliced,
             compare_list=cmp_list,
             alloc_line=alloc_line,
+            length_multiplier=sink.length_multiplier,
         )
         out.extend(run_checkers(CHECKERS, ctx))
 

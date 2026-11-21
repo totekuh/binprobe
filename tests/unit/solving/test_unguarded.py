@@ -81,6 +81,7 @@ def _make_ctx(ops, blocks, calls, varnodes=()):
         sliced=sliced,
         compare_list=cmp_list,
         alloc_line=0,
+        length_multiplier=1,
     )
 
 

@@ -298,3 +298,51 @@ class TestSinkSpecs:
         assert len(sinks) == 1
         assert sinks[0].callee == "wcsncat"
         assert sinks[0].length_vn == "vn"
+
+    def test_fread_product_sink_const_size(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "fread", [vn("vbuf"), const(4), vn("vcount"), vn("vfp")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "fread"
+        assert sinks[0].length_vn == "vcount"
+        assert sinks[0].length_multiplier == 4
+
+    def test_fread_product_sink_const_count(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "fread", [vn("vbuf"), vn("vsize"), const(10), vn("vfp")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].length_vn == "vsize"
+        assert sinks[0].length_multiplier == 10
+
+    def test_fread_both_variable_skipped(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "fread", [vn("vbuf"), vn("vsize"), vn("vcount"), vn("vfp")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 0
+
+    def test_fread_both_const_skipped(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "fread", [vn("vbuf"), const(4), const(8), vn("vfp")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 0
+
+    def test_fwrite_product_sink_const_size(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "fwrite", [vn("vbuf"), const(4), vn("vcount"), vn("vfp")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "fwrite"
+        assert sinks[0].length_vn == "vcount"
+        assert sinks[0].length_multiplier == 4

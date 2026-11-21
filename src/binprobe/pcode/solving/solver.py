@@ -42,6 +42,8 @@ _TRANSPARENT = {"COPY", "CAST", "INT_ZEXT", "INT_SEXT", "SUBPIECE"}
 
 _MAX_WALK = 64
 
+_BOUND_ARITH = {"INT_ADD", "INT_SUB", "INT_MULT", "INT_LEFT", "INT_RIGHT"} | COMPARE_OPS
+
 
 def plausible_guard(value):
     """True when ``value`` looks like a size bound, not a bitmask or flag."""
@@ -168,15 +170,7 @@ def _bound_operand_const(func, cmp_op, bound_idx):
     dop = func.def_op(vn_id)
     if dop is None:
         return None
-    # Harvest constants only from value-arithmetic (not LOAD/CALL/PTRADD).
-    _ARITH = {
-        "INT_ADD",
-        "INT_SUB",
-        "INT_MULT",
-        "INT_LEFT",
-        "INT_RIGHT",
-    } | COMPARE_OPS
-    if dop.get("op") not in _ARITH:
+    if dop.get("op") not in _BOUND_ARITH:
         return None
     consts = []
     for sub in dop.get("inputs", []):
@@ -310,6 +304,8 @@ class SolverGuardChecker(Checker):
 
     def check(self, ctx):
         out = []
+        mult = ctx.length_multiplier
+        effective_cap = ctx.capacity // mult if mult > 1 else ctx.capacity
         for cbr_block, false_block, true_block, cond_vn in ctx.branches:
             if not ctx.dom.dominates(cbr_block, ctx.sink_block):
                 continue
@@ -344,12 +340,15 @@ class SolverGuardChecker(Checker):
                     li,
                     cond_vn,
                     sink_on_true,
-                    ctx.capacity,
+                    effective_cap,
                     ctx.width_bytes * 8,
                     len_idx_map,
                 )
                 if result is None:
                     continue
+                if mult > 1:
+                    result["max_len"] = result["max_len"] * mult
+                    result["witness"] = result["witness"] * mult
                 cand = _solver_candidate(ctx, cmp_op, result)
                 if best is None or cand["gap"] > best["gap"]:
                     best = cand
