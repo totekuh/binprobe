@@ -67,6 +67,12 @@ def results_show(
         "--output",
         help="Copy result files to this directory.",
     ),
+    confidence: str | None = typer.Option(
+        None,
+        "-c",
+        "--confidence",
+        help="Filter by minimum confidence level (high, medium, low).",
+    ),
 ):
     """Show or export a cached scan result."""
     entry = _find_entry(hash_prefix)
@@ -108,6 +114,10 @@ def results_show(
         typer.echo("no verified.json found")
         raise typer.Exit(code=1)
 
+    total_confirmed = len(verified.get("confirmed", []))
+    if confidence and confidence != "all":
+        verified = _filter_confidence(verified, confidence)
+
     manifest = read_manifest(entry)
     if manifest:
         typer.echo(f"binary: {manifest.get('binary', '?')}")
@@ -115,7 +125,7 @@ def results_show(
         typer.echo(f"date:   {manifest.get('timestamp', '?')}")
         typer.echo()
 
-    _print_verified(verified)
+    _print_verified(verified, confidence=confidence, total_confirmed=total_confirmed)
 
 
 @results_app.command("clear")
@@ -147,6 +157,26 @@ def results_clear(
     typer.echo(f"cleared {len(entries)} results")
 
 
+_CONFIDENCE_RANK = {"high": 3, "medium": 2, "low": 1}
+
+
+def _filter_confidence(verified, min_level):
+    """Return a copy of verified with only findings at or above min_level."""
+    threshold = _CONFIDENCE_RANK.get(min_level, 0)
+    filtered = [
+        c
+        for c in verified.get("confirmed", [])
+        if _CONFIDENCE_RANK.get(c.get("capacity_confidence", ""), 0) >= threshold
+    ]
+    result = dict(verified)
+    result["confirmed"] = filtered
+    if "summary" in result:
+        summary = dict(result["summary"])
+        summary["confirmed_overflows"] = len(filtered)
+        result["summary"] = summary
+    return result
+
+
 def _find_entry(hash_prefix):
     """Find a single results entry by hash prefix. Returns path or None."""
     if not RESULTS_DIR.exists():
@@ -168,16 +198,19 @@ def _find_entry(hash_prefix):
     return matches[0]
 
 
-def _print_verified(verified):
+def _print_verified(verified, confidence=None, total_confirmed=None):
     """Human-readable report from a verified.json dict."""
     confirmed = verified.get("confirmed", [])
     summary = verified.get("summary", {})
 
-    typer.echo(
+    line = (
         f"{summary.get('total_candidates', 0)} candidates, "
         f"{summary.get('confirmed_overflows', 0)} satisfiable, "
         f"{summary.get('unconfirmed', 0)} unsatisfiable"
     )
+    if confidence and confidence != "all" and total_confirmed is not None:
+        line += f" (showing {len(confirmed)} {confidence} of {total_confirmed} confirmed)"
+    typer.echo(line)
 
     if not confirmed:
         typer.echo("no satisfiable mismatches found")
@@ -188,25 +221,20 @@ def _print_verified(verified):
         z = c.get("z3", {})
         guarded = c.get("guard_type") != "none"
         typer.echo(f"{c['function']} @ {Path(c['file']).name}")
-        if guarded:
-            typer.echo(
-                f"    sink:       {c.get('sink', '?')} (length bounded by guard)"
-            )
-        else:
-            typer.echo(f"    sink:       {c.get('sink', '?')} (no bounds check)")
+        typer.echo(f"    sink:       {c.get('sink', '?')}")
         typer.echo(
-            f"    capacity:   {c['alloc_hex']} ({c['alloc_size']}B) via {c['alloc_call']}"
+            f"    capacity:   {c['alloc_hex']} ({c['alloc_size']} bytes) via {c['alloc_call']}"
             f" [{c.get('capacity_confidence', '?')} confidence]"
         )
         typer.echo(f"    guard:      {c['guard_check']}")
         if guarded:
-            typer.echo(f"    guard max:  {c['guard_hex']} ({c['guard_const']}B)")
+            typer.echo(f"    guard max:  {c['guard_hex']} ({c['guard_const']} bytes)")
             typer.echo(
-                f"    gap:        {z['gap']}B — guard permits {z['gap']}B more than capacity"
+                f"    gap:        {z['gap']} bytes over capacity"
             )
         typer.echo(
-            f"    example:    length {z['data_size']}B passes guard, "
-            f"exceeds capacity by {z['overflow_bytes']}B"
+            f"    example:    length {z['data_size']} bytes passes guard, "
+            f"exceeds capacity by {z['overflow_bytes']} bytes"
         )
         if z.get("signed_guard"):
             typer.echo(

@@ -38,15 +38,15 @@ def _message(c):
     z = c.get("z3", {})
     parts = [
         f"{c.get('function', '?')}: {c.get('sink', '?')} overflow",
-        f"capacity {c.get('alloc_hex', '?')} ({c.get('alloc_size', '?')}B)",
+        f"capacity {c.get('alloc_hex', '?')} ({c.get('alloc_size', '?')} bytes)",
         f"guard {c.get('guard_check', '?')}",
-        f"gap {z.get('gap', c.get('gap', '?'))}B",
+        f"gap {z.get('gap', c.get('gap', '?'))} bytes",
         f"capacity link: {c.get('alloc_call', '?')} [{c.get('capacity_confidence', '?')}]",
     ]
     if z.get("data_size") is not None:
         parts.append(
-            f"example: length {z['data_size']}B passes guard, "
-            f"exceeds capacity by {z.get('overflow_bytes', '?')}B"
+            f"example: length {z['data_size']} bytes passes guard, "
+            f"exceeds capacity by {z.get('overflow_bytes', '?')} bytes"
         )
     if z.get("signed_guard"):
         parts.append("signed guard: a negative length wraps to a huge copy")

@@ -52,25 +52,20 @@ def _print_report(results):
         z = c["z3"]
         guarded = c.get("guard_type") != "none"
         typer.echo(f"{c['function']} @ {Path(c['file']).name}")
-        if guarded:
-            typer.echo(
-                f"    sink:       {c.get('sink', '?')} (length bounded by guard)"
-            )
-        else:
-            typer.echo(f"    sink:       {c.get('sink', '?')} (no bounds check)")
+        typer.echo(f"    sink:       {c.get('sink', '?')}")
         typer.echo(
-            f"    capacity:   {c['alloc_hex']} ({c['alloc_size']}B) via {c['alloc_call']}"
+            f"    capacity:   {c['alloc_hex']} ({c['alloc_size']} bytes) via {c['alloc_call']}"
             f" [{c.get('capacity_confidence', '?')} confidence]"
         )
         typer.echo(f"    guard:      {c['guard_check']}")
         if guarded:
-            typer.echo(f"    guard max:  {c['guard_hex']} ({c['guard_const']}B)")
+            typer.echo(f"    guard max:  {c['guard_hex']} ({c['guard_const']} bytes)")
             typer.echo(
-                f"    gap:        {z['gap']}B — guard permits {z['gap']}B more than capacity"
+                f"    gap:        {z['gap']} bytes over capacity"
             )
         typer.echo(
-            f"    example:    length {z['data_size']}B passes guard, "
-            f"exceeds capacity by {z['overflow_bytes']}B"
+            f"    example:    length {z['data_size']} bytes passes guard, "
+            f"exceeds capacity by {z['overflow_bytes']} bytes"
         )
         if z.get("signed_guard"):
             typer.echo(
@@ -155,7 +150,7 @@ def run_scan(
 
     for c in candidates:
         if c["gap"] is not None:
-            detail = f"guard={c['guard_hex']} gap={c['gap']}B"
+            detail = f"guard={c['guard_hex']} gap={c['gap']} bytes"
         else:
             detail = "unguarded"
         log.info("  %s: capacity=%s %s", c["function"], c["alloc_hex"], detail)
@@ -165,7 +160,7 @@ def run_scan(
     results = verify_all(candidates)
     for c in results["confirmed"]:
         z = c["z3"]
-        gap = f"gap {z['gap']}B" if z["gap"] is not None else "unguarded"
+        gap = f"gap {z['gap']} bytes" if z["gap"] is not None else "unguarded"
         typer.echo(f"{c['function']}: sat — {gap}")
     for c in results["unconfirmed"]:
         typer.echo(f"{c['function']}: {c['z3']['status']}")
