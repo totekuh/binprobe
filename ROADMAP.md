@@ -73,11 +73,11 @@ Highest risk — could miss real bugs or report false positives.
   capacity-dependent witness, mixed-list interactions, guard_const irrelevance
 - **Files:** `tests/unit/verifier/test_verifier.py`
 
-### 1.2 Product sink multiplier in solver
-- `length_multiplier > 1` path in `SolverGuardChecker.check()` only validated by e2e
-- Unit test needed: `SinkContext(length_multiplier=4, ...)` with guard that overflows only
-  when multiplied
-- **Files:** `tests/unit/solving/test_solver.py`
+### 1.2 Product sink multiplier in solver — DONE
+- ~~`length_multiplier > 1` path only validated by e2e~~
+- 3 tests in `TestProductSinkMultiplier`: capacity division + witness scale-back,
+  exact-fit rejection, multiplier=1 unchanged
+- **Files:** `tests/unit/solving/test_solver_multiplier.py` (new, split for 400-line limit)
 
 ### 1.3 Checker ordering (first-wins) — DONE
 - ~~`run_checkers` ordering untested; reorder bug would cause double-reporting~~
@@ -91,10 +91,10 @@ Highest risk — could miss real bugs or report false positives.
 - Silent data corruption in cached results undetectable
 - **Files:** new `tests/unit/cli/test_results_cache.py`
 
-### 1.5 `_dedup_sort` — never directly tested
-- Could silently drop valid findings or keep duplicates
-- Needs tests: identical candidates deduped, different candidates kept, sort order
-  (high-confidence first, then by gap)
+### 1.5 `_dedup_sort` — DONE
+- ~~Could silently drop valid findings or keep duplicates~~
+- 7 tests in `TestDedupSort`: identical deduped, different guard_const/guard_type kept,
+  sort by confidence then gap, gap=None before numeric gap, empty input
 - **Files:** `tests/unit/pcode/test_pcode_detect.py`
 
 ---
