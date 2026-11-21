@@ -66,9 +66,11 @@ bitcode.
 
 Highest risk — could miss real bugs or report false positives.
 
-### 1.1 Unguarded-copy verifier path
-- `verifier._z3_result` with `status=="not_applicable"` has no unit test
-- Witness formatting for unguarded copies untested
+### 1.1 Unguarded-copy verifier path — DONE
+- ~~`verifier._z3_result` with `status=="not_applicable"` has no unit test~~
+- ~~Witness formatting for unguarded copies untested~~
+- 6 tests in `TestUnguardedCopyVerifier`: confirmation routing, full witness format,
+  capacity-dependent witness, mixed-list interactions, guard_const irrelevance
 - **Files:** `tests/unit/verifier/test_verifier.py`
 
 ### 1.2 Product sink multiplier in solver
@@ -77,10 +79,11 @@ Highest risk — could miss real bugs or report false positives.
   when multiplied
 - **Files:** `tests/unit/solving/test_solver.py`
 
-### 1.3 Checker ordering (first-wins)
-- `run_checkers([SolverGuardChecker(), UnguardedCopyChecker()], ctx)` must return solver
-  results when both could fire — no unit test verifies this
-- Reordering bug would cause double-reporting or misclassification
+### 1.3 Checker ordering (first-wins) — DONE
+- ~~`run_checkers` ordering untested; reorder bug would cause double-reporting~~
+- 3 mock-based dispatch tests (`TestCheckerOrdering`): first-wins, fallback, both-empty
+- 1 integration test (`TestSolverBeatsUnguarded`): wrong-bound classified correctly
+- 1 structural assertion: `CHECKERS[0]` is `SolverGuardChecker`
 - **Files:** `tests/unit/pcode/test_pcode_detect.py`
 
 ### 1.4 `results_cache.py` — entirely untested
