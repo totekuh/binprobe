@@ -62,9 +62,9 @@ bitcode.
 
 ---
 
-## Phase 1: Critical Test Gaps
+## Phase 1: Critical Test Gaps — DONE
 
-Highest risk — could miss real bugs or report false positives.
+Highest risk — could miss real bugs or report false positives. All 5 gaps closed.
 
 ### 1.1 Unguarded-copy verifier path — DONE
 - ~~`verifier._z3_result` with `status=="not_applicable"` has no unit test~~
@@ -101,9 +101,9 @@ Highest risk — could miss real bugs or report false positives.
 
 ---
 
-## Phase 2: SARIF + Output Improvements
+## Phase 2: SARIF + Output Improvements — DONE
 
-Quick competitive wins. ~2 hours total.
+Quick competitive wins. All 3 items shipped.
 
 ### 2.1 Split unguarded-copy into own SARIF rule — DONE
 - ~~Both bug classes share `guard-capacity-mismatch` rule ID~~

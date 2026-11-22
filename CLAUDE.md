@@ -53,7 +53,8 @@ Sequence lives in `cli/scan.py:run_scan()`:
 CLI candidate filters `--confidence {high,medium,low}` / `--min-gap N` / `--function REGEX`
 run between detect and verify (shrinking both the written file and the Z3 workload);
 `sarif.py:to_sarif` renders the `verify_all` result as SARIF 2.1.0 (confirmed candidates →
-`error` results).
+`error` results). Two rule IDs: `guard-capacity-mismatch` (wrong-bound, CWE-787) and
+`unguarded-copy` (no bounds check, CWE-120), routed by `z3.model`. CWE taxonomy included.
 
 **Subcommands** beyond `scan`: `binprobe cache list|clear|info` (inspect/manage the
 decompilation cache) and `binprobe results list|show|clear` (inspect/manage cached scan
@@ -245,13 +246,15 @@ make help           # list available targets
 - **Unit** — pure-python, every `Func` built in-memory with `mkfunc`; no Ghidra, Docker or
   binary. Tests are organized into subpackages under `tests/unit/`:
   `cli/test_cache.py` (cache management), `cli/test_cli_sarif.py` (CLI + SARIF output),
+  `cli/test_results_cache.py` (results cache read/write/list),
   `pcode/test_pcode_model.py` (model/cfg/dataflow/pointers),
   `pcode/test_pcode_allocs.py` (alloc sizing + sink specs),
   `pcode/test_pcode_capacity.py` (capacity linking),
-  `pcode/test_pcode_detect.py` (guard/polarity/parallel),
+  `pcode/test_pcode_detect.py` (guard/polarity/parallel/checker ordering/dedup),
   `solving/test_solver.py` (Z3 guard reasoning),
+  `solving/test_solver_multiplier.py` (product sink length_multiplier),
   `solving/test_unguarded.py` (unguarded-copy detection),
-  `verifier/test_verifier.py`. The shared builders (`vn`/`const`/`op`/`blk`/`mkfunc`/
+  `verifier/test_verifier.py` (including unguarded-copy witness format). The shared builders (`vn`/`const`/`op`/`blk`/`mkfunc`/
   `func_dict`/`calls`, `FIELD`, `A0`) live in `tests/unit/_pcode_builders.py` — a
   non-collected helper (leading underscore) imported as a sibling module. Run with
   `uv run pytest tests/unit/ -v`.
@@ -281,10 +284,11 @@ against the external `.ko` and confirm the known highs still surface.
 ## Conventions
 
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
-  crossing it. Current largest is `solver.py` (399), then `test_pcode_allocs.py` (~348),
-  `test_cache.py` (~330), `test_solver.py` (~329), `capacity.py` (~253). The `cli.py` →
-  `cli/` package split and the `pcode/` → `pcode/{ir,analysis,solving}/` subpackage splits
-  were driven by this rule.
+  crossing it. Current largest is `solver.py` (399), then `test_pcode_detect.py` (~374),
+  `test_pcode_allocs.py` (~348), `test_cache.py` (~330), `test_solver.py` (~329),
+  `capacity.py` (~253). The `cli.py` → `cli/` package split, the `pcode/` →
+  `pcode/{ir,analysis,solving}/` subpackage splits, and the `test_solver_multiplier.py`
+  split were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).
 - Add new sinks in `pcode/analysis/sinks.py:SINK_SPECS` (callee → arg index for simple
   sinks, or `{"count": N, "size": M}` dict for product sinks) and allocators in
