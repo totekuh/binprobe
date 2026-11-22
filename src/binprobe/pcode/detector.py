@@ -20,7 +20,9 @@ import logging
 from pathlib import Path
 
 from ..confidence import Confidence
+from .analysis.alloc_map import load_field_caps
 from .analysis.allocs import find_allocations
+from .analysis.callers import load_callgraph
 from .analysis.capacity import recover_capacity
 from .analysis.checkers import SinkContext, run_checkers
 from .analysis.dataflow import SliceTooLarge, backward_slice
@@ -45,10 +47,13 @@ def _addr_int(hexstr):
         return 0
 
 
-def detect_in_func(func, sinks=None):
+def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None):
     """Return overflow candidates (candidate dicts) for one function.
 
     ``sinks`` may be passed in to avoid recomputing :func:`find_sinks`.
+    ``global_field_caps`` is the cross-function field→capacity map from
+    ``alloc_map.json`` (None when unavailable).
+    ``caller_ctx`` carries callgraph + decomp_dir for interprocedural capacity.
     """
     if sinks is None:
         sinks = find_sinks(func)
@@ -96,7 +101,13 @@ def detect_in_func(func, sinks=None):
     out = []
 
     for sink in sinks:
-        capacity, cap_source, cap_conf, cap_detail = recover_capacity(func, sink, allocs=allocs)
+        capacity, cap_source, cap_conf, cap_detail = recover_capacity(
+            func,
+            sink,
+            allocs=allocs,
+            global_field_caps=global_field_caps,
+            caller_ctx=caller_ctx,
+        )
         if capacity is None:
             continue
 
@@ -158,12 +169,24 @@ def _dedup_sort(candidates):
     return out
 
 
+_global_field_caps = None
+_global_caller_ctx = None
+
+
 def _detect_file(pf):
     """Analyse one ``*.pcode.json``. Module-level so it pickles to workers."""
     try:
         func = Func.load(pf)
         sinks = find_sinks(func)
-        cands = detect_in_func(func, sinks=sinks)
+        ctx = None
+        if _global_caller_ctx is not None:
+            ctx = {**_global_caller_ctx, "func_addr": func.entry}
+        cands = detect_in_func(
+            func,
+            sinks=sinks,
+            global_field_caps=_global_field_caps,
+            caller_ctx=ctx,
+        )
     except (ValueError, KeyError, OSError, SliceTooLarge) as e:
         log.debug("failed to analyse %s: %s: %s", pf, type(e).__name__, e)
         return (False, 0, [], f"{pf}: {type(e).__name__}: {e}")
@@ -176,7 +199,14 @@ def detect(decomp_dir, jobs=1):
 
     Returns ``(candidates, n_funcs, n_sinks, failures)``.
     """
+    global _global_field_caps, _global_caller_ctx  # noqa: PLW0603
+
     decomp_dir = Path(decomp_dir)
+    _global_field_caps = load_field_caps(decomp_dir)
+    callgraph = load_callgraph(decomp_dir)
+    _global_caller_ctx = (
+        {"callgraph": callgraph, "decomp_dir": str(decomp_dir)} if callgraph else None
+    )
     pcode_files = sorted(decomp_dir.rglob("*.pcode.json"))
 
     candidates = []

@@ -5,7 +5,7 @@ help:
 	@echo "uninstall  Remove pipx install"
 	@echo "test       Lint + unit tests"
 	@echo "lint       Ruff + mypy"
-	@echo "e2e        End-to-end tests (Docker + Ghidra)"
+	@echo "e2e        End-to-end + CVE ground-truth tests (Docker + Ghidra)"
 	@echo "clean      Remove caches and build artifacts"
 
 install:
@@ -30,6 +30,7 @@ lint:
 e2e:
 	UID=$$(id -u) GID=$$(id -g) docker compose -f tests/docker-compose.e2e.yml build
 	UID=$$(id -u) GID=$$(id -g) docker compose -f tests/docker-compose.e2e.yml run --rm e2e
+
 
 # Remove generated runtime data: results dirs, the decompile cache, and
 # Python/pytest/ruff caches. The target binary lives outside the repo and is

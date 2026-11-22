@@ -333,7 +333,6 @@ class SolverGuardChecker(Checker):
                     continue
                 li = 0 if hit0 else 1
                 len_idx_map[(cmp_op["seq"], li)] = True
-
                 result = check_guard_overflow(
                     ctx.func,
                     cmp_op,

@@ -168,7 +168,103 @@ def _drop_suspect_unknown(func, sink, allocs):
     ]
 
 
-def recover_capacity(func, sink, allocs=None):
+def _dest_param_index(func, dest_vn):
+    """If dest traces to a function parameter, return its 0-based index, else None."""
+    base = _base_varnode(func, dest_vn)
+    if base is None:
+        return None
+    vn_info = func.varnodes.get(base, {})
+    hv = vn_info.get("highvar", "")
+    if not hv.startswith("param_"):
+        return None
+    try:
+        return int(hv.split("_")[1]) - 1
+    except (IndexError, ValueError):
+        return None
+
+
+def _dest_param_offset(func, dest_vn):
+    """Constant offset added to the base parameter pointer, or 0."""
+    _, offset = resolve_pointer(func, dest_vn)
+    return offset
+
+
+def _caller_param_capacity(func, sink, caller_ctx):
+    """Capacity from the caller's stack local passed as a parameter.
+
+    When the sink's destination traces to a function parameter, look up callers
+    via the callgraph, find the corresponding argument at the call site, and
+    recover its size from the caller's stack locals.
+    """
+    if caller_ctx is None or sink.dest_vn is None:
+        return None
+    callgraph = caller_ctx.get("callgraph")
+    decomp_dir = caller_ctx.get("decomp_dir")
+    func_addr = caller_ctx.get("func_addr")
+    if not callgraph or not decomp_dir or not func_addr:
+        return None
+
+    param_idx = _dest_param_index(func, sink.dest_vn)
+    if param_idx is None:
+        return None
+    write_offset = _dest_param_offset(func, sink.dest_vn)
+
+    caller_addrs = callgraph.get(func_addr, [])
+    if not caller_addrs:
+        return None
+
+    from ..ir.model import Func as FuncModel
+    from .callers import find_caller_pcode
+
+    caller_files = find_caller_pcode(decomp_dir, caller_addrs)
+    for _addr, pcode_path in caller_files.items():
+        try:
+            caller = FuncModel.load(pcode_path)
+        except (ValueError, KeyError, OSError):
+            continue
+        for call in caller.calls:
+            if call.get("callee_addr") != func_addr:
+                continue
+            args = call.get("args", [])
+            if param_idx >= len(args):
+                continue
+            arg = args[param_idx]
+            arg_vn = arg.get("vn")
+            if arg_vn is None:
+                continue
+            arg_slice, arg_consts = backward_slice(caller, arg_vn)
+            stack_offset = None
+            for c in arg_consts:
+                if isinstance(c, int) and c < 0:
+                    stack_offset = c
+                    break
+            if stack_offset is None:
+                continue
+            for loc in caller.locals:
+                stor = loc.get("storage", {})
+                if stor.get("kind") != "stack":
+                    continue
+                loc_off = stor.get("stack_offset")
+                if loc_off is None or loc_off != stack_offset:
+                    continue
+                loc_size = loc.get("size", 0)
+                arr = loc.get("array") or {}
+                if arr.get("elem_size") and arr.get("count"):
+                    loc_size = arr["elem_size"] * arr["count"]
+                if loc_size <= 0:
+                    continue
+                usable = loc_size - write_offset if write_offset >= 0 else loc_size
+                if usable <= 0:
+                    continue
+                detail = (
+                    f"{loc.get('name', '?')}[{loc_size}] @{caller.name}"
+                    f" [caller stack, param {param_idx}, offset {write_offset}]"
+                )
+                return usable, "stack", Confidence.low, detail
+    return None
+
+
+def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx=None):
     """Capacity for a specific ``sink``: ``(capacity, source, confidence, detail)``.
 
     ``confidence`` is ``high`` only when the destination buffer is linked to its
@@ -230,6 +326,31 @@ def recover_capacity(func, sink, allocs=None):
                 Confidence.low,
                 f"alloc({size}) @field [{len(matched)} disagree]",
             )
+
+    # 2b. Cross-function field-matched: an allocation in ANOTHER function stored
+    #     into a field the destination buffer is loaded from (via alloc_map.json).
+    if global_field_caps and sink.dest_vn is not None:
+        dest_flds = dest_fields(func, sink.dest_vn)
+        for _base_key, offset in dest_flds:
+            matches = global_field_caps.get(offset)
+            if not matches:
+                continue
+            if len(matches) == 1:
+                size, detail = matches[0]
+                return size, "heap", Confidence.low, f"{detail} [cross-func @field+{offset}]"
+            size, detail = min(matches, key=lambda x: x[0])
+            return (
+                size,
+                "heap",
+                Confidence.low,
+                f"{detail} [cross-func @field+{offset}, {len(matches)} matches]",
+            )
+
+    # 2c. Caller param: dest traces to a function parameter whose caller passes
+    #     a stack local — recover the local's size minus the write offset.
+    caller_cap = _caller_param_capacity(func, sink, caller_ctx)
+    if caller_cap is not None:
+        return caller_cap
 
     # 3. Heap, unmatched — fall back to a single / smallest allocation.
     if len(allocs) == 1:

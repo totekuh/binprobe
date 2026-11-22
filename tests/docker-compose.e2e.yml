@@ -10,14 +10,18 @@ services:
       context: ..
       dockerfile: tests/Dockerfile.e2e
     user: "${UID:-1000}:${GID:-1000}"
+    tmpfs:
+      - /tmp/e2e-home:uid=${UID:-1000},gid=${GID:-1000}
     volumes:
       - ..:/app
       - ${GHIDRA_INSTALL_DIR:-/usr/share/ghidra}:/opt/ghidra:ro
+      - ${HOME}/.cache/binprobe:/tmp/e2e-home/.cache/binprobe
     working_dir: /app
-    command: ["bash", "-c", "mkdir -p /tmp/e2e-home && exec python3 -m pytest tests/e2e -v --rootdir=."]
+    command: ["python3", "-m", "pytest", "tests/e2e", "-v", "--rootdir=."]
     environment:
       GHIDRA_INSTALL_DIR: /opt/ghidra
       BINPROBE_E2E: "1"
+      BINPROBE_CVE: "1"
       BINPROBE_E2E_ARCHS: "mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc"
       PYTHONPATH: /app/src
       HOME: /tmp/e2e-home

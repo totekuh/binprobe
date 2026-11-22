@@ -131,6 +131,7 @@ def decompile_to_cache(binary_path, file_hash=None, ghidra_decomp="ghidra-decomp
                 ghidra_decomp,
                 "--combined",
                 "--pcode",
+                "--alloc-map",
                 "-o",
                 str(tmp_dir),
                 str(binary_path),
