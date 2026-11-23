@@ -3,16 +3,6 @@
  * bound the copied length. */
 #include "sink.h"
 
-/* Lower-bound guard: n >= 16 is a minimum check, not an upper bound, so no
- * overflow can be proven even though the buffer holds only 8 bytes. */
-long neg_lower_bound_guard(unsigned int n, const char *src)
-{
-    char *p = malloc(8);
-    if (n >= 16)
-        memcpy(p, src, n);
-    return p[0];
-}
-
 /* Copy into a caller-provided buffer with an unrelated scratch local present.
  * The scratch array's size must NOT be borrowed as the (unknown) capacity of
  * the parameter buffer `buf`. */

@@ -67,3 +67,13 @@ long pos_guard_false_branch_cap16(unsigned int n, const char *src)
     memcpy(p, src, n);
     return p[0];
 }
+
+/* Lower-bound guard: n >= 16 is a minimum check, not an upper bound.
+ * The copy length is unconstrained from above — overflow is trivial. */
+long pos_lower_bound_guard_cap8(unsigned int n, const char *src)
+{
+    char *p = malloc(8);
+    if (n >= 16)
+        memcpy(p, src, n);
+    return p[0];
+}
