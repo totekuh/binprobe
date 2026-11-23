@@ -573,6 +573,84 @@ Not every-commit — release gate / weekly.
 
 ---
 
+## Open / Blocked Items
+
+Carried forward from sessions 2–3. Priority order.
+
+### O-1 odhcpd CVE-2026-53921 (golden case)
+- Wrong-bound guard, same-func alloc, CVSS 9.8. Should work with current engine.
+- Build odhcpd, decomp, add to CVE suite. Next CVE to attempt.
+- See CVE-6 above for build instructions.
+
+### O-2 Cross-func field offset 0
+- Tier 2c (alloc_map) skips offset 0 entirely (`capacity.py:226`). Offset 0 is the
+  first field of every struct — matching by offset alone gives false positives.
+- Fix: use `base_type` from `FieldCap` to disambiguate. Only match when the alloc_map
+  entry's base_type agrees with the dest's struct type. ghidra-decomp already exports
+  base_type in alloc_map.json.
+- Low priority — offset 0 is rare as a copy destination.
+
+### O-3 ARM lower_bound_guard pcode shape
+- `pos_lower_bound_guard_cap8` ARCH_SKIP on ARM. ARM compiler reshapes the lower-bound
+  branch differently than MIPS — pcode shape doesn't trigger detection.
+- Debug: compare MIPS vs ARM pcode for the same C source, find the shape difference.
+- Likely a Ghidra ARM decompiler quirk, not an engine bug.
+
+### O-4 Solver optimization: remove GUARD_MIN
+- `plausible_guard` rejects constants below 16. This blocks the solver from evaluating
+  guards with small constants (e.g. `count < 5` in neg_fread_exact). The sub-capacity
+  early-return in `check_guard_overflow` patches the worst symptom but GUARD_MIN still
+  filters legitimate guards.
+- Fix: remove GUARD_MIN, keep BITMASK_FLOOR only. Let Z3 handle small constants —
+  flag comparisons (0, 1) produce unsat or no_upper_bound naturally.
+- Risk: may expose new false positives from flag comparisons. Needs e2e validation.
+
+### O-5 Solver optimization: deeper constant folding
+- `_bound_operand_const` walks one level of arithmetic. Misses multi-step offset
+  arithmetic like `INT_ADD(INT_ADD(base, 0x100), 0x200)` where the bound is 0x300.
+- Fix: recursive walk with depth limit of 3, accumulating through ADD/SUB/MULT.
+- Empirically rare but catches edge cases in sum guards.
+
+### O-6 Solver optimization: cache cond_expr per branch
+- `_build_condition` is called per compare for the same branch condition varnode.
+- Cache the Z3 expression per `(cond_vn, sink_on_true)` within a branch iteration.
+- Small speedup — Z3 solve time dominates.
+
+---
+
+## Session Log
+
+### Session 3 — Struct field gap, CVE-2017-14493, solver optimization
+
+**Completed:**
+- Struct field gap capacity (new module `struct_fields.py`, capacity tier 2b). Infers
+  field size from PTRADD/PTRSUB offset gaps on the same base param. Handles x86-64
+  (PTRADD), MIPS/ARM (PTRSUB), and named params.
+- Solver false guard fix: guards with no bound constant or sub-capacity implausible
+  constants return `"no_upper_bound"` instead of `None`. Prevents unevaluable guards
+  from suppressing the unguarded copy checker.
+- Z3 Solver+Optimize merge: single `Optimize.maximize` call per guard replaces
+  separate `Solver.check()` + `Optimize.maximize()`. Halves Z3 sessions.
+- CVE-2017-14493 (`dhcp6_maybe_relay`) flipped from xfail to PASS. Capacity 16 from
+  struct field gap 152..168. Unguarded copy confirmed.
+- 12 new unit tests, 2 new e2e cases (`pos_unguarded_struct_field_cap16` on MIPS+ARM).
+- Pre-existing B007 lint warning fixed (`_base_key` rename in capacity.py).
+
+**Test status:** 216 unit, 127 e2e, 1 skip (ARM lower_bound_guard), 0 xfail.
+
+**Commits:** `feat/struct-field-gap-and-cve-2017-14493` branch.
+- `7f9047c` feat: struct field gap capacity + CVE-2017-14493 confirmed
+- `252f86b` perf: merge Solver+Optimize into single Optimize call per guard
+
+### Session 2 — Cross-func capacity, false guard detection, CVE-2017-14491
+
+See git log `46ae755..77bec1e` for details. Cross-function capacity recovery
+(alloc_map, caller-param walk, deref-local), false guard detection
+(`"no_upper_bound"` / `solver_found_upper_bound` protocol), CVE-2017-14491
+confirmed, version 0.2.0.
+
+---
+
 ## Decisions (evaluated and ruled out)
 
 Investigated during prior-art analysis, explicitly not pursuing.
