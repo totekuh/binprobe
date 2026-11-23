@@ -15,16 +15,22 @@ class UnguardedCopyChecker(Checker):
     """No dominating branch constrains the copy length."""
 
     def check(self, ctx):
-        # Check whether ANY dominating branch's condition touches the length.
-        # If even one does, the length is guarded (whether correctly or not —
-        # the SolverGuardChecker handles wrong guards). We only fire when NO
-        # branch mentions the length at all.
+        has_touching = False
         for cbr_block, _, _, cond_vn in ctx.branches:
             if not ctx.dom.dominates(cbr_block, ctx.sink_block):
                 continue
             if ctx.sliced(cond_vn) & ctx.len_vns:
-                return []  # a branch mentions the length — guarded
-        # No branch constrains the length.
+                has_touching = True
+                break
+        if not has_touching:
+            return [_unguarded_candidate(ctx)]
+        # Branches mention the length. If the solver proved at least one is
+        # a real upper bound (tight or overflow), the length IS constrained.
+        if ctx.solver_found_upper_bound:
+            return []
+        # Every touching branch was proven "no upper bound" (lower-bound
+        # guard, protocol check) or had no compare op at all. The copy
+        # length is effectively unconstrained.
         return [_unguarded_candidate(ctx)]
 
 

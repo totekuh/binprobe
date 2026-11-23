@@ -81,9 +81,10 @@ class TestGuardConst:
 
 
 class TestGuardPolarity:
-    def test_lower_bound_guard_does_not_fire(self):
+    def test_lower_bound_guard_fires_as_unguarded(self):
         # if (n >= 16) memcpy(p, src, n)  with capacity 8.  A minimum check is
-        # not an upper bound on the length, so no overflow may be reported.
+        # not an upper bound — the solver proves "no_upper_bound" and the
+        # unguarded checker fires (the copy length is unconstrained from above).
         # n >= 16  ==  16 <= n  == INT_LESSEQUAL(16, n): length is operand 1.
         f = mkfunc(
             ops=[
@@ -92,7 +93,6 @@ class TestGuardPolarity:
                 op(2, "CBRANCH", ins=[vn("vt"), vn("vc")], addr="100c"),
                 op(3, "CALL", addr="1010"),
             ],
-            # sink on the true edge (succ[1]); the guard is a lower bound.
             blocks=[
                 blk(0, [], [2, 1], [0, 1, 2]),
                 blk(1, [0], [], [3]),  # true edge: memcpy
@@ -105,7 +105,10 @@ class TestGuardPolarity:
                 ]
             ),
         )
-        assert detect_in_func(f) == []
+        cands = detect_in_func(f)
+        assert len(cands) == 1
+        assert cands[0]["guard_type"] == "none"
+        assert cands[0]["z3_status"] == "not_applicable"
 
     def test_guard_on_false_branch_fires_with_correct_max(self):
         # if (n > 64) return; memcpy(p, src, n)  with capacity 16.  The sink runs

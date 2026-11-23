@@ -41,6 +41,7 @@ class SinkContext:
     compare_list: list  # all compare ops in the function
     alloc_line: int
     length_multiplier: int  # 1 for simple sinks; >1 for product sinks (fread)
+    solver_found_upper_bound: bool = False
 
 
 class Checker:
