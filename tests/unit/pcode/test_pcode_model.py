@@ -141,3 +141,31 @@ class TestPointers:
             varnodes=[A0],
         )
         assert FIELD in dest_fields(f, "vdest")
+
+    def test_resolve_scales_ptradd_by_step(self):
+        # PTRADD(base, 106, 8) addresses base + 848 bytes. Folding the raw
+        # index (106) would never match the exporter's byte field offsets.
+        f = mkfunc(
+            ops=[op(0, "PTRADD", out="vf", ins=[vn("a0"), const(106), const(8)])],
+            varnodes=[A0],
+        )
+        assert resolve_pointer(f, "vf") == ("param_1/a0:4", 848)
+
+    def test_resolve_ptradd_without_step_unchanged(self):
+        f = mkfunc(
+            ops=[op(0, "PTRADD", out="vf", ins=[vn("a0"), const(19)])],
+            varnodes=[A0],
+        )
+        assert resolve_pointer(f, "vf") == ("param_1/a0:4", 19)
+
+    def test_resolve_crosses_indirect(self):
+        # INDIRECT models the same varnode re-materialized across a call; the
+        # second input is the affecting op seq, not data.
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="vf", ins=[vn("a0"), const(0xE018)]),
+                op(1, "INDIRECT", out="vchurn", ins=[vn("vf"), const(1)]),
+            ],
+            varnodes=[A0],
+        )
+        assert resolve_pointer(f, "vchurn") == FIELD
