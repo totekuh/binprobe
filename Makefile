@@ -28,6 +28,7 @@ lint:
 # a host Ghidra (GHIDRA_INSTALL_DIR, default /usr/share/ghidra). The default
 # `test` target does not run this.
 e2e:
+	mkdir -p .cache/binprobe
 	UID=$$(id -u) GID=$$(id -g) docker compose -f tests/docker-compose.e2e.yml build
 	UID=$$(id -u) GID=$$(id -g) docker compose -f tests/docker-compose.e2e.yml run --rm e2e
 
@@ -37,6 +38,6 @@ e2e:
 # never copied in, so there is nothing of it to clean here.
 clean:
 	rm -rf results/ ./*-results/
-	rm -rf ~/.cache/binprobe/ ~/.cache/binprobe/results/
+	rm -rf .cache/
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +
 	rm -rf .pytest_cache/ .ruff_cache/ build/ dist/ src/*.egg-info/

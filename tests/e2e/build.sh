@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Cross-compile the e2e cases to a MIPS:LE:32 ELF and decompile them to pcode.
-# Produces $BUILD_DIR/decomp/functions/*.pcode.json for the detector to consume.
+# Cross-compile the e2e cases to a shared object. Decompilation is handled by
+# the test harness via ensure_decomp() with persistent caching.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,7 +18,4 @@ cases=$(find "$here/cases" -name '*.c' -type f)
 "$cc" -O1 -fno-builtin -fPIC -shared -g -I"$here/cases" -o "$lib" \
     $cases
 
-rm -rf "$build/decomp"
-ghidra-decomp --combined --pcode -o "$build/decomp" "$lib"
-
-echo "$build/decomp"
+echo "$lib"

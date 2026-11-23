@@ -28,6 +28,9 @@ CLAUDE.md
 results/
 *-results/
 
+# Local decompilation + results cache (populated by e2e / manual runs)
+.cache/
+
 # e2e build artifacts (cross-compiled binaries + generated pcode; sources only
 # are tracked under tests/e2e/cases/)
 tests/e2e/build/

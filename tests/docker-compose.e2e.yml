@@ -1,5 +1,6 @@
-# Runs the end-to-end suite: cross-compile the cases, decompile with the host's
-# Ghidra (mounted read-only), then detect + verify. `make e2e` wraps this.
+# Runs the end-to-end suite: cross-compile the cases, decompile (cached) with
+# the host's Ghidra (mounted read-only), then detect + verify. `make e2e`
+# wraps this. Decompilation cache persists in .cache/binprobe/ at the repo root.
 #
 # This file and the Dockerfile both live in tests/; the build context and app
 # mount are the repo ROOT (..), since the image needs src/ and tests/ together.
@@ -15,7 +16,7 @@ services:
     volumes:
       - ..:/app
       - ${GHIDRA_INSTALL_DIR:-/usr/share/ghidra}:/opt/ghidra:ro
-      - ${HOME}/.cache/binprobe:/tmp/e2e-home/.cache/binprobe
+      - ../.cache/binprobe:/tmp/e2e-home/.cache/binprobe
     working_dir: /app
     command: ["python3", "-m", "pytest", "tests/e2e", "-v", "--rootdir=."]
     environment:

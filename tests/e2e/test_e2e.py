@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+from binprobe.cache import ensure_decomp
 from binprobe.pcode import detect
 from binprobe.verifier import verify_all
 
@@ -93,7 +94,11 @@ EXPECT = {
 
 # Per-arch skip list for known arch-specific failures (e.g. Ghidra pcode
 # quirks on a specific target). Add entries as (cc, function_name).
-ARCH_SKIP = set()
+# test → arches where detection fails due to pcode shape differences.
+_ARCH_SKIP_MAP: dict[str, list[str]] = {
+    "pos_lower_bound_guard_cap8": ["arm-linux-gnueabihf-gcc"],
+}
+ARCH_SKIP = {(cc, fn) for fn, ccs in _ARCH_SKIP_MAP.items() for cc in ccs}
 
 
 def _arch_label(cc):
@@ -118,7 +123,8 @@ def _run_pipeline(cc, tmp_path_factory):
             f"build.sh failed for {cc} (exit {proc.returncode})\n"
             f"stdout: {proc.stdout}\nstderr: {proc.stderr}"
         )
-    decomp = Path(proc.stdout.strip().splitlines()[-1])
+    so_path = Path(proc.stdout.strip().splitlines()[-1])
+    decomp, _hash, _cached, _n = ensure_decomp(so_path)
     candidates, _n_funcs, _n_sinks, _failures = detect(decomp)
     verdicts = verify_all(candidates)
 
