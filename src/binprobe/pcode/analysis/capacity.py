@@ -211,10 +211,9 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
     if global_field_caps and sink.dest_vn is not None:
         dest_flds = dest_fields(func, sink.dest_vn)
         for base_key, offset in dest_flds:
-            # param+0 is the pointer itself, not a struct field — skip to
-            # avoid matching unrelated allocations at the same (trivial) offset.
-            label = base_key.split("/")[0] if base_key else ""
-            if offset == 0 and label.startswith("param_"):
+            # Offset 0 is the base of every struct — too common to trust
+            # without further disambiguation (e.g. base_type). Skip it.
+            if offset == 0:
                 continue
             pick = pick_field_cap(global_field_caps.get(offset, []))
             if pick is not None:
