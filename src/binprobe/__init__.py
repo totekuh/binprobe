@@ -1,3 +1,3 @@
-"""Find allocation/guard mismatches in binary drivers via Ghidra + semgrep + Z3."""
+"""Find overflow vulnerabilities in compiled binaries via Ghidra high-pcode + Z3."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
