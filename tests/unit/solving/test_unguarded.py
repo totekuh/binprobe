@@ -142,7 +142,8 @@ class TestUnguardedCopyChecker:
         assert results[0]["guard_type"] == "none"
 
     def test_branch_guards_length_not_unguarded(self):
-        # malloc(64) + if (n <= 64) memcpy → guard mentions n → NOT unguarded.
+        # malloc(64) + if (n <= 64) memcpy → guard mentions n AND is a tight
+        # upper bound. The solver (which runs first) would set the flag.
         ctx = _make_ctx(
             ops=[
                 op(0, "CALL", out="vp", addr="1000"),
@@ -168,6 +169,7 @@ class TestUnguardedCopyChecker:
                 ]
             ),
         )
+        ctx.solver_found_upper_bound = True
         results = checker.check(ctx)
         assert results == []
 

@@ -29,16 +29,17 @@ binprobe firmware.ko
 
 - **Sink-anchored detection** — starts from write sinks (`memcpy`, `copy_from_user`, `strncpy`, …), not patterns or signatures
 - **Z3-proven overflows** — every finding is backed by a satisfying assignment, not a heuristic
-- **Capacity linking** — ties the destination buffer to its allocation with high/low confidence tracking
-- **Unguarded copy detection** — catches missing bounds checks, not just wrong ones
+- **Capacity linking** — ties the destination buffer to its allocation across function boundaries (5-tier: direct, out-param, field-matched, cross-function alloc map, interprocedural caller walk with deref-local resolution)
+- **Unguarded copy detection** — catches missing bounds checks, not just wrong ones; sees through false guards (protocol checks, lower bounds)
+- **CVE-tested** — validated against real CVEs (CVE-2017-14491 dnsmasq heap overflow confirmed)
 - **SARIF output** — findings drop into code-scanning dashboards and IDEs
 - **Caching** — decompilation results are cached by SHA-256; re-runs are instant
 
 ## Prerequisites
 
 - Python 3.10+
-- `ghidra-decomp` v1.1.0+ (with `--pcode` support) for the decompilation step. Not needed
-  when passing a directory of pre-generated `*.pcode.json`.
+- `ghidra-decomp` v1.3.0+ (with `--pcode` and `--alloc-map` support) for the decompilation
+  step. Not needed when passing a directory of pre-generated `*.pcode.json`.
 
 ## Installation
 

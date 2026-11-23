@@ -94,11 +94,21 @@ orchestrator:
   `KNOWN_ALLOCATORS`, `ALLOC_SPECS`); `find_allocations` records `unknown`/`var_arg_vns`.
   `SKIP_ALLOCATORS` excludes page-order allocators.
 - `capacity.py` — `recover_capacity(func, sink, allocs=None)` links a buffer to its
-  allocation (direct / out-param via INDIRECT / field-matched; see below) and the stack
-  fallback.
+  allocation (direct / out-param via INDIRECT / field-matched / cross-func field via
+  alloc_map / caller-param walk; see below) and the stack fallback.
+- `alloc_map.py` — loads `alloc_map.json` from ghidra-decomp `--alloc-map`, indexes by
+  struct-field offset. `FieldCap` carries size (or None for variable), `base_type` for
+  disambiguation. `pick_field_cap` resolves colliding offsets. `resolve_variable_cap`
+  folds a variable-size allocation's pcode expression to a concrete floor.
+- `callers.py` — callgraph loader + interprocedural capacity walker.
+  `caller_param_capacity` traces a dest parameter up the callgraph (bounded by 3 frames,
+  cycle-safe). `_resolve_deref_local` bridges `&tracking_ptr` → pointed-to value for
+  double-pointer patterns (`func(buf, ..., &pos)`). `base_varnode` follows transparent
+  ops to the root varnode, with early-out for param vns (avoids SSA phi/indirect cycles).
 - `checkers.py` — pluggable detection architecture. Defines `Checker` base class,
-  `SinkContext` dataclass (the shared per-sink state computed once by the detector loop),
-  and `run_checkers()` which runs registered checkers in order — first one that returns
+  `SinkContext` dataclass (the shared per-sink state computed once by the detector loop,
+  including `solver_found_upper_bound` flag set by the solver checker), and
+  `run_checkers()` which runs registered checkers in order — first one that returns
   candidates wins (more specific checkers listed first to avoid double-reporting).
 
 **`pcode/solving/` — overflow proof strategies**
@@ -108,14 +118,18 @@ orchestrator:
   expression and asks: does a length exist that passes the guard AND exceeds capacity? The
   solver natively handles direction, polarity, `BOOL_NEGATE`, AND/OR — no manual truth
   table. Uses `Optimize().maximize()` to find the true admitted max. Lower-bound guards (no
-  upper bound on length) return None. Signed-guard wrap (negative length → huge `size_t`
+  upper bound on length) return `"no_upper_bound"` (distinct from `None` = tight bound or
+  unevaluable); the checker sets `ctx.solver_found_upper_bound` when a real upper bound is
+  found, so the unguarded checker knows whether touching branches are real guards or false
+  guards (protocol checks, lower bounds). Signed-guard wrap (negative length → huge `size_t`
   copy) is modelled correctly because the guard uses signed comparison while the overflow
   assertion is unsigned. For product sinks (`length_multiplier > 1`), the solver divides
   capacity by the multiplier for the Z3 query, then scales `max_len` and `witness` back to
   bytes for reporting. Also exports `compare_ops(func)` used by the detector.
 - `unguarded.py` — `UnguardedCopyChecker(Checker)`: detects the missing-bounds-check bug
-  class. Fires when NO dominating branch's condition slice intersects the length slice — the
-  copy length is completely unconstrained. No solver needed: a pure set-intersection check.
+  class. Fires when NO dominating branch's condition slice intersects the length slice, OR
+  when branches touch the length but `ctx.solver_found_upper_bound` is False (the solver
+  proved none provide an upper bound — false guards like protocol checks or lower bounds).
   Returns `z3_status == "not_applicable"` with a trivial witness (`capacity + 1`).
 
 **`pcode/detector.py` — orchestrator**
@@ -164,11 +178,19 @@ orchestrator:
   `plausible_guard` keeps `16 ≤ g ≤ 0x1000000`, below the `0xfff00000` bitmask floor.
   Condition chains through `BOOL_NEGATE`, `AND`, `OR` are encoded recursively as
   `Not(...)`, `And(...)`, `Or(...)` — no conservative skip for any combination.
-- **Unguarded-copy detection** (`pcode/solving/unguarded.py`). Pure slice intersection: for
-  each dominating branch, check if its condition slice intersects the length slice. If NONE
-  do, the length is completely unconstrained — flag it. No Z3 needed; the proof is by
-  construction. If even one branch mentions the length, skip (the `SolverGuardChecker`
-  handles whether that guard is correct).
+- **False guard detection** (`pcode/solving/solver.py` + `unguarded.py`). Branches can touch
+  the length slice through shared sub-expressions (protocol checks, character comparisons,
+  null checks) without actually upper-bounding it. The solver returns `"no_upper_bound"`
+  (not `None`) when `Optimize.maximize` yields the full bitvector range, and sets
+  `ctx.solver_found_upper_bound = True` only for real bounds (tight or overflow). The
+  unguarded checker reads this flag: if branches touch the length but no real upper bound
+  was found, it fires. This catches CVE-2017-14491 where `INT_LESS(v, '0')` and
+  `INT_NOTEQUAL(v, 0)` share locals with the copy length but are not bounds checks.
+- **Unguarded-copy detection** (`pcode/solving/unguarded.py`). Fires in two cases: (1) NO
+  dominating branch's condition slice intersects the length slice, or (2) branches touch
+  the length but `solver_found_upper_bound` is False. Case 2 handles false guards. No Z3
+  needed in either case; case 1 is a pure set-intersection check, case 2 reads the flag
+  the solver already set. Returns `z3_status == "not_applicable"` with a trivial witness.
 - **Checker dispatch** (`pcode/analysis/checkers.py`). `CHECKERS` in `detector.py` lists
   `SolverGuardChecker` before `UnguardedCopyChecker`. First match wins. This prevents
   double-reporting: a sink with a wrong-bound guard is flagged as wrong-bound (more
@@ -183,6 +205,16 @@ orchestrator:
   3. *field-matched* — the allocation's return is stored into a struct field the destination
      is loaded from (`allocation_fields` ∩ `dest_fields`). Order-independent: on the
      reference bug the alloc is textually *after* the sink.
+  4. *cross-func field* — `alloc_map.json` from ghidra-decomp `--alloc-map` indexes
+     allocations by struct-field offset globally. When the dest traces to a field but no
+     in-function allocation matches, the alloc map provides the size (including variable-size
+     entries resolved via `resolve_variable_cap` const-folding).
+  5. *caller-param walk* — `caller_param_capacity` traces the dest through function
+     parameters up the callgraph (3 frames max, cycle-safe). For each caller, checks stack
+     locals, alloc-map fields, and recurses. `_resolve_deref_local` handles double-pointer
+     params: `&tracking_ptr` → what the pointed-to variable was assigned from → recursive
+     walk with that value and its offset. This is how CVE-2017-14491 recovers capacity 1535
+     (1547 buffer − 12 byte write offset) through 3 call frames.
   When several equally-linked allocations disagree on size, the largest is taken at *low*
   confidence (never arbitrarily picked). Otherwise it falls back to the single / smallest
   constant allocation (low) or a stack extent — and the stack extent applies ONLY when the
@@ -250,6 +282,7 @@ make help           # list available targets
   `pcode/test_pcode_model.py` (model/cfg/dataflow/pointers),
   `pcode/test_pcode_allocs.py` (alloc sizing + sink specs),
   `pcode/test_pcode_capacity.py` (capacity linking),
+  `pcode/test_pcode_alloc_map.py` (alloc map loading/cross-func/caller walk),
   `pcode/test_pcode_detect.py` (guard/polarity/parallel/checker ordering/dedup),
   `solving/test_solver.py` (Z3 guard reasoning),
   `solving/test_solver_multiplier.py` (product sink length_multiplier),
@@ -278,15 +311,21 @@ make help           # list available targets
   `neg_or_guard_conservative`, which need a single BOOL_AND / BOOL_OR branch that the
   file's `-O1` would split into two).
 
+- **CVE ground truth** (`tests/e2e/cve/`) — precompiled real-world binaries with `cve.toml`
+  metadata. `test_cve.py` calls `run_scan()` and checks results against expected findings.
+  CVE-2017-14491 (dnsmasq `add_resource_record` heap overflow) PASS,
+  CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) xfail (stack struct capacity).
+  Runs under `make e2e` with `BINPROBE_CVE=1`.
+
 The real driver is checked only **manually, outside the suite**: run the installed CLI
 against the external `.ko` and confirm the known highs still surface.
 
 ## Conventions
 
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
-  crossing it. Current largest is `solver.py` (399), then `test_pcode_detect.py` (~374),
-  `test_pcode_allocs.py` (~348), `test_cache.py` (~330), `test_solver.py` (~329),
-  `capacity.py` (~253). The `cli.py` → `cli/` package split, the `pcode/` →
+  crossing it. Current largest is `solver.py` (~397), then `test_pcode_alloc_map.py` (~383),
+  `test_pcode_detect.py` (~376), `test_pcode_allocs.py` (~348), `callers.py` (~338),
+  `test_cache.py` (~330), `test_solver.py` (~329). The `cli.py` → `cli/` package split, the `pcode/` →
   `pcode/{ir,analysis,solving}/` subpackage splits, and the `test_solver_multiplier.py`
   split were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).

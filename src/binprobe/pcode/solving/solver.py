@@ -270,17 +270,12 @@ def check_guard_overflow(
     if bound_val is None:
         bound_val = witness  # best-effort
 
-    # If the guard admits the full bitvector range (no real upper bound),
-    # the guard does not constrain the length from above. The overflow may
-    # be real (e.g. a lower-bound-only guard), but we can't report a
-    # meaningful "guard permits X" — skip, matching the prior behavior.
-    # Signed guards are an exception: they DO have a ceiling (the signed
-    # max) but admit negative values that wrap to huge unsigned copies.
+    # Signed guards still have a ceiling (signed max) despite wrapping.
     bv_max = (1 << width) - 1
     if max_len is None:
         return None
     if max_len >= bv_max and not signed:
-        return None  # no upper bound — lower-bound guard or unconstrained
+        return "no_upper_bound"
 
     inclusive = max_len == bound_val
 
@@ -343,8 +338,12 @@ class SolverGuardChecker(Checker):
                     ctx.width_bytes * 8,
                     len_idx_map,
                 )
-                if result is None:
+                if result == "no_upper_bound":
                     continue
+                if result is None:
+                    ctx.solver_found_upper_bound = True
+                    continue
+                ctx.solver_found_upper_bound = True
                 if mult > 1:
                     result["max_len"] = result["max_len"] * mult
                     result["witness"] = result["witness"] * mult

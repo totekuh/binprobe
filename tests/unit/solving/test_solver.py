@@ -97,7 +97,7 @@ class TestCheckGuardOverflow:
         # yields the full bitvector range. We filter these because there's no
         # meaningful "guard permits X" to report.
         r = self._check("INT_LESSEQUAL", [const(16), vn("len")], 1, True, 8)
-        assert r is None
+        assert r == "no_upper_bound"
 
     # --- guard on false edge ---
     def test_guard_on_false_edge(self):

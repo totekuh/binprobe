@@ -48,12 +48,12 @@ def blk(bid, pred, succ, ops, start=None):
     return b
 
 
-def mkfunc(ops=(), blocks=(), calls=(), locals=(), varnodes=()):
+def mkfunc(ops=(), blocks=(), calls=(), locals=(), varnodes=(), entry="00001000"):
     return Func.from_dict(
         {
             "schema_version": 7,
             "function": "t",
-            "entry": "00001000",
+            "entry": entry,
             "ops": list(ops),
             "varnodes": list(varnodes),
             "blocks": list(blocks),
@@ -64,17 +64,17 @@ def mkfunc(ops=(), blocks=(), calls=(), locals=(), varnodes=()):
     )
 
 
-def func_dict(name, ops=(), blocks=(), calls=()):
+def func_dict(name, ops=(), blocks=(), calls=(), varnodes=(), locals_=(), entry="00001000"):
     """Raw schema-v7 dict (what Func.load reads), for on-disk corpus tests."""
     return {
         "schema_version": 7,
         "function": name,
-        "entry": "00001000",
+        "entry": entry,
         "ops": list(ops),
-        "varnodes": [],
+        "varnodes": list(varnodes),
         "blocks": list(blocks),
         "calls": list(calls),
-        "locals": [],
+        "locals": list(locals_),
         "rodata": [],
     }
 

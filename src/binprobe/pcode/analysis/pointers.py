@@ -16,9 +16,33 @@ displacements folded along the way.
 from ..ir.model import input_const, input_vn
 from .dataflow import SliceTooLarge
 
-_TRANSPARENT = {"CAST", "COPY", "INT_ZEXT", "INT_SEXT", "SUBPIECE", "MULTIEQUAL"}
+# INDIRECT models the same varnode re-materialized across a call (its
+# second input is the affecting op seq, not data), so it is transparent
+# for base-pointer resolution.
+_TRANSPARENT = {
+    "CAST",
+    "COPY",
+    "INT_ZEXT",
+    "INT_SEXT",
+    "SUBPIECE",
+    "MULTIEQUAL",
+    "INDIRECT",
+}
 _ADD = {"INT_ADD", "PTRADD"}
 _SUB = {"INT_SUB", "PTRSUB"}
+
+
+def _displacement(opcode, consts, const_idx):
+    """Byte displacement of an add/sub operand, scaling PTRADD by its step.
+
+    ``PTRADD(base, 106, 8)`` addresses ``base + 848`` bytes: the third const
+    input is the element size. Folding the raw index (106) would never match
+    the exporter's byte field offsets in ``alloc_map.json``.
+    """
+    disp = consts[const_idx] if opcode in _ADD else -consts[const_idx]
+    if opcode == "PTRADD" and len(consts) > 2 and consts[2] is not None:
+        disp *= consts[2]
+    return disp
 
 
 def resolve_pointer(func, vn, _depth=0):
@@ -52,11 +76,11 @@ def resolve_pointer(func, vn, _depth=0):
         # one varnode base + one constant displacement
         if len(inputs) >= 2 and vns[0] is not None and consts[1] is not None:
             base, off = resolve_pointer(func, vns[0], _depth + 1)
-            disp = consts[1] if opcode in _ADD else -consts[1]
+            disp = _displacement(opcode, consts, 1)
             return (base, off + disp)
         if len(inputs) >= 2 and vns[1] is not None and consts[0] is not None:
             base, off = resolve_pointer(func, vns[1], _depth + 1)
-            disp = consts[0] if opcode in _ADD else -consts[0]
+            disp = _displacement(opcode, consts, 0)
             return (base, off + disp)
         # base + variable index: follow the base operand, offset is non-constant
         if vns[0] is not None:

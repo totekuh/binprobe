@@ -18,17 +18,20 @@ bitcode.
 
 | Capability | Best competitor alternative |
 |---|---|
-| 3-tier capacity linking (direct/out-param/field-matched) | BinAbsInspector: alloc-site only. cwe_checker: gave up on wrappers (FIXME). Karonte: none |
+| 5-tier capacity linking (direct/out-param/field-matched/cross-func/caller-walk) | BinAbsInspector: alloc-site only. cwe_checker: gave up on wrappers (FIXME). Karonte: none |
 | Z3 guard-vs-capacity arithmetic proof with concrete witness | Nobody proves the guard is wrong |
 | Signed-guard wrap detection (signed compare + unsigned copy) | Nobody models this |
 | Compound guard handling (AND/OR/NEGATE encoded in Z3) | Nobody reasons about compound guards |
-| Unguarded-copy detection (slice intersection, no solver needed) | cwe_checker: OOB on access, not specifically unguarded copies |
+| Unguarded-copy detection (slice intersection + false guard bypass) | cwe_checker: OOB on access, not specifically unguarded copies |
 | Out-param via INDIRECT (cwe_checker tried, hit state explosion) | Nobody else has this |
 | Field-matched capacity linking (order-independent) | Unique |
 | 33 kernel allocators (kmalloc, devm_*, skb, vmalloc families) | Nobody tracks kernel allocators |
 | Kernel-specific sinks (copy_from_user, copy_to_user, strscpy) | Nobody tracks these |
 | SARIF 2.1.0 output | Nobody else has SARIF |
 | Confidence scoring (high/low) | Nobody else has confidence levels |
+| False guard bypass (solver signals "no upper bound" to unguarded checker) | Nobody distinguishes protocol checks from real bounds |
+| Cross-function capacity via alloc map + 3-frame caller walk with deref-local | Nobody tracks allocations across call boundaries |
+| CVE ground-truth testing (CVE-2017-14491 confirmed) | Nobody tests against known CVEs |
 | Standalone CLI on stripped .ko, no Ghidra GUI | BinAbsInspector/GhiHorn: Ghidra plugins only |
 
 ### Their advantages (gaps to close)
@@ -39,7 +42,7 @@ bitcode.
 | Multi-arch testing | cwe_checker: 12 arch x 2 compilers | 2 arch x 1 compiler |
 | Multi-binary analysis | Karonte: cross-binary taint via border-binary + BDG | Single binary only |
 | Forward whole-program analysis | BinAbsInspector: checks every LOAD/STORE | Named copy sinks only (misses `buf[i] = x`) |
-| Interprocedural dataflow | cwe_checker: forward+backward fixpoint | Stop at CALL in backward_slice |
+| Interprocedural dataflow | cwe_checker: forward+backward fixpoint | 3-frame caller walk + alloc map (partial); no general interprocedural slice |
 | Loop-based overflow detection | BOIL (research) | Deferred |
 | Read-OOB sinks | cwe_checker: memcmp, strncmp, strncasecmp | Not tracked (different bug class) |
 
@@ -276,12 +279,16 @@ Each is 1+ day effort. Ordered by value/effort ratio.
   unsanitized flow to `system()`, `popen()`, `execve()` etc.
 - Effort: ~3 days
 
-### 6.9 CVE ground truth testing
+### 6.9 CVE ground truth testing — IN PROGRESS
 - Nobody in the field tests against known CVEs — first to do it systematically
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- Effort: ~1 day infrastructure + ongoing per-CVE work
+- **Status:** infrastructure done (`tests/e2e/cve/`, `test_cve.py`). 2 CVEs attempted:
+  CVE-2017-14491 PASS (unguarded memcpy in `add_resource_record`, capacity 1535 via
+  3-frame caller walk + alloc map + deref-local + false guard bypass),
+  CVE-2017-14493 xfail (stack struct capacity gap). Runs under `make e2e`.
+- Effort: ~1 day infrastructure (done) + ongoing per-CVE work
 
 **Candidate CVEs (10 total, source-verified against upstream patches).**
 

@@ -19,8 +19,11 @@ Sources, no driver-specific knowledge:
 import logging
 
 from ...confidence import Confidence
-from ..ir.model import input_const, input_vn, op_output_vn
+from ..ir.model import input_vn, op_output_vn
+from .alloc_map import pick_field_cap
 from .allocs import find_allocations
+from .callers import base_varnode as _base_varnode
+from .callers import caller_param_capacity
 from .dataflow import backward_slice
 from .pointers import dest_fields, resolve_pointer
 
@@ -91,38 +94,6 @@ def _outparam_capacity(func, allocs, dest_slice):
     return best
 
 
-_PTR_TRANSPARENT = {"CAST", "COPY", "INT_ZEXT", "INT_SEXT", "SUBPIECE", "MULTIEQUAL"}
-_PTR_ADDSUB = {"INT_ADD", "PTRADD", "INT_SUB", "PTRSUB"}
-
-
-def _base_varnode(func, vn, _depth=0):
-    """Root varnode a pointer is based on (folding transparent + add/sub), or None.
-
-    Mirrors :func:`pointers.resolve_pointer` but yields the base *varnode* so its
-    storage kind can be inspected. Returns None when the base is produced by a
-    LOAD/CALL/etc (no simple backing varnode).
-    """
-    if vn is None or _depth > 64:
-        return None
-    op = func.def_op(vn)
-    if op is None:
-        return vn  # root: parameter / global / stack slot, no in-function def
-    oc = op.get("op")
-    inputs = op.get("inputs", [])
-    if oc in _PTR_TRANSPARENT and inputs:
-        return _base_varnode(func, input_vn(inputs[0]), _depth + 1)
-    if oc in _PTR_ADDSUB:
-        vns = [input_vn(i) for i in inputs]
-        consts = [input_const(i) for i in inputs]
-        if len(inputs) >= 2 and vns[0] is not None and consts[1] is not None:
-            return _base_varnode(func, vns[0], _depth + 1)
-        if len(inputs) >= 2 and vns[1] is not None and consts[0] is not None:
-            return _base_varnode(func, vns[1], _depth + 1)
-        if vns and vns[0] is not None:
-            return _base_varnode(func, vns[0], _depth + 1)
-    return None
-
-
 def _is_stack_dest(func, dest_vn):
     """True only if the destination buffer is based on a stack slot."""
     base = _base_varnode(func, dest_vn)
@@ -166,102 +137,6 @@ def _drop_suspect_unknown(func, sink, allocs):
             a["unknown"] and a["var_arg_vns"] and any(v in len_slice for v in a["var_arg_vns"])
         )
     ]
-
-
-def _dest_param_index(func, dest_vn):
-    """If dest traces to a function parameter, return its 0-based index, else None."""
-    base = _base_varnode(func, dest_vn)
-    if base is None:
-        return None
-    vn_info = func.varnodes.get(base, {})
-    hv = vn_info.get("highvar", "")
-    if not hv.startswith("param_"):
-        return None
-    try:
-        return int(hv.split("_")[1]) - 1
-    except (IndexError, ValueError):
-        return None
-
-
-def _dest_param_offset(func, dest_vn):
-    """Constant offset added to the base parameter pointer, or 0."""
-    _, offset = resolve_pointer(func, dest_vn)
-    return offset
-
-
-def _caller_param_capacity(func, sink, caller_ctx):
-    """Capacity from the caller's stack local passed as a parameter.
-
-    When the sink's destination traces to a function parameter, look up callers
-    via the callgraph, find the corresponding argument at the call site, and
-    recover its size from the caller's stack locals.
-    """
-    if caller_ctx is None or sink.dest_vn is None:
-        return None
-    callgraph = caller_ctx.get("callgraph")
-    decomp_dir = caller_ctx.get("decomp_dir")
-    func_addr = caller_ctx.get("func_addr")
-    if not callgraph or not decomp_dir or not func_addr:
-        return None
-
-    param_idx = _dest_param_index(func, sink.dest_vn)
-    if param_idx is None:
-        return None
-    write_offset = _dest_param_offset(func, sink.dest_vn)
-
-    caller_addrs = callgraph.get(func_addr, [])
-    if not caller_addrs:
-        return None
-
-    from ..ir.model import Func as FuncModel
-    from .callers import find_caller_pcode
-
-    caller_files = find_caller_pcode(decomp_dir, caller_addrs)
-    for _addr, pcode_path in caller_files.items():
-        try:
-            caller = FuncModel.load(pcode_path)
-        except (ValueError, KeyError, OSError):
-            continue
-        for call in caller.calls:
-            if call.get("callee_addr") != func_addr:
-                continue
-            args = call.get("args", [])
-            if param_idx >= len(args):
-                continue
-            arg = args[param_idx]
-            arg_vn = arg.get("vn")
-            if arg_vn is None:
-                continue
-            arg_slice, arg_consts = backward_slice(caller, arg_vn)
-            stack_offset = None
-            for c in arg_consts:
-                if isinstance(c, int) and c < 0:
-                    stack_offset = c
-                    break
-            if stack_offset is None:
-                continue
-            for loc in caller.locals:
-                stor = loc.get("storage", {})
-                if stor.get("kind") != "stack":
-                    continue
-                loc_off = stor.get("stack_offset")
-                if loc_off is None or loc_off != stack_offset:
-                    continue
-                loc_size = loc.get("size", 0)
-                arr = loc.get("array") or {}
-                if arr.get("elem_size") and arr.get("count"):
-                    loc_size = arr["elem_size"] * arr["count"]
-                if loc_size <= 0:
-                    continue
-                usable = loc_size - write_offset if write_offset >= 0 else loc_size
-                if usable <= 0:
-                    continue
-                detail = (
-                    f"{loc.get('name', '?')}[{loc_size}] @{caller.name}"
-                    f" [caller stack, param {param_idx}, offset {write_offset}]"
-                )
-                return usable, "stack", Confidence.low, detail
-    return None
 
 
 def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx=None):
@@ -329,26 +204,27 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
 
     # 2b. Cross-function field-matched: an allocation in ANOTHER function stored
     #     into a field the destination buffer is loaded from (via alloc_map.json).
+    #     Variable-size entries (config-backed) prove the link but carry no
+    #     concrete number here; the caller walk (2c) resolves their size floor.
+    #     Colliding offsets from distinct base types with disagreeing sizes are
+    #     not trusted (alloc_map.pick_field_cap).
     if global_field_caps and sink.dest_vn is not None:
         dest_flds = dest_fields(func, sink.dest_vn)
-        for _base_key, offset in dest_flds:
-            matches = global_field_caps.get(offset)
-            if not matches:
+        for base_key, offset in dest_flds:
+            # param+0 is the pointer itself, not a struct field — skip to
+            # avoid matching unrelated allocations at the same (trivial) offset.
+            label = base_key.split("/")[0] if base_key else ""
+            if offset == 0 and label.startswith("param_"):
                 continue
-            if len(matches) == 1:
-                size, detail = matches[0]
-                return size, "heap", Confidence.low, f"{detail} [cross-func @field+{offset}]"
-            size, detail = min(matches, key=lambda x: x[0])
-            return (
-                size,
-                "heap",
-                Confidence.low,
-                f"{detail} [cross-func @field+{offset}, {len(matches)} matches]",
-            )
+            pick = pick_field_cap(global_field_caps.get(offset, []))
+            if pick is not None:
+                detail = f"{pick.detail} [cross-func @field+{offset}]"
+                return pick.size, "heap", Confidence.low, detail
 
     # 2c. Caller param: dest traces to a function parameter whose caller passes
-    #     a stack local — recover the local's size minus the write offset.
-    caller_cap = _caller_param_capacity(func, sink, caller_ctx)
+    #     a buffer — a stack local, an alloc-map struct field, or the caller's
+    #     own parameter (bounded recursive walk up the callgraph).
+    caller_cap = caller_param_capacity(func, sink.dest_vn, caller_ctx, global_field_caps)
     if caller_cap is not None:
         return caller_cap
 
