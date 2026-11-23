@@ -17,7 +17,7 @@ overflow constraint is always unsigned.
 
 import logging
 
-from z3 import UGT, ULE, ULT, And, BitVec, BitVecVal, Not, Optimize, Or, Solver, sat
+from z3 import ULE, ULT, And, BitVec, BitVecVal, Not, Optimize, Or, sat
 
 from ..analysis.checkers import Checker
 from ..ir.model import input_const, input_vn, op_output_vn
@@ -225,7 +225,6 @@ def check_guard_overflow(
     """
     width = width_bits
     len_bv = BitVec("length", width)
-    cap_bv = BitVecVal(capacity, width)
 
     # Early check: if the compare's bound operand has no recoverable constant,
     # or has a constant below the capacity (a lower-bound / protocol check, not
@@ -245,34 +244,26 @@ def check_guard_overflow(
     if cond_expr is None:
         return None
 
-    s = Solver()
-    # Assert the branch edge.
-    if sink_on_true:
-        s.add(cond_expr)
-    else:
-        s.add(Not(cond_expr))
-    # Assert overflow (always unsigned — memcpy length is size_t).
-    s.add(UGT(len_bv, cap_bv))
+    # Single Optimize call: maximize the length under the guard constraint
+    # alone. The maximized value tells us both whether overflow is possible
+    # (max_len > capacity) and the guard's true ceiling — replacing the
+    # former separate Solver(sat) + Optimize(maximize) pair.
+    opt = Optimize()
+    branch_expr = cond_expr if sink_on_true else Not(cond_expr)
+    opt.add(branch_expr)
+    opt.maximize(len_bv)
 
-    if s.check() != sat:
+    if opt.check() != sat:
         log.debug("guard check unsat for capacity=%d width=%d", capacity, width_bits)
         return None
 
-    witness = s.model()[len_bv].as_long()
+    max_len = opt.model()[len_bv].as_long()
 
-    # Find the TRUE maximum length the guard admits (let Z3 compute it —
-    # no truth table). We use Optimize to maximize the unsigned length under
-    # the guard constraint alone (without the overflow assertion, since we
-    # want the guard's own ceiling, not just one witness).
-    opt = Optimize()
-    if sink_on_true:
-        opt.add(cond_expr)
-    else:
-        opt.add(Not(cond_expr))
-    opt.maximize(len_bv)
-    max_len = None
-    if opt.check() == sat:
-        max_len = opt.model()[len_bv].as_long()
+    if max_len <= capacity:
+        log.debug("guard tight: max_len=%d <= capacity=%d", max_len, capacity)
+        return None
+
+    witness = max_len
 
     # Extract reporting fields from the compare op.
     opcode = cmp_op.get("op")
