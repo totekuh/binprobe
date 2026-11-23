@@ -225,6 +225,28 @@ class TestCapacity:
         cap, src, conf, _ = recover_capacity(f, self._sink(f))
         assert (cap, src, conf) == (128, "heap", "low")
 
+    def test_struct_field_gap(self):
+        """PTRADD(param, 19, 8) dest + PTRADD(param, 21, 8) → gap 16, medium."""
+        f = mkfunc(
+            ops=[
+                op(0, "PTRADD", out="vdest", ins=[vn("vbase"), const(19), const(8)]),
+                op(1, "PTRADD", out="vother", ins=[vn("vbase"), const(21), const(8)]),
+                op(2, "LOAD", out="vtmp", ins=[const(0), vn("vother")]),
+                op(3, "CALL", addr="1000"),
+            ],
+            calls=_calls([(3, "memcpy", [vn("vdest"), vn("vsrc"), vn("vn")])]),
+            varnodes=[
+                {
+                    "vn": "vbase",
+                    "highvar": "param_1",
+                    "storage": {"kind": "register", "register": "RDI"},
+                }
+            ],
+        )
+        cap, src, conf, detail = recover_capacity(f, self._sink(f))
+        assert (cap, src, conf) == (16, "struct", "medium")
+        assert "152..168" in detail
+
     def test_stack_applied_to_stack_dest(self):
         f = mkfunc(
             ops=[op(0, "CALL", addr="3010")],

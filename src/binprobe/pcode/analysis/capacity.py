@@ -26,6 +26,7 @@ from .callers import base_varnode as _base_varnode
 from .callers import caller_param_capacity
 from .dataflow import backward_slice
 from .pointers import dest_fields, resolve_pointer
+from .struct_fields import struct_field_capacity
 
 log = logging.getLogger(__name__)
 
@@ -202,15 +203,24 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
                 f"alloc({size}) @field [{len(matched)} disagree]",
             )
 
-    # 2b. Cross-function field-matched: an allocation in ANOTHER function stored
+    # 2b. Struct field gap: dest is PTRADD/PTRSUB(param, N, ...) and another
+    #     field-access op on the same param at a higher offset reveals the field
+    #     boundary. Medium confidence — a direct structural observation from the
+    #     function's own pcode. Runs before the cross-func alloc_map (2c) which
+    #     can hit unrelated structs that happen to share the same field offset.
+    field_gap_cap, field_gap_detail = struct_field_capacity(func, sink.dest_vn)
+    if field_gap_cap is not None:
+        return field_gap_cap, "struct", Confidence.medium, field_gap_detail
+
+    # 2c. Cross-function field-matched: an allocation in ANOTHER function stored
     #     into a field the destination buffer is loaded from (via alloc_map.json).
     #     Variable-size entries (config-backed) prove the link but carry no
-    #     concrete number here; the caller walk (2c) resolves their size floor.
+    #     concrete number here; the caller walk (2d) resolves their size floor.
     #     Colliding offsets from distinct base types with disagreeing sizes are
     #     not trusted (alloc_map.pick_field_cap).
     if global_field_caps and sink.dest_vn is not None:
         dest_flds = dest_fields(func, sink.dest_vn)
-        for base_key, offset in dest_flds:
+        for _base_key, offset in dest_flds:
             # Offset 0 is the base of every struct — too common to trust
             # without further disambiguation (e.g. base_type). Skip it.
             if offset == 0:
@@ -220,7 +230,7 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
                 detail = f"{pick.detail} [cross-func @field+{offset}]"
                 return pick.size, "heap", Confidence.low, detail
 
-    # 2c. Caller param: dest traces to a function parameter whose caller passes
+    # 2d. Caller param: dest traces to a function parameter whose caller passes
     #     a buffer — a stack local, an alloc-map struct field, or the caller's
     #     own parameter (bounded recursive walk up the callgraph).
     caller_cap = caller_param_capacity(func, sink.dest_vn, caller_ctx, global_field_caps)

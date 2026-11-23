@@ -80,6 +80,7 @@ EXPECT = {
     "pos_unguarded_copy_from_user_cap16": {"source": "heap", "confidence": "high"},
     "pos_unguarded_after_null_check_cap64": {"source": "heap", "confidence": "high"},
     "pos_wrong_guard_not_unguarded_cap64": {"source": "heap", "confidence": "high"},
+    "pos_unguarded_struct_field_cap16": {"source": "struct", "confidence": "medium"},
     "pos_stpncpy_cap16": {"source": "heap", "confidence": "high"},
     "pos_vsnprintf_cap16": {"source": "heap", "confidence": "high"},
     "pos_recv_cap16": {"source": "heap", "confidence": "high"},

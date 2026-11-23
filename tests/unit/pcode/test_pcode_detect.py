@@ -143,10 +143,12 @@ class TestGuardPolarity:
         assert c["cmp_op"] == "INT_LESS"
         assert c["inclusive"] is True  # NOT(64 < n) == n <= 64
 
-    def test_addend_on_length_side_is_not_harvested_as_bound(self):
+    def test_addend_on_length_side_opaque_bound_fires_unguarded(self):
         # if (n + 0x100 <= cap_field) memcpy(p, src, n): the 0x100 is an addend on
         # the LENGTH side, and the bound side is an opaque LOAD with no constant.
-        # No bound can be read, so nothing fires (the addend is never the bound).
+        # The solver cannot extract a constant bound, so the guard is treated as
+        # non-constraining and the unguarded checker fires. For a security tool,
+        # an unevaluable guard is not proof of an upper bound.
         f = mkfunc(
             ops=[
                 op(0, "CALL", out="vp", addr="1000"),
@@ -174,7 +176,9 @@ class TestGuardPolarity:
                 ]
             ),
         )
-        assert detect_in_func(f) == []
+        cands = detect_in_func(f)
+        assert len(cands) == 1
+        assert cands[0]["guard_type"] == "none"
 
 
 class TestRobustness:

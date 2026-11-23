@@ -172,13 +172,12 @@ class TestCheckGuardOverflow:
         # This correctly identifies that the OR doesn't bound length.
         assert r is not None
 
-    # --- no constant on bound side → None ---
+    # --- no constant on bound side → no evidence of upper bound ---
     def test_no_bound_constant(self):
-        # INT_LESSEQUAL(len, varnode) with no recoverable constant → None
         r = self._check("INT_LESSEQUAL", [vn("len"), vn("unknown_bound")], 0, True, 64)
-        assert r is None
+        assert r == "no_upper_bound"
 
-    # --- implausible guard constant → None ---
+    # --- implausible guard constant → conservative None (constant exists) ---
     def test_implausible_bitmask_constant(self):
         r = self._check("INT_LESSEQUAL", [vn("len"), const(0xFFF00000)], 0, True, 64)
         assert r is None
@@ -324,6 +323,5 @@ class TestConditionEdgeCases:
         ]
         f = mkfunc(ops=extra)
         lim = _len_idx_map_for(1, 0)
-        # Condition is "neg" which can't encode → returns None → no result.
         r = check_guard_overflow(f, f.ops[1], 0, "neg", True, 64, 32, lim)
         assert r is None

@@ -95,7 +95,10 @@ orchestrator:
   `SKIP_ALLOCATORS` excludes page-order allocators.
 - `capacity.py` — `recover_capacity(func, sink, allocs=None)` links a buffer to its
   allocation (direct / out-param via INDIRECT / field-matched / cross-func field via
-  alloc_map / caller-param walk; see below) and the stack fallback.
+  alloc_map / caller-param walk / struct field gap; see below) and the stack fallback.
+- `struct_fields.py` — `struct_field_capacity(func, dest_vn)` infers capacity from the
+  byte gap between consecutive PTRADD offsets on the same base pointer parameter.
+  Returns `(gap, detail)` or `(None, None)`. Used by capacity tier 2d.
 - `alloc_map.py` — loads `alloc_map.json` from ghidra-decomp `--alloc-map`, indexes by
   struct-field offset. `FieldCap` carries size (or None for variable), `base_type` for
   disambiguation. `pick_field_cap` resolves colliding offsets. `resolve_variable_cap`
@@ -215,6 +218,10 @@ orchestrator:
      params: `&tracking_ptr` → what the pointed-to variable was assigned from → recursive
      walk with that value and its offset. This is how CVE-2017-14491 recovers capacity 1535
      (1547 buffer − 12 byte write offset) through 3 call frames.
+  6. *struct field gap* — when the dest is `PTRADD(param, N, elem)` and another PTRADD on
+     the same base at a higher offset exists in the function, the byte gap between the two
+     offsets is the field capacity. Medium confidence. This is how CVE-2017-14493 recovers
+     capacity 16 for `state->mac[16]` from offsets 152..168 in `dhcp6_maybe_relay`.
   When several equally-linked allocations disagree on size, the largest is taken at *low*
   confidence (never arbitrarily picked). Otherwise it falls back to the single / smallest
   constant allocation (low) or a stack extent — and the stack extent applies ONLY when the
@@ -282,6 +289,7 @@ make help           # list available targets
   `pcode/test_pcode_model.py` (model/cfg/dataflow/pointers),
   `pcode/test_pcode_allocs.py` (alloc sizing + sink specs),
   `pcode/test_pcode_capacity.py` (capacity linking),
+  `pcode/test_pcode_struct_fields.py` (struct field gap capacity),
   `pcode/test_pcode_alloc_map.py` (alloc map loading/cross-func/caller walk),
   `pcode/test_pcode_detect.py` (guard/polarity/parallel/checker ordering/dedup),
   `solving/test_solver.py` (Z3 guard reasoning),
@@ -314,7 +322,8 @@ make help           # list available targets
 - **CVE ground truth** (`tests/e2e/cve/`) — precompiled real-world binaries with `cve.toml`
   metadata. `test_cve.py` calls `run_scan()` and checks results against expected findings.
   CVE-2017-14491 (dnsmasq `add_resource_record` heap overflow) PASS,
-  CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) xfail (stack struct capacity).
+  CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) PASS (struct field gap
+  capacity 16 + solver no-bound-const / sub-capacity false guard fix).
   Runs under `make e2e` with `BINPROBE_CVE=1`.
 
 The real driver is checked only **manually, outside the suite**: run the installed CLI

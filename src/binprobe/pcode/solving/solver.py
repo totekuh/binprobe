@@ -227,6 +227,18 @@ def check_guard_overflow(
     len_bv = BitVec("length", width)
     cap_bv = BitVecVal(capacity, width)
 
+    # Early check: if the compare's bound operand has no recoverable constant,
+    # or has a constant below the capacity (a lower-bound / protocol check, not
+    # a size guard), the guard provides no evidence of an upper bound.
+    bound_idx = 1 - len_idx
+    cmp_inputs = cmp_op.get("inputs", [])
+    if bound_idx < len(cmp_inputs):
+        bound_val = _bound_operand_const(func, cmp_op, bound_idx)
+        if bound_val is None:
+            return "no_upper_bound"
+        if not plausible_guard(bound_val) and bound_val < capacity:
+            return "no_upper_bound"
+
     # Build the condition expression from the branch's condition varnode.
     seen = set()
     cond_expr = _build_condition(func, cond_vn, 0, width, len_bv, len_idx_map, seen)

@@ -52,6 +52,23 @@ long pos_unguarded_after_null_check_cap64(unsigned int n, const char *src)
     return p[0];
 }
 
+/* Unguarded memcpy into a struct field accessed via pointer parameter. The
+ * destination is state->mac (16 bytes). Capacity is recovered from the gap
+ * between consecutive PTRADD offsets on the same base. Cap 16. */
+struct relay_state {
+    long padding[19];        /* offsets 0..151 */
+    char mac[16];            /* offset 152, 16 bytes */
+    long next_field;         /* offset 168 — defines the gap */
+};
+
+long pos_unguarded_struct_field_cap16(struct relay_state *state, unsigned int n,
+                                     const char *src)
+{
+    state->next_field = 42;
+    memcpy(state->mac, src, n);
+    return state->mac[0];
+}
+
 /* A WRONG guard exists (128 > 64) and mentions n. The solver checker fires
  * (wrong bound), not the unguarded checker. This tests that the first-checker-
  * wins ordering works: solver is more specific and takes priority. The finding

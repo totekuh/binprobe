@@ -167,8 +167,10 @@ False-positive resistance and missing positive patterns.
 - **Files:** `tests/e2e/cases/negatives/negatives.c`
 
 ### 4.2 Stack buffer overflow positive
-- Stack capacity recovery never confirmed working e2e for a true positive
-- Need `pos_stack_overflow_cap<N>` case
+- [x] Struct field gap capacity: `struct_field_capacity` infers field size from PTRADD offset
+  gaps on the same base param. Confirmed via CVE-2017-14493 (`dhcp6_maybe_relay`, cap 16).
+- Stack capacity recovery via locals never confirmed working e2e for a true positive
+- Need `pos_stack_overflow_cap<N>` case for the locals-based path
 - **Files:** `tests/e2e/cases/guards/guard_basic.c` or new `stack/` category
 
 ### 4.3 Missing sink-specific positives
@@ -287,7 +289,9 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - **Status:** infrastructure done (`tests/e2e/cve/`, `test_cve.py`). 2 CVEs attempted:
   CVE-2017-14491 PASS (unguarded memcpy in `add_resource_record`, capacity 1535 via
   3-frame caller walk + alloc map + deref-local + false guard bypass),
-  CVE-2017-14493 xfail (stack struct capacity gap). Runs under `make e2e`.
+  CVE-2017-14493 PASS (unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
+  struct field gap + solver false guard fix for no-bound-const / sub-capacity guards).
+  Runs under `make e2e`.
 - Effort: ~1 day infrastructure (done) + ongoing per-CVE work
 
 **Candidate CVEs (10 total, source-verified against upstream patches).**
@@ -410,9 +414,9 @@ Not every-commit — release gate / weekly.
   ```
 - **Affected:** dnsmasq before 2.78.
 - **Build:** same as CVE-4 — `git checkout v2.77 && make`.
-- **Detection:** unguarded copy into stack buffer. Tests stack capacity recovery path
-  (which currently has zero e2e positives). DHCPv6 reachable pre-auth from LAN on any
-  IPv6-enabled router.
+- **Detection:** PASS. Capacity 16 from struct field gap (PTRADD offsets 152..168).
+  Unguarded copy confirmed after solver false guard fix (no-bound-const / sub-capacity
+  guard constants treated as non-constraining). Medium confidence.
 - **Source:** <https://access.redhat.com/security/cve/CVE-2017-14493>
 
 #### CVE-6: CVE-2026-53921 — odhcpd DHCPv6 wrong-bound guard (GOLDEN CASE)
