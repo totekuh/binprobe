@@ -12,7 +12,7 @@ from _pcode_builders import A0, FIELD, blk, const, mkfunc, op, vn
 from _pcode_builders import calls as _calls
 
 from binprobe.pcode.analysis.capacity import allocation_fields
-from binprobe.pcode.analysis.dataflow import backward_slice
+from binprobe.pcode.analysis.dataflow import backward_slice, shared_varnodes
 from binprobe.pcode.analysis.pointers import dest_fields, resolve_pointer
 from binprobe.pcode.ir.cfg import Dominators, _entry_block, compute_dominators
 from binprobe.pcode.ir.model import Func
@@ -171,6 +171,100 @@ class TestPointers:
             varnodes=[A0],
         )
         assert resolve_pointer(f, "vchurn") == FIELD
+
+    def test_none_input_returns_none(self):
+        f = mkfunc()
+        assert resolve_pointer(f, None) == (None, 0)
+
+    def test_depth_cap_returns_none(self):
+        ops = [op(i, "COPY", out=f"v{i}", ins=[vn(f"v{i - 1}")]) for i in range(66)]
+        f = mkfunc(ops=ops)
+        assert resolve_pointer(f, "v65") == (None, 0)
+
+    def test_int_sub_negates_displacement(self):
+        f = mkfunc(
+            ops=[op(0, "INT_SUB", out="vf", ins=[vn("a0"), const(0x10)])],
+            varnodes=[A0],
+        )
+        assert resolve_pointer(f, "vf") == ("param_1/a0:4", -16)
+
+    def test_ptrsub_negates_displacement(self):
+        f = mkfunc(
+            ops=[op(0, "PTRSUB", out="vf", ins=[vn("a0"), const(0x20)])],
+            varnodes=[A0],
+        )
+        assert resolve_pointer(f, "vf") == ("param_1/a0:4", -32)
+
+    def test_swapped_operands_const_first(self):
+        f = mkfunc(
+            ops=[op(0, "INT_ADD", out="vf", ins=[const(0x10), vn("a0")])],
+            varnodes=[A0],
+        )
+        assert resolve_pointer(f, "vf") == ("param_1/a0:4", 0x10)
+
+    def test_variable_index_follows_base(self):
+        f = mkfunc(
+            ops=[op(0, "INT_ADD", out="vf", ins=[vn("a0"), vn("idx")])],
+            varnodes=[A0],
+        )
+        base, off = resolve_pointer(f, "vf")
+        assert base == "param_1/a0:4"
+        assert off == 0
+
+    def test_load_returns_opaque_marker(self):
+        f = mkfunc(
+            ops=[op(0, "LOAD", out="vf", ins=[const(0), vn("ptr")], addr="5000")],
+        )
+        assert resolve_pointer(f, "vf") == ("LOAD@5000", 0)
+
+    def test_call_returns_opaque_marker(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", out="vf", addr="6000")],
+        )
+        assert resolve_pointer(f, "vf") == ("CALL@6000", 0)
+
+
+class TestBackwardSlicePhi:
+    def test_multiequal_follows_all_inputs(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="a", ins=[vn("x"), const(1)]),
+                op(1, "INT_ADD", out="b", ins=[vn("y"), const(2)]),
+                op(2, "MULTIEQUAL", out="phi", ins=[vn("a"), vn("b")]),
+            ]
+        )
+        vns, consts = backward_slice(f, "phi")
+        assert {"phi", "a", "b", "x", "y"} <= vns
+        assert {1, 2} <= consts
+
+    def test_multiequal_cycle_terminates(self):
+        f = mkfunc(
+            ops=[
+                op(0, "MULTIEQUAL", out="a", ins=[vn("b"), vn("c")]),
+                op(1, "COPY", out="b", ins=[vn("a")]),
+            ]
+        )
+        vns, _ = backward_slice(f, "a")
+        assert {"a", "b"} <= vns
+
+    def test_list_start_vns(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="s1", ins=[vn("x"), const(1)]),
+                op(1, "INT_ADD", out="s2", ins=[vn("y"), const(2)]),
+            ]
+        )
+        vns, consts = backward_slice(f, ["s1", "s2"])
+        assert {"s1", "s2", "x", "y"} <= vns
+        assert {1, 2} <= consts
+
+
+class TestSharedVarnodes:
+    def test_intersection(self):
+        assert shared_varnodes({"a", "b", "c"}, {"b", "c", "d"}) == {"b", "c"}
+
+    def test_disjoint(self):
+        assert shared_varnodes({"a"}, {"b"}) == set()
 
 
 class TestFuncLoadFailures:

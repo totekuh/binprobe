@@ -14,7 +14,7 @@ from binprobe.pcode.analysis.callers import (
 from binprobe.pcode.analysis.callers import (
     dest_param_offset as _dest_param_offset,
 )
-from binprobe.pcode.analysis.capacity import recover_capacity
+from binprobe.pcode.analysis.capacity import _stack_capacity, recover_capacity
 from binprobe.pcode.analysis.sinks import find_sinks
 
 
@@ -344,3 +344,29 @@ class TestCallerParamCapacity:
         )
         cap, _, _, _ = recover_capacity(f, self._sink(f), caller_ctx=None)
         assert cap is None
+
+
+class TestStackCapacity:
+    def test_array_elem_size_times_count(self):
+        f = mkfunc(locals=[{"size": 4, "array": {"elem_size": 4, "count": 32}}])
+        assert _stack_capacity(f) == 128
+
+    def test_picks_largest_local(self):
+        f = mkfunc(locals=[{"size": 64}, {"size": 256}])
+        assert _stack_capacity(f) == 256
+
+    def test_partial_array_uses_plain_size(self):
+        f = mkfunc(locals=[{"size": 16, "array": {"elem_size": 4}}])
+        assert _stack_capacity(f) == 16
+
+    def test_zero_size_skipped(self):
+        f = mkfunc(locals=[{"size": 0}, {"size": 32}])
+        assert _stack_capacity(f) == 32
+
+    def test_none_size_skipped(self):
+        f = mkfunc(locals=[{"size": None}])
+        assert _stack_capacity(f) is None
+
+    def test_empty_locals_returns_none(self):
+        f = mkfunc(locals=[])
+        assert _stack_capacity(f) is None

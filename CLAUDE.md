@@ -323,9 +323,11 @@ make help           # list available targets
   `cli/test_cli_sarif.py` (CLI + SARIF output),
   `cli/test_results_cache.py` (results cache read/write/list),
   `cli/test_results_cmd.py` (`binprobe results` list/show/clear subcommands),
-  `pcode/test_pcode_model.py` (model/cfg/dataflow/pointers + load/from_dict failures),
+  `test_confidence.py` (Confidence.rank + at_least filtering),
+  `pcode/test_pcode_model.py` (model/cfg/dataflow/pointers + load/from_dict failures +
+  resolve_pointer edge paths + backward_slice phi + shared_varnodes),
   `pcode/test_pcode_allocs.py` (alloc sizing + sink specs),
-  `pcode/test_pcode_capacity.py` (capacity linking),
+  `pcode/test_pcode_capacity.py` (capacity linking + _stack_capacity array/edge paths),
   `pcode/test_pcode_struct_fields.py` (struct field gap capacity),
   `pcode/test_pcode_alloc_map.py` (alloc map loading/cross-func/caller walk),
   `pcode/test_pcode_detect.py` (guard/polarity/parallel/checker ordering/dedup),
@@ -379,8 +381,9 @@ against the external `.ko` and confirm the known highs still surface.
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
   crossing it. Current largest is `solver.py` (400 — at limit, next change needs split),
   then `test_pcode_alloc_map.py` (~383), `test_pcode_detect.py` (~381),
-  `test_pcode_allocs.py` (~378), `test_cache.py` (~362), `test_solver_edges.py` (~357),
-  `store_extent.py` (~356), `callers.py` (~338). The `cli.py` → `cli/` package split, the `pcode/` →
+  `test_pcode_allocs.py` (~378), `test_pcode_capacity.py` (~372), `test_cache.py` (~362),
+  `test_solver_edges.py` (~357), `store_extent.py` (~356), `callers.py` (~338),
+  `test_pcode_model.py` (~326). The `cli.py` → `cli/` package split, the `pcode/` →
   `pcode/{ir,analysis,solving}/` subpackage splits, and the `test_solver_multiplier.py`
   split were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).

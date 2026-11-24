@@ -224,14 +224,18 @@ False-positive resistance and missing positive patterns.
 - **Files:** `detector.py` (fix), `test_pcode_failures.py` (new),
   `test_pcode_model.py`, `test_cache.py`
 
-### 5.3 Underexercised functions
-- `resolve_pointer` — depth limit (>64), SUB path, LOAD/CALL opaque return
-- `_stack_capacity` — array locals (`elem_size * count` path)
-- `_entry_block` — fallback paths (no-pred, lowest-id)
-- `backward_slice` — MULTIEQUAL phi-node cycle
-- `shared_varnodes` — never directly tested
-- `confidence.py` — no direct unit tests
-- **Files:** `tests/unit/pcode/test_pcode_model.py`, `tests/unit/pcode/test_pcode_capacity.py`
+### 5.3 Underexercised functions ✅ DONE
+- `resolve_pointer` — 8 tests: None input, depth cap, INT_SUB, PTRSUB, swapped
+  operands, variable index, LOAD/CALL opaque markers
+- `_stack_capacity` — 6 tests: array elem*count, largest local, partial array,
+  zero/None size, empty locals
+- `backward_slice` — 3 tests: MULTIEQUAL follows all inputs, cycle terminates,
+  list start_vns
+- `shared_varnodes` — 2 tests: intersection, disjoint
+- `Confidence` — 7 tests: rank() with enum/string/invalid, at_least() filtering
+- **Files:** `tests/unit/pcode/test_pcode_model.py` (+94 lines),
+  `tests/unit/pcode/test_pcode_capacity.py` (+26 lines),
+  `tests/unit/test_confidence.py` (new, 42 lines). 336 total unit tests.
 
 ---
 
