@@ -8,7 +8,7 @@ from _pcode_builders import calls as _calls
 from _pcode_builders import const, mkfunc, op, vn
 
 from binprobe.pcode.analysis.allocs import find_allocations
-from binprobe.pcode.analysis.sinks import find_sinks
+from binprobe.pcode.analysis.sinks import SINK_DEST, SINK_SPECS, find_sinks
 
 
 class TestAllocSize:
@@ -346,3 +346,33 @@ class TestSinkSpecs:
         assert sinks[0].callee == "fwrite"
         assert sinks[0].length_vn == "vcount"
         assert sinks[0].length_multiplier == 4
+
+    def test_xmalloc_reads_size_at_arg0(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", out="v", addr="1000")],
+            calls=_calls([(0, "xmalloc", [const(0x100)])]),
+        )
+        allocs = find_allocations(f)
+        assert len(allocs) == 1
+        assert allocs[0]["size"] == 0x100
+
+    def test_gets_s_is_sink_with_length_at_arg1(self):
+        f = mkfunc(
+            ops=[op(0, "CALL", addr="1000")],
+            calls=_calls([(0, "gets_s", [vn("buf"), vn("n")])]),
+        )
+        sinks = find_sinks(f)
+        assert len(sinks) == 1
+        assert sinks[0].callee == "gets_s"
+        assert sinks[0].length_vn == "n"
+        assert sinks[0].dest_vn == "buf"
+
+    def test_realpath_in_sink_specs(self):
+        assert SINK_SPECS["realpath"] is None
+        assert SINK_DEST["realpath"] == 1
+
+    def test_gets_in_sink_specs(self):
+        assert SINK_SPECS["gets"] is None
+
+    def test_getwd_in_sink_specs(self):
+        assert SINK_SPECS["getwd"] is None

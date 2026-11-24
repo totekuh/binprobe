@@ -289,6 +289,19 @@ void *wcsncat(void *dst, const void *src, size_t n)
     return wcsncpy(dst, src, n);
 }
 
+void *xmalloc(size_t size)
+{
+    return bump(size);
+}
+
+char *gets_s(char *s, size_t n)
+{
+    (void)n;
+    if (s)
+        s[0] = 0;
+    return s;
+}
+
 void *acme_alloc(unsigned long size)
 {
     return bump(size);

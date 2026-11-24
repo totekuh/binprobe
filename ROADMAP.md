@@ -605,24 +605,23 @@ Not every-commit — release gate / weekly.
 
 ---
 
-## Phase 7: Sink + Allocator Expansion
+## Phase 7: Sink + Allocator Expansion — DONE
 
-### 7.1 Add `xmalloc` allocator
-- Trivial `ALLOC_SPECS` entry, used by some userspace projects (binutils, git)
-- cwe_checker tracks it for CWE-190
-- **Files:** `src/binprobe/pcode/analysis/allocs.py`
+### 7.1 Add `xmalloc` allocator — DONE
+- `ALLOC_SPECS` entry `{"size": 0}`, used by userspace projects (binutils, git)
+- Unit test + e2e case (`pos_xmalloc_cap64`)
+- **Files:** `allocs.py`, `test_pcode_allocs.py`, `alloc_variants.c`, `stubs.c`, `sink.h`
 
-### 7.2 Add `realpath` and `getwd` sinks
-- Last competitive gap from cwe_checker's sink list
-- Low real-world value: NUL-terminated (`length_vn=None`), can't trigger guard proof
-- Only useful for unguarded-copy checker on these sinks
-- **Files:** `src/binprobe/pcode/analysis/sinks.py`
+### 7.2 Add `realpath` and `getwd` sinks — DONE
+- `SINK_SPECS` entries (both `None`), `SINK_DEST["realpath"] = 1`
+- NUL-terminated, no length arg — recognized but skipped by `find_sinks()`
+- Unit tests confirm dict entries
+- **Files:** `sinks.py`, `test_pcode_allocs.py`
 
-### 7.3 Add `gets` / `gets_s` sinks
-- cwe_checker tracks these; `gets` is inherently unsafe (no length arg, `length_vn=None`),
-  `gets_s` has a bound (`length_vn=1`)
-- Very niche — kernel code doesn't use these
-- **Files:** `src/binprobe/pcode/analysis/sinks.py`
+### 7.3 Add `gets` / `gets_s` sinks — DONE
+- `gets`: `None` (inherently unsafe, no length arg). `gets_s`: length at arg 1
+- Unit tests for both; e2e case for `gets_s` (`pos_gets_s_cap32`)
+- **Files:** `sinks.py`, `test_pcode_allocs.py`, `sink_io.c`, `stubs.c`, `sink.h`
 
 ---
 

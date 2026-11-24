@@ -60,6 +60,12 @@ SINK_SPECS = {
     # --- buffered I/O (length = size * count) ---
     "fread": {"count": 2, "size": 1},
     "fwrite": {"count": 2, "size": 1},
+    # --- inherently unsafe / legacy ---
+    "gets": None,
+    "gets_s": 1,
+    # --- path resolution (NUL-terminated, no length arg) ---
+    "realpath": None,
+    "getwd": None,
 }
 
 # Destination-buffer argument index, when it is NOT arg 0. ``copy_to_user`` writes
@@ -77,6 +83,8 @@ SINK_DEST = {
     "write": 1,
     "send": 1,
     "sendto": 1,
+    # path resolution: realpath(path, resolved_path) writes into arg1
+    "realpath": 1,
 }
 
 

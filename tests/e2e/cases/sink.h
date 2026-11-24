@@ -69,6 +69,12 @@ void *wmemset(void *dst, int c, size_t n);
 void *wcsncpy(void *dst, const void *src, size_t n);
 void *wcsncat(void *dst, const void *src, size_t n);
 
+/* Userspace allocator wrappers */
+void *xmalloc(size_t size);
+
+/* Bounded stdin read */
+char *gets_s(char *s, size_t n);
+
 /* A struct whose single pointer field holds an allocated buffer. */
 struct Sfm {
     char *buf;

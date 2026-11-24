@@ -77,3 +77,12 @@ long pos_copy_to_user_cap16(unsigned int n, void *u)
         copy_to_user(u, p, n);
     return p[0];
 }
+
+/* xmalloc(64): userspace allocator wrapper, size at arg0. Guard permits 128. */
+long pos_xmalloc_cap64(unsigned int n, const char *src)
+{
+    char *p = xmalloc(64);
+    if (n <= 128)
+        memcpy(p, src, n);
+    return p[0];
+}

@@ -45,6 +45,7 @@ ALLOC_SPECS = {
     "vzalloc": {"size": 0},
     "vmalloc_node": {"size": 0},
     "malloc": {"size": 0},
+    "xmalloc": {"size": 0},
     "__alloc_skb": {"size": 0},
     "alloc_skb": {"size": 0},
     "dev_alloc_skb": {"size": 0},

@@ -83,3 +83,12 @@ long pos_pread64_cap32(unsigned int n, int fd)
         pread64(fd, p, n, 0);
     return p[0];
 }
+
+/* gets_s into a 32B buffer, guard permits 64. Bounded stdin read. */
+long pos_gets_s_cap32(unsigned int n)
+{
+    char *p = malloc(32);
+    if (n <= 64)
+        gets_s(p, n);
+    return p[0];
+}
