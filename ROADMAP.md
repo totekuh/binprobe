@@ -331,7 +331,7 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 6 CVEs integrated, 4 PASS + 2 xfail. Runs under `make e2e`.
+- **Status:** 6 CVEs integrated, 4 PASS + 2 skipped. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
@@ -377,11 +377,11 @@ Not every-commit — release gate / weekly.
 - **Build:** `CONFIG_MWIFIEX=m CONFIG_MWIFIEX_SDIO=m`, then
   `make M=drivers/net/wireless/marvell/mwifiex modules`.
   Checkout: `git checkout b70261a288ea^`.
-- **Detection:** xfail. gcc x86-64 inlines the memcpy — zero CALL ops in the pcode.
-  The store-extent checker sees STORE ops but the destination is a struct field (not a
-  function parameter), so the buf↔buflen pairing heuristic doesn't fire. Needs
-  store-extent to handle struct-field destinations. 7 other findings confirmed in the
-  same module (the binary works, these two functions don't).
+- **Detection:** skipped (scan not run). gcc x86-64 inlines the memcpy — zero CALL ops
+  in the pcode. The store-extent checker sees STORE ops but the destination is a struct
+  field (not a function parameter), so the buf↔buflen pairing heuristic doesn't fire.
+  Needs store-extent to handle struct-field destinations. 7 other findings confirmed in
+  the same module (the binary works, these two functions don't).
 - **Source:** <https://github.com/torvalds/linux/commit/b70261a288ea4d2f4ac7cd04be08a9f0f2de4f4d>
 
 #### CVE-2: CVE-2020-12654 — mwifiex WMM element overflow (unguarded)
@@ -395,8 +395,8 @@ Not every-commit — release gate / weekly.
 - **Affected:** same as CVE-1, same module.
 - **Build:** same as CVE-1 (same directory).
   Checkout: `git checkout 3a9b153c5591^`.
-- **Detection:** xfail. Same as CVE-1 — gcc inlines memcpy, store-extent can't pair
-  struct-field destinations to a size guard.
+- **Detection:** skipped (scan not run). Same as CVE-1 — gcc inlines memcpy, store-extent
+  can't pair struct-field destinations to a size guard.
 - **Source:** <https://github.com/torvalds/linux/commit/3a9b153c5591548612c3955c9600a98150c81875>
 
 #### CVE-3: CVE-2020-24490 — Bluetooth BleedingTooth advertising overflow (unguarded)
@@ -727,8 +727,8 @@ Carried forward from sessions 2–3. Priority order.
 - **neg_false_link e2e fix:** RSP stack capacity exposed hidden unguarded copy in
   test negative — added tight guard on `n` to maintain true negative status.
 
-**Test status:** 348 unit, 162 e2e, 1 skip (ARM lower_bound_guard), 2 xfail
-(CVE-2020-12653, CVE-2020-12654).
+**Test status:** 348 unit, 162 e2e (1 skip ARM lower_bound_guard), 6 CVE PASS +
+2 CVE skipped (mwifiex, blocked on 6.6a).
 
 **Commits** (merged to master, pushed):
 - `4f89d6d` test: Phase 5.3 — underexercised function coverage (27 new tests)
@@ -738,6 +738,8 @@ Carried forward from sessions 2–3. Priority order.
 - `749a473` docs: update CLAUDE.md for sink wrappers + fix line counts
 - `2672ed9` chore: bump ghidra-decomp dep to >=1.3.0
 - `525fab2` fix: neg_false_link e2e case — add tight guard on n
+- `f05736a` docs: update CLAUDE.md + ROADMAP.md for session 6
+- `2e61f69` perf: skip xfail CVE scans — save ~15s in e2e suite
 
 ### Session 5 — Phase 3, Phase 4 partial, Phase 6.6, mwifiex CVEs
 
