@@ -95,24 +95,73 @@ def _outparam_capacity(func, allocs, dest_slice):
     return best
 
 
+_SP_REGISTERS = frozenset({"RSP", "ESP", "SP", "sp"})
+
+
 def _is_stack_dest(func, dest_vn):
     """True only if the destination buffer is based on a stack slot."""
     base = _base_varnode(func, dest_vn)
     if base is None:
         return False
     storage = (func.varnodes.get(base, {}).get("storage")) or {}
-    return storage.get("kind") == "stack"
+    if storage.get("kind") == "stack":
+        return True
+    # x86-64 / x86 / generic: RSP-relative computed pointers are stack buffers.
+    if storage.get("register") in _SP_REGISTERS:
+        return True
+    return False
+
+
+def _local_size(loc):
+    """Effective size of a local variable (array elem*count if applicable)."""
+    size = loc.get("size")
+    arr = loc.get("array") or {}
+    if arr.get("elem_size") and arr.get("count"):
+        size = arr["elem_size"] * arr["count"]
+    if isinstance(size, int) and size > 0:
+        return size
+    return None
+
+
+def _stack_local_capacity(func, dest_vn):
+    """Match a specific stack local by resolved pointer offset.
+
+    On x86-64 Ghidra emits stack locals with negative stack_offset and
+    accesses them as RSP + abs(stack_offset). Match the resolve_pointer
+    offset against abs(local.stack_offset) to find the exact local and
+    return its size (minus any intra-local write offset). Returns
+    ``(size, detail)`` or ``(None, None)``.
+    """
+    base_key, ptr_offset = resolve_pointer(func, dest_vn)
+    if base_key is None or ptr_offset <= 0:
+        return None, None
+    for loc in func.locals:
+        so = loc.get("storage", {}).get("stack_offset")
+        if so is None:
+            continue
+        local_start = abs(so)
+        size = _local_size(loc)
+        if size is None:
+            continue
+        # Exact start or write offset into this local
+        if local_start == ptr_offset:
+            name = loc.get("name", f"local@{so}")
+            return size, f"stack local {name}[{size}]"
+        if local_start > ptr_offset >= local_start - size + 1:
+            intra = local_start - ptr_offset
+            remaining = size - intra
+            if remaining > 0:
+                name = loc.get("name", f"local@{so}")
+                return remaining, f"stack local {name}[{size}]+{intra}"
+    return None, None
 
 
 def _stack_capacity(func):
     """Largest recovered stack-local extent, or None."""
     best = None
     for loc in func.locals:
-        size = loc.get("size")
-        arr = loc.get("array") or {}
-        if arr.get("elem_size") and arr.get("count"):
-            size = arr["elem_size"] * arr["count"]
-        if isinstance(size, int) and size > 0 and (best is None or size > best):
+        size = _local_size(loc)
+        if size is not None and (best is None or size > best):
             best = size
     return best
 
@@ -246,11 +295,15 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
         detail = f"{a['callee']}({a['size']}) [min of {len(allocs)}, unlinked]"
         return a["size"], "heap", Confidence.low, detail
 
-    # 4. Stack — a loose fallback (largest recovered local), applied ONLY when the
-    #    destination is actually based on a stack slot. A param/global/heap
-    #    destination with an unrelated scratch local must not borrow that local's
-    #    size as capacity.
+    # 4. Stack — applied only when the destination is actually based on a stack
+    #    slot. A param/global/heap destination with an unrelated scratch local
+    #    must not borrow that local's size as capacity.
+    #    4a. Specific local match by pointer offset (medium confidence).
+    #    4b. Largest local fallback (low confidence).
     if sink.dest_vn is not None and _is_stack_dest(func, sink.dest_vn):
+        local_cap, local_detail = _stack_local_capacity(func, sink.dest_vn)
+        if local_cap is not None:
+            return local_cap, "stack", Confidence.medium, local_detail
         stack = _stack_capacity(func)
         if stack is not None:
             return stack, "stack", Confidence.low, f"stack extent {stack}"
