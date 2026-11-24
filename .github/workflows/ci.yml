@@ -57,7 +57,7 @@ jobs:
           mkdir -p .cache/binprobe
           find .cache/binprobe -name '*.lock' -delete 2>/dev/null || true
           export GID=$(id -g)
-          docker compose -f tests/docker-compose.e2e.yml build
-          docker compose -f tests/docker-compose.e2e.yml run --rm e2e
+          env UID=$(id -u) docker compose -f tests/docker-compose.e2e.yml build
+          env UID=$(id -u) docker compose -f tests/docker-compose.e2e.yml run --rm e2e
         env:
           GHIDRA_INSTALL_DIR: /opt/ghidra
