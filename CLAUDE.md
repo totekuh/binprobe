@@ -98,7 +98,7 @@ orchestrator:
   alloc_map / caller-param walk / struct field gap; see below) and the stack fallback.
 - `struct_fields.py` — `struct_field_capacity(func, dest_vn)` infers capacity from the
   byte gap between consecutive PTRADD offsets on the same base pointer parameter.
-  Returns `(gap, detail)` or `(None, None)`. Used by capacity tier 2d.
+  Returns `(gap, detail)` or `(None, None)`. Used by capacity tier 2b.
 - `alloc_map.py` — loads `alloc_map.json` from ghidra-decomp `--alloc-map`, indexes by
   struct-field offset. `FieldCap` carries size (or None for variable), `base_type` for
   disambiguation. `pick_field_cap` resolves colliding offsets. `resolve_variable_cap`
@@ -134,6 +134,13 @@ orchestrator:
   when branches touch the length but `ctx.solver_found_upper_bound` is False (the solver
   proved none provide an upper bound — false guards like protocol checks or lower bounds).
   Returns `z3_status == "not_applicable"` with a trivial witness (`capacity + 1`).
+- `path_verify.py` — `verify_path(func, sink, capacity, width_bits)`: post-detection
+  feasibility check. Encodes ALL dominating branch conditions between function entry and
+  the sink as a single Z3 `Optimize` query with symbolic bounds (variable guard operands
+  become free `BitVec`s). Supports `INT_EQUAL`/`INT_NOTEQUAL` as path constraints. Returns
+  `True` (SAT — overflow feasible), `False` (UNSAT — false positive, candidate dropped),
+  or `None` (no encodable constraints — trivially unguarded). Each candidate carries a
+  `path_verified` field.
 
 **`pcode/detector.py` — orchestrator**
 
@@ -143,7 +150,8 @@ orchestrator:
   specific: wrong bound) so it takes priority over `UnguardedCopyChecker` (no bound at all).
   `find_allocations`, `find_sinks`, the compare-op list, dominators and per-varnode
   `backward_slice` are each computed once per function; the per-sink loop only re-tests
-  dominance and runs the checkers.
+  dominance and runs the checkers. After a checker fires, `verify_path` runs a
+  simultaneous multi-guard Z3 check; UNSAT candidates (false positives) are dropped.
 
 **Top-level modules (`src/binprobe/`)**
 
@@ -189,6 +197,10 @@ orchestrator:
   unguarded checker reads this flag: if branches touch the length but no real upper bound
   was found, it fires. This catches CVE-2017-14491 where `INT_LESS(v, '0')` and
   `INT_NOTEQUAL(v, 0)` share locals with the copy length but are not bounds checks.
+  Additionally, `check_guard_overflow` returns `"no_upper_bound"` early when the compare's
+  bound operand has no recoverable constant, or when the constant is below capacity and
+  fails `plausible_guard` — preventing unevaluable guards (data comparisons, protocol
+  checks with tiny constants) from suppressing the unguarded checker.
 - **Unguarded-copy detection** (`pcode/solving/unguarded.py`). Fires in two cases: (1) NO
   dominating branch's condition slice intersects the length slice, or (2) branches touch
   the length but `solver_found_upper_bound` is False. Case 2 handles false guards. No Z3
@@ -205,23 +217,25 @@ orchestrator:
   2. *out-param* — an allocator that returns its buffer through a pointer argument
      (`os_alloc_mem(&p, n)`, or `posix_memalign` which also returns a status): gated on an
      `INDIRECT` at the call address whose output reaches the dest, NOT on a void return.
-  3. *field-matched* — the allocation's return is stored into a struct field the destination
+  2. *field-matched* — the allocation's return is stored into a struct field the destination
      is loaded from (`allocation_fields` ∩ `dest_fields`). Order-independent: on the
      reference bug the alloc is textually *after* the sink.
-  4. *cross-func field* — `alloc_map.json` from ghidra-decomp `--alloc-map` indexes
+  2b. *struct field gap* — when the dest is `PTRADD/PTRSUB(param, N, ...)` and another
+     PTRADD/PTRSUB on the same base at a higher offset exists in the function, the byte
+     gap between the two offsets is the field capacity. Medium confidence. Handles x86-64
+     (PTRADD with element-size scaling) and MIPS/ARM (PTRSUB with direct byte offsets),
+     plus named params (not just `param_N`). This is how CVE-2017-14493 recovers capacity
+     16 for `state->mac[16]` from offsets 152..168 in `dhcp6_maybe_relay`.
+  2c. *cross-func field* — `alloc_map.json` from ghidra-decomp `--alloc-map` indexes
      allocations by struct-field offset globally. When the dest traces to a field but no
      in-function allocation matches, the alloc map provides the size (including variable-size
      entries resolved via `resolve_variable_cap` const-folding).
-  5. *caller-param walk* — `caller_param_capacity` traces the dest through function
+  2d. *caller-param walk* — `caller_param_capacity` traces the dest through function
      parameters up the callgraph (3 frames max, cycle-safe). For each caller, checks stack
      locals, alloc-map fields, and recurses. `_resolve_deref_local` handles double-pointer
      params: `&tracking_ptr` → what the pointed-to variable was assigned from → recursive
      walk with that value and its offset. This is how CVE-2017-14491 recovers capacity 1535
      (1547 buffer − 12 byte write offset) through 3 call frames.
-  6. *struct field gap* — when the dest is `PTRADD(param, N, elem)` and another PTRADD on
-     the same base at a higher offset exists in the function, the byte gap between the two
-     offsets is the field capacity. Medium confidence. This is how CVE-2017-14493 recovers
-     capacity 16 for `state->mac[16]` from offsets 152..168 in `dhcp6_maybe_relay`.
   When several equally-linked allocations disagree on size, the largest is taken at *low*
   confidence (never arbitrarily picked). Otherwise it falls back to the single / smallest
   constant allocation (low) or a stack extent — and the stack extent applies ONLY when the
@@ -248,8 +262,13 @@ orchestrator:
   signed-compare wrap (a negative length permitted by a signed guard reads as a huge
   `size_t`), exact-fit rejection (`max == capacity` → unsat), and OR-condition handling (the
   solver determines whether the length-bounding disjunct is the one that fires, without
-  conservative skips). Keep the Z3 surface in QF_BV: `BitVec`, `ULE/ULT/UGT`, `Solver`,
-  `Optimize`.
+  conservative skips). Keep the Z3 surface in QF_BV: `BitVec`, `ULE/ULT`, `Optimize`.
+- **Path verification** (`pcode/solving/path_verify.py`). After a checker produces a
+  candidate, all dominating branch conditions are encoded as simultaneous Z3 constraints
+  in a single `Optimize` session. Variable guard operands become free `BitVec`s (symbolic
+  bounds). If UNSAT — no feasible execution path overflows — the candidate is dropped.
+  This catches false positives that individual per-guard checks cannot: guards that
+  individually look insufficient but collectively constrain the length within capacity.
 
 ## Deferred / not yet built
 
@@ -295,6 +314,7 @@ make help           # list available targets
   `solving/test_solver.py` (Z3 guard reasoning),
   `solving/test_solver_multiplier.py` (product sink length_multiplier),
   `solving/test_unguarded.py` (unguarded-copy detection),
+  `solving/test_path_verify.py` (Z3 path feasibility verification),
   `verifier/test_verifier.py` (including unguarded-copy witness format). The shared builders (`vn`/`const`/`op`/`blk`/`mkfunc`/
   `func_dict`/`calls`, `FIELD`, `A0`) live in `tests/unit/_pcode_builders.py` — a
   non-collected helper (leading underscore) imported as a sibling module. Run with

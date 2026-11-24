@@ -633,14 +633,23 @@ Carried forward from sessions 2–3. Priority order.
   separate `Solver.check()` + `Optimize.maximize()`. Halves Z3 sessions.
 - CVE-2017-14493 (`dhcp6_maybe_relay`) flipped from xfail to PASS. Capacity 16 from
   struct field gap 152..168. Unguarded copy confirmed.
-- 12 new unit tests, 2 new e2e cases (`pos_unguarded_struct_field_cap16` on MIPS+ARM).
+- Z3 path verification (new module `path_verify.py`). Encodes ALL dominating branch
+  conditions as simultaneous Z3 constraints with symbolic bounds. Drops UNSAT candidates
+  (false positives). Supports INT_EQUAL/INT_NOTEQUAL path constraints.
+- Confidence.name display fix: CLI shows "high confidence" not "Confidence.high confidence".
+- 17 new unit tests, 2 new e2e cases (`pos_unguarded_struct_field_cap16` on MIPS+ARM).
 - Pre-existing B007 lint warning fixed (`_base_key` rename in capacity.py).
+- Merged feature branches cleaned up (docs/prior-art, feat/wide-char-sinks,
+  test/phase1-gaps-1.1-1.3 deleted from remote).
 
-**Test status:** 216 unit, 127 e2e, 1 skip (ARM lower_bound_guard), 0 xfail.
+**Test status:** 221 unit, 127 e2e, 1 skip (ARM lower_bound_guard), 0 xfail.
 
-**Commits:** `feat/struct-field-gap-and-cve-2017-14493` branch.
+**Commits** (merged to master):
 - `7f9047c` feat: struct field gap capacity + CVE-2017-14493 confirmed
 - `252f86b` perf: merge Solver+Optimize into single Optimize call per guard
+- `74ff31e` docs: consolidate session 3 progress and open items into ROADMAP.md
+- `f07108f` feat: Z3 path verification — simultaneous multi-guard feasibility check
+- `ee8b843` fix: Confidence.name display
 
 ### Session 2 — Cross-func capacity, false guard detection, CVE-2017-14491
 

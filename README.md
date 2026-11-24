@@ -29,9 +29,10 @@ binprobe firmware.ko
 
 - **Sink-anchored detection** — starts from write sinks (`memcpy`, `copy_from_user`, `strncpy`, …), not patterns or signatures
 - **Z3-proven overflows** — every finding is backed by a satisfying assignment, not a heuristic
-- **Capacity linking** — ties the destination buffer to its allocation across function boundaries (5-tier: direct, out-param, field-matched, cross-function alloc map, interprocedural caller walk with deref-local resolution)
-- **Unguarded copy detection** — catches missing bounds checks, not just wrong ones; sees through false guards (protocol checks, lower bounds)
-- **CVE-tested** — validated against real CVEs (CVE-2017-14491 dnsmasq heap overflow confirmed)
+- **Capacity linking** — ties the destination buffer to its allocation across function boundaries (7-tier: direct, out-param, field-matched, struct field gap, cross-function alloc map, interprocedural caller walk, stack locals)
+- **Unguarded copy detection** — catches missing bounds checks, not just wrong ones; sees through false guards (protocol checks, lower bounds, unevaluable comparisons)
+- **Path verification** — simultaneous multi-guard Z3 feasibility check eliminates false positives where individual guards look insufficient but collectively constrain the length
+- **CVE-tested** — validated against real CVEs (CVE-2017-14491 dnsmasq heap overflow, CVE-2017-14493 dnsmasq DHCPv6 stack overflow — both confirmed)
 - **SARIF output** — findings drop into code-scanning dashboards and IDEs
 - **Caching** — decompilation results are cached by SHA-256; re-runs are instant
 
