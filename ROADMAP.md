@@ -737,8 +737,12 @@ Carried forward from sessions 2–3. Priority order.
   blocker as mwifiex. 8 CVEs integrated, 5 PASS + 3 skipped.
 - **Phase 4.1 done:** Last 2 missing negatives added (`neg_signed_guard_correct`,
   `neg_sprintf_no_finding`). sprintf stub + declaration. All 8 items covered.
+- **Phase 4.2 done:** Stack local capacity fix for 32-bit targets. MIPS/ARM
+  `resolve_pointer` returns unsigned 32-bit offsets (e.g. `0xFFFFFF78` for
+  `-136`). Added sign-extension via `_sign_extend`/`_ptr_width`. New
+  `pos_stack_overflow_cap128` PASS on MIPS + ARM.
 
-**Test status:** 352 unit, 167 e2e (1 skip ARM lower_bound_guard), 5 CVE PASS +
+**Test status:** 354 unit, 169 e2e (1 skip ARM lower_bound_guard), 5 CVE PASS +
 3 CVE skipped (mwifiex x2 + BleedingTooth, all blocked on 6.6a).
 
 **Commits** (merged to master):
@@ -750,6 +754,8 @@ Carried forward from sessions 2–3. Priority order.
 - `60ca8da` test: CVE-2020-24490 BleedingTooth advertising overflow (xfail)
 - `6b9a1ed` docs: CVE-2020-24490 xfail — inlined memcpy, same as mwifiex
 - `dfcbca3` test: Phase 4.1 done — signed guard + sprintf negatives
+- `82e7ce1` fix: stack local capacity on MIPS/ARM — sign-extend 32-bit offsets
+- `60dcafb` docs: Phase 4.2 done — stack buffer overflow positive confirmed
 
 ### Session 6 — Phase 5.3, sink wrappers, CVE-2020-8597, stack local capacity
 

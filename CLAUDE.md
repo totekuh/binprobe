@@ -400,8 +400,9 @@ against the external `.ko` and confirm the known highs still surface.
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
   crossing it. Current largest is `solver.py` (400 — at limit, next change needs split),
   then `test_pcode_allocs.py` (~390), `test_pcode_alloc_map.py` (~383),
-  `test_pcode_detect.py` (~381), `test_pcode_capacity.py` (~375), `test_cache.py` (~362),
-  `test_solver_edges.py` (~357), `store_extent.py` (~356), `callers.py` (~338). The `cli.py` → `cli/` package split, the `pcode/` →
+  `test_pcode_detect.py` (~381), `test_pcode_capacity.py` (~372), `test_cache.py` (~362),
+  `test_solver_edges.py` (~357), `store_extent.py` (~356), `callers.py` (~338),
+  `capacity.py` (~335). The `cli.py` → `cli/` package split, the `pcode/` →
   `pcode/{ir,analysis,solving}/` subpackage splits, and the `test_solver_multiplier.py`
   split were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).
