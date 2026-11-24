@@ -16,7 +16,7 @@ binprobe scan firmware.ko
 ```
 
 ```
-[*] binprobe v0.2.0
+[*] binprobe v0.3.0
 [*] target: /path/to/firmware.ko
 [*] sha256: a1b2c3...
 [+] cache hit: 342 functions
@@ -32,7 +32,7 @@ binprobe scan firmware.ko
 - **Capacity linking** — ties the destination buffer to its allocation across function boundaries (7-tier: direct, out-param, field-matched, struct field gap, cross-function alloc map, interprocedural caller walk, stack locals)
 - **Unguarded copy detection** — catches missing bounds checks, not just wrong ones; sees through false guards (protocol checks, lower bounds, unevaluable comparisons)
 - **Path verification** — simultaneous multi-guard Z3 feasibility check eliminates false positives where individual guards look insufficient but collectively constrain the length
-- **CVE-tested** — validated against real CVEs (CVE-2017-14491 dnsmasq heap overflow, CVE-2017-14493 dnsmasq DHCPv6 stack overflow, CVE-2026-53921 odhcpd store-extent overflow — all confirmed)
+- **CVE-tested** — validated against 5 real CVEs: CVE-2017-14491 (dnsmasq heap overflow), CVE-2017-14493 (dnsmasq DHCPv6 stack overflow), CVE-2020-8597 (pppd EAP signed guard mismatch), CVE-2026-53921 (odhcpd store-extent overflow), CVE-2015-1863 (wpa_supplicant P2P heap overflow)
 - **SARIF output** — findings drop into code-scanning dashboards and IDEs
 - **Caching** — decompilation results are cached by SHA-256; re-runs are instant
 

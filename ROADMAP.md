@@ -713,6 +713,31 @@ Carried forward from sessions 2–3. Priority order.
 
 ## Session Log
 
+### Session 7 — struct_field_capacity x86-64, CVE-2015-1863, v0.3.0
+
+**Completed:**
+- **struct_field_capacity rewrite:** Replaced PTRADD/PTRSUB-only approach with
+  `resolve_pointer` internally. Now handles INT_ADD (x86-64), CALL return bases,
+  and phi-merged pointers (MULTIEQUAL). Removed dead helpers (`_field_byte_offset`,
+  `_is_param_varnode`, `base_varnode` import). 51 lines (down from 91).
+- **CVE-2015-1863 (wpa_supplicant):** 5th CVE PASS. Unguarded memcpy in
+  `p2p_add_device()` copies attacker SSID IE length (0-255) into heap
+  `dev->oper_ssid[32]`. Capacity 36 via struct field gap 884..920 on CALL
+  return base through phi node. Built with CONFIG_TLS=internal (no OpenSSL dep).
+- **CI fix:** Added `GITHUB_TOKEN` auth to Ghidra release API call (was hitting
+  60 req/hr unauthenticated rate limit).
+- **Version bump:** 0.2.0 → 0.3.0. First GitHub release created.
+
+**Test status:** 352 unit, 163 e2e (1 skip ARM lower_bound_guard), 5 CVE PASS +
+2 CVE skipped (mwifiex, blocked on 6.6a).
+
+**Commits** (merged to master, pushed):
+- `51e036f` feat: extend struct_field_capacity for x86-64 patterns
+- `8d8606c` test: CVE-2015-1863 wpa_supplicant P2P SSID heap overflow ground truth
+- `10ee327` docs: update CLAUDE.md + ROADMAP.md for CVE-2015-1863
+- `12a9362` chore: bump version to 0.3.0
+- `6fb3110` fix: use GITHUB_TOKEN for Ghidra release API in CI
+
 ### Session 6 — Phase 5.3, sink wrappers, CVE-2020-8597, stack local capacity
 
 **Completed:**
