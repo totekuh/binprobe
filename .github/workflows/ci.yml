@@ -45,7 +45,8 @@ jobs:
 
       - name: Install Ghidra
         run: |
-          GHIDRA_URL=$(curl -sL https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/latest \
+          GHIDRA_URL=$(curl -sL -H "Authorization: token ${{ github.token }}" \
+            https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/latest \
             | python3 -c "import sys,json; r=json.load(sys.stdin); print(r['assets'][0]['browser_download_url'])")
           echo "Downloading $GHIDRA_URL"
           curl -fSL "$GHIDRA_URL" -o /tmp/ghidra.zip
