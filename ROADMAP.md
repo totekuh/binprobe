@@ -675,22 +675,39 @@ Carried forward from sessions 2–3. Priority order.
 
 ## Session Log
 
-### Session 5 — Phase 3 solver edge cases
+### Session 5 — Phase 3, Phase 4 partial, Phase 6.6, mwifiex CVEs
 
 **Completed:**
-- All 5 Phase 3 categories: 14 tests in `tests/unit/solving/test_solver_edges.py`.
-  64-bit bitvectors, nested compound guards (OR-in-AND, AND-in-OR, NEGATE-OR-in-AND),
-  multiple compares same branch (via full SolverGuardChecker pipeline with BOOL_OR),
-  bound arithmetic (INT_MULT, INT_LEFT, INT_SUB), signed exact-fit boundary.
-  All confirmed existing solver behavior is correct — no production code changes.
+- **Phase 3 (solver edge cases):** All 5 categories, 14 tests in
+  `test_solver_edges.py`. 64-bit bitvectors, nested compound guards, multiple
+  compares, bound arithmetic, signed exact-fit. No production code changes — all
+  confirmed existing behavior is correct.
+- **Phase 4.1 + 4.3 (e2e coverage):** 4 new positives (memset-only, strlcpy,
+  strlcat, pread64), 6 new negatives (compound AND, copy_to_user, devm_kcalloc,
+  strscpy, strlcpy, strcpy NUL-terminated). 5 new stubs in sink.h/stubs.c.
+  Dropped `neg_signed_compound_exact` (compiler splits `&&` despite O0, signed
+  wrap fires per-branch) and `pos_stack_overflow_cap128` (stack capacity recovery
+  produces zero candidates — needs investigation).
+- **Phase 6.6 (store-extent checker V1):** New detection pass in
+  `pcode/solving/store_extent.py` (342 lines). Finds overflows where constant-sized
+  writes through a param exceed the guard guarantee. Z3 `Optimize.minimize` on
+  guard condition. CVE-2026-53921 flipped from xfail to PASS (guard guarantees 16,
+  writes reach 29, gap 13). New SARIF rule `store-extent-overflow` (CWE-787).
+  16 unit tests.
+- **CVE-2020-12653 + CVE-2020-12654 (mwifiex):** Built mwifiex.ko from Linux v5.5
+  in Docker. Both xfail: gcc x86-64 inlines memcpy — zero CALL ops in pcode.
+  Store-extent V1 handles param dests but not struct-field dests. 7 other findings
+  confirmed in the same module. New roadmap item 6.6a for struct-field destinations.
 
-**Test status:** 235 unit, 127 e2e, 1 skip (ARM lower_bound_guard), 1 xfail
-(CVE-2026-53921).
+**Test status:** 251 unit, 148 e2e, 1 skip (ARM lower_bound_guard), 2 xfail
+(CVE-2020-12653, CVE-2020-12654).
 
-**Files changed:**
-- `tests/unit/solving/test_solver_edges.py` — new (357 lines, 14 tests)
-- `CLAUDE.md` — test listing updated
-- `ROADMAP.md` — Phase 3 marked DONE, session 5 log
+**Commits** (merged to master, pushed):
+- `cf0e837` test: Phase 3 solver edge cases — 14 tests
+- `f1a8cf2` docs: CLAUDE.md, ROADMAP.md for Phase 3
+- `3452491` test: Phase 4 e2e coverage — 4 pos, 6 neg, 5 stubs
+- `3b502fa` feat: store-extent checker — CVE-2026-53921 PASS
+- `84d6f71` test: CVE-2020-12653 + CVE-2020-12654 xfail fixtures
 
 ### Session 4 — CVE-2026-53921 attempt, store-extent checker design, CVE triage
 

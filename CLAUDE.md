@@ -53,8 +53,9 @@ Sequence lives in `cli/scan.py:run_scan()`:
 CLI candidate filters `--confidence {high,medium,low}` / `--min-gap N` / `--function REGEX`
 run between detect and verify (shrinking both the written file and the Z3 workload);
 `sarif.py:to_sarif` renders the `verify_all` result as SARIF 2.1.0 (confirmed candidates →
-`error` results). Two rule IDs: `guard-capacity-mismatch` (wrong-bound, CWE-787) and
-`unguarded-copy` (no bounds check, CWE-120), routed by `z3.model`. CWE taxonomy included.
+`error` results). Three rule IDs: `guard-capacity-mismatch` (wrong-bound, CWE-787),
+`unguarded-copy` (no bounds check, CWE-120), and `store-extent-overflow` (constant-length
+writes exceed guard guarantee, CWE-787), routed by `z3.model`. CWE taxonomy included.
 
 **Subcommands** beyond `scan`: `binprobe cache list|clear|info` (inspect/manage the
 decompilation cache) and `binprobe results list|show|clear` (inspect/manage cached scan
@@ -134,6 +135,12 @@ orchestrator:
   when branches touch the length but `ctx.solver_found_upper_bound` is False (the solver
   proved none provide an upper bound — false guards like protocol checks or lower bounds).
   Returns `z3_status == "not_applicable"` with a trivial witness (`capacity + 1`).
+- `store_extent.py` — `check_store_extent(func)`: function-level detection pass for
+  constant-length write overflows. Finds all STORE ops and constant-length copy CALLs
+  through function parameters, computes max write extent, checks dominating guards on
+  sibling size parameters via Z3 `Optimize.minimize`. Returns candidate dicts with
+  `guard_type == "store_extent"`. Self-contained (builds own Dominators, branches,
+  compare ops). V1 handles param-based destinations only (not struct-field pointers).
 - `path_verify.py` — `verify_path(func, sink, capacity, width_bits)`: post-detection
   feasibility check. Encodes ALL dominating branch conditions between function entry and
   the sink as a single Z3 `Optimize` query with symbolic bounds (variable guard operands
@@ -152,6 +159,8 @@ orchestrator:
   `backward_slice` are each computed once per function; the per-sink loop only re-tests
   dominance and runs the checkers. After a checker fires, `verify_path` runs a
   simultaneous multi-guard Z3 check; UNSAT candidates (false positives) are dropped.
+- After the per-sink loop, `check_store_extent(func)` runs a function-level pass detecting
+  constant-length write overflows (see `pcode/solving/store_extent.py`).
 
 **Top-level modules (`src/binprobe/`)**
 
@@ -315,6 +324,7 @@ make help           # list available targets
   `solving/test_solver_edges.py` (64-bit bitvectors, nested compound guards,
   multiple compares, bound arithmetic, signed exact-fit),
   `solving/test_solver_multiplier.py` (product sink length_multiplier),
+  `solving/test_store_extent.py` (store-extent overflow detection),
   `solving/test_unguarded.py` (unguarded-copy detection),
   `solving/test_path_verify.py` (Z3 path feasibility verification),
   `verifier/test_verifier.py` (including unguarded-copy witness format). The shared builders (`vn`/`const`/`op`/`blk`/`mkfunc`/
@@ -344,8 +354,10 @@ make help           # list available targets
 - **CVE ground truth** (`tests/e2e/cve/`) — precompiled real-world binaries with `cve.toml`
   metadata. `test_cve.py` calls `run_scan()` and checks results against expected findings.
   CVE-2017-14491 (dnsmasq `add_resource_record` heap overflow) PASS,
-  CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) PASS (struct field gap
-  capacity 16 + solver no-bound-const / sub-capacity false guard fix).
+  CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) PASS,
+  CVE-2026-53921 (odhcpd `build_ia` store-extent overflow) PASS,
+  CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) xfail (inlined memcpy),
+  CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) xfail (inlined memcpy).
   Runs under `make e2e` with `BINPROBE_CVE=1`.
 
 The real driver is checked only **manually, outside the suite**: run the installed CLI
