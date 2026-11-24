@@ -98,7 +98,10 @@ orchestrator:
   `SKIP_ALLOCATORS` excludes page-order allocators. `xmalloc` tracked (`{"size": 0}`).
 - `capacity.py` — `recover_capacity(func, sink, allocs=None)` links a buffer to its
   allocation (direct / out-param via INDIRECT / field-matched / cross-func field via
-  alloc_map / caller-param walk / struct field gap; see below) and the stack fallback.
+  alloc_map / caller-param walk / struct field gap; see below) and the stack local/extent
+  fallback. `_is_stack_dest` recognizes both `storage.kind == "stack"` and RSP/ESP register
+  bases. `_stack_local_capacity` matches the exact local by pointer offset (medium
+  confidence); `_stack_capacity` returns the largest local (low confidence).
 - `struct_fields.py` — `struct_field_capacity(func, dest_vn)` infers capacity from the
   byte gap between consecutive PTRADD offsets on the same base pointer parameter.
   Returns `(gap, detail)` or `(None, None)`. Used by capacity tier 2b.
@@ -253,9 +256,14 @@ orchestrator:
      (1547 buffer − 12 byte write offset) through 3 call frames.
   When several equally-linked allocations disagree on size, the largest is taken at *low*
   confidence (never arbitrarily picked). Otherwise it falls back to the single / smallest
-  constant allocation (low) or a stack extent — and the stack extent applies ONLY when the
-  dest is based on a stack slot (`storage.kind == "stack"`), so a param/global/heap dest with
-  an unrelated scratch local can't borrow that local's size.
+  constant allocation (low) or a stack local — and the stack path applies ONLY when the
+  dest is based on a stack slot (`storage.kind == "stack"` OR an RSP/ESP register base),
+  so a param/global/heap dest with an unrelated scratch local can't borrow that local's
+  size. Stack recovery has two tiers: (4a) `_stack_local_capacity` matches
+  `resolve_pointer` offset against `abs(local.stack_offset)` to find the exact local and
+  returns its size at medium confidence; (4b) `_stack_capacity` returns the largest local
+  as a low-confidence fallback. This is how CVE-2020-8597 recovers capacity 256 for
+  `rhostname[256]` in `eap_request` / `eap_response`.
 - **Allocation size is argument-aware** (`pcode/analysis/allocs.py:ALLOC_SPECS`). Known
   public allocators are read only at their size (or count*size) argument;
   `__kmalloc(size, flags)` reads arg0, so a GFP-flags constant is never mistaken for the
@@ -328,6 +336,7 @@ make help           # list available targets
   resolve_pointer edge paths + backward_slice phi + shared_varnodes),
   `pcode/test_pcode_allocs.py` (alloc sizing + sink specs),
   `pcode/test_pcode_capacity.py` (capacity linking + _stack_capacity array/edge paths),
+  `pcode/test_pcode_stack_local.py` (RSP/ESP stack local capacity + _is_stack_dest),
   `pcode/test_pcode_struct_fields.py` (struct field gap capacity),
   `pcode/test_pcode_alloc_map.py` (alloc map loading/cross-func/caller walk),
   `pcode/test_pcode_detect.py` (guard/polarity/parallel/checker ordering/dedup),
@@ -369,6 +378,7 @@ make help           # list available targets
   CVE-2017-14491 (dnsmasq `add_resource_record` heap overflow) PASS,
   CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) PASS,
   CVE-2026-53921 (odhcpd `build_ia` store-extent overflow) PASS,
+  CVE-2020-8597 (pppd `eap_request` unguarded + `eap_response` signed guard mismatch) PASS,
   CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) xfail (inlined memcpy),
   CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) xfail (inlined memcpy).
   Runs under `make e2e` with `BINPROBE_CVE=1`.
@@ -381,9 +391,9 @@ against the external `.ko` and confirm the known highs still surface.
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
   crossing it. Current largest is `solver.py` (400 — at limit, next change needs split),
   then `test_pcode_alloc_map.py` (~383), `test_pcode_detect.py` (~381),
-  `test_pcode_allocs.py` (~378), `test_pcode_capacity.py` (~372), `test_cache.py` (~362),
+  `test_pcode_allocs.py` (~378), `test_pcode_capacity.py` (~375), `test_cache.py` (~362),
   `test_solver_edges.py` (~357), `store_extent.py` (~356), `callers.py` (~338),
-  `test_pcode_model.py` (~326). The `cli.py` → `cli/` package split, the `pcode/` →
+  `test_pcode_model.py` (~326), `capacity.py` (~312). The `cli.py` → `cli/` package split, the `pcode/` →
   `pcode/{ir,analysis,solving}/` subpackage splits, and the `test_solver_multiplier.py`
   split were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).
