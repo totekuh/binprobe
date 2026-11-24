@@ -30,6 +30,7 @@ lint:
 # `test` target does not run this.
 e2e:
 	mkdir -p .cache/binprobe
+	find .cache/binprobe -name '*.lock' -delete 2>/dev/null || true
 	UID=$$(id -u) GID=$$(id -g) docker compose -f tests/docker-compose.e2e.yml build
 	UID=$$(id -u) GID=$$(id -g) docker compose -f tests/docker-compose.e2e.yml run --rm e2e
 
