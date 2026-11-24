@@ -264,24 +264,45 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Needs `SINK_DEST` awareness: the read source, not the destination
 - Effort: ~1 day
 
-### 6.6 Forward indexing analysis
+### 6.6 Store-extent checker (parameter-bounded buffer writes)
+- Detect overflows where the compiler inlines small memcpy into direct STOREs
+- Pattern: function takes `(buf, buflen, ...)`, guard checks `buflen < N`, but STOREs
+  write through `buf + offset` up to extent > N. No copy sink to anchor on.
+- **Approach:** `StoreExtentChecker` in `pcode/solving/`:
+  1. Find all STORE ops where dest traces to a function parameter
+  2. Compute max write extent: `max(offset + store_size)` across all STOREs to that base
+  3. Find dominating guards on a sibling size parameter (heuristic: adjacent param,
+     integer type, guard references it, stores go through the pointer)
+  4. Z3 prove: guard passes AND extent > buflen
+- **Motivated by:** CVE-2026-53921 (odhcpd `build_ia`) — gcc `-Os` inlines the 6-byte
+  `memcpy(&o_status, ...)` into direct stores. Guard checks `buflen < 0x10` (16) but
+  writes reach offset 0x16 (22). The `-O0` build preserves the memcpy call and is caught
+  by the existing engine; production `-Os` builds are not.
+- Also catches other protocol serializers (DHCPv6, DNS, TLV builders) where gcc inlines
+  small struct copies at any optimization level above `-O0`.
+- **Hard parts:** pairing `buf` ↔ `buflen` without type info (heuristic); accumulated
+  offsets across conditional branches; path verification for conditional writes.
+- Effort: ~2-3 days
+
+### 6.7 General forward indexing analysis
 - BinAbsInspector checks every LOAD/STORE in function; we only check named copy sinks
-- Misses `buf[i] = x` indexing overflows
+- Misses `buf[i] = x` indexing overflows with variable index
 - Would require forward analysis pass — significant architecture shift
+- 6.6 (store-extent) covers the constant-offset subset; this covers variable-index
 - Effort: ~1 week
 
-### 6.7 Loop sinks
+### 6.8 Loop sinks
 - `STORE` under CFG back-edge. `loop_header` and `back_edges` already in pcode schema
 - BOIL paper argues that treating library calls as sinks misses loop-based copies
 - Needs confirmed positive case first. Most copy loops have variable bounds (nothing to flag)
 - Effort: ~1 week
 
-### 6.8 CWE-78 checker (command injection)
+### 6.9 CWE-78 checker (command injection)
 - cwe_checker does this with backward taint; our sink-anchored + Z3 approach could prove
   unsanitized flow to `system()`, `popen()`, `execve()` etc.
 - Effort: ~3 days
 
-### 6.9 CVE ground truth testing — IN PROGRESS
+### 6.10 CVE ground truth testing — IN PROGRESS
 - Nobody in the field tests against known CVEs — first to do it systematically
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
@@ -296,9 +317,12 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 
 **Candidate CVEs (10 total, source-verified against upstream patches).**
 
-Expected outcomes: 8 should be caught (all unguarded + wrong-bound), 2 expected miss
-(integer overflow, arithmetic error — motivate new features). Golden case: CVE-2026-53921
-(odhcpd) — CVSS 9.8, textbook wrong-bound guard, exact shape binprobe's Z3 solver proves.
+Expected outcomes: 6 should be caught (unguarded variable-length copies), 4 expected miss
+(CVE-2026-53921: constant-length copy past guarded region, needs store-extent checker 6.6;
+CVE-2022-37434: unsigned underflow in length ternary, multi-call state machine;
+CVE-2022-25315: integer overflow in size calc; CVE-2023-0179: arithmetic sign error).
+Next quick wins: CVE-2020-12653 + CVE-2020-12654 (mwifiex, one build, two unguarded
+memcpy), CVE-2015-1863 (wpa_supplicant, unguarded os_memcpy).
 
 Build approach: checkout vulnerable version, compile module/binary, decomp with Ghidra,
 cache pcode, pin expected findings. Detection runs without Ghidra on cached pcode.
@@ -453,11 +477,13 @@ Not every-commit — release gate / weekly.
   `git checkout d329a154~1`, `cmake -B build && cmake --build build`.
   Needs `libubox` and `uci` dev headers (from OpenWrt package feeds or buildable standalone
   from `github.com/openwrt/libubox` and `github.com/openwrt/uci`).
-- **Detection:** wrong-bound guard — textbook binprobe case. Z3 encodes the compare
-  (`buflen < ia_len`), asserts the branch edge where the sink runs, and proves a length
-  exists that passes the guard AND exceeds capacity. The 3-line fix is unambiguous.
-  Companion CVE-2026-53922 (size_t underflow in `dhcpv6_ia_handle_IAs`, same commit) is
-  worth a second case from the same binary.
+- **Detection:** wrong-bound guard, but gcc `-Os`/`-O1` inlines the 6-byte `o_status`
+  memcpy into direct stores — no copy sink to anchor on. At `-O0` the memcpy call is
+  preserved and the existing engine catches it. Test fixture uses `-O0`; production
+  detection of this pattern requires Phase 6.6 (store-extent checker). Guard is
+  `buflen < 0x10` (16), writes reach 0x16 (22), gap 6 bytes. Companion CVE-2026-53922
+  (size_t underflow in `dhcpv6_ia_handle_IAs`, same commit) is worth a second case
+  from the same binary.
 - **Source:** <https://github.com/openwrt/odhcpd/commit/d329a15413387027453644cd363dca06ade28328>
 
 #### CVE-7: CVE-2015-1863 — wpa_supplicant P2P SSID heap overflow (unguarded)
@@ -494,17 +520,23 @@ Not every-commit — release gate / weekly.
   <https://w1.fi/security/2015-1/>,
   upstream commit `9ed4eee345f8`
 
-#### CVE-8: CVE-2022-37434 — zlib inflate extra-field overflow (wrong bound)
+#### CVE-8: CVE-2022-37434 — zlib inflate extra-field overflow (expect miss)
 
 - **File:** `inflate.c`
 - **Sink:** `zmemcpy` (macro for `memcpy`) in inflate extra-field handling.
-- **Bug:** wrong bounds check on extra-field length vs remaining buffer space.
-- **Fix:** zlib 1.2.13.
+- **Bug:** NOT a simple wrong-bound. The zmemcpy length is a ternary
+  `len + copy > extra_max ? extra_max - len : copy`. When `len >= extra_max` (after
+  multiple `inflate()` calls), `extra_max - len` underflows unsigned to ~4GB. Fix adds
+  `len < extra_max` guard before the zmemcpy (commit `eff308af425b`).
+- **Why it's hard:** (1) length is an unsigned underflow in a ternary, not a missing/wrong
+  bound constant; (2) capacity (`extra_max`) set by caller via `inflateGetHeader()` in a
+  prior API call — multi-call state machine, not in-function; (3) overflow only on Nth
+  `inflate()` call when cumulative bytes exceed buffer.
+- **Fix:** zlib 1.2.13 (commit `eff308af425b67093bab25f80f1ae950166bece1`).
 - **Build:** `git clone https://github.com/madler/zlib.git && git checkout v1.2.12 &&
   ./configure && make`. Tiny library, compiles in seconds.
-- **Detection:** wrong-bound guard. Guard-vs-capacity mismatch on `memcpy`.
-- **Note:** scout could not fetch full patch diff (HTTP 503). Verify exact sink line from
-  `git diff v1.2.12..v1.2.13 -- inflate.c` before writing fixture.
+- **Detection:** reclassified as expected miss. Needs integer underflow-in-length detection
+  or CWE-190 checker (Phase 6.1). Not a quick win.
 
 #### CVE-9: CVE-2022-25315 — libexpat integer overflow (stress test, expect miss)
 
@@ -541,7 +573,7 @@ Not every-commit — release gate / weekly.
   integer-underflow-in-length detection.
 - **Source:** <https://github.com/torvalds/linux/commit/696e1a48b1a1b01edad542a1ef293665864a4dd0>
 
-### 6.10 Multi-binary linking
+### 6.11 Multi-binary linking
 - Karonte's border-binary concept: identify binaries that parse external input via string
   cross-refs + DBSCAN clustering, link parent/child binaries through shared data keys
   (env vars, files, sockets, IPC)
@@ -577,10 +609,16 @@ Not every-commit — release gate / weekly.
 
 Carried forward from sessions 2–3. Priority order.
 
-### O-1 odhcpd CVE-2026-53921 (golden case)
-- Wrong-bound guard, same-func alloc, CVSS 9.8. Should work with current engine.
-- Build odhcpd, decomp, add to CVE suite. Next CVE to attempt.
-- See CVE-6 above for build instructions.
+### O-1 odhcpd CVE-2026-53921 (golden case) — BLOCKED on Phase 6.6
+- Wrong-bound guard, CVSS 9.8, but the vulnerable memcpy has **constant length** (6
+  bytes) at a fixed offset past the guarded region. Guard checks `buflen < 0x10` (16)
+  but writes reach 0x16 (22). Current engine requires variable-length copy sinks.
+- gcc inlines the 6-byte memcpy even at `-O0` (builtin); `-fno-builtin` preserves the
+  call, but the constant-length pattern still doesn't match the solver's framing.
+- **Status:** binary built (`-O0 -fno-builtin`), decomp cached, test fixture added as
+  xfail. Unblocked by Phase 6.6 (store-extent checker).
+- Bonus: 4 other findings in odhcpd (`handle_client_request` wrong-bound gap 128 bytes,
+  `config_parse_interface` unguarded, `send_reconf` unguarded).
 
 ### O-2 Cross-func field offset 0
 - Tier 2c (alloc_map) skips offset 0 entirely (`capacity.py:226`). Offset 0 is the
@@ -619,6 +657,35 @@ Carried forward from sessions 2–3. Priority order.
 ---
 
 ## Session Log
+
+### Session 4 — CVE-2026-53921 attempt, store-extent checker design, CVE triage
+
+**Completed:**
+- CVE-2026-53921 (odhcpd `build_ia`) investigated end-to-end. Binary built in Docker
+  (Dockerfile: libubox + uci + libnl-tiny + odhcpd at vulnerable commit). Discovered
+  that the bug is a constant-length memcpy (6 bytes) at fixed offset past the guarded
+  region — not a variable-length copy. gcc inlines even at -O0 (builtin); -fno-builtin
+  preserves the call but the constant-length pattern still doesn't match the solver.
+  Test fixture added as xfail.
+- Designed Phase 6.6 store-extent checker: detect overflows where STOREs through a
+  parameter exceed what a sibling size-parameter guard allows. Motivated by this CVE
+  plus protocol serializers generally.
+- CVE-2022-37434 (zlib) reclassified from "wrong bound" to expected miss after reviewing
+  the actual patch. Bug is unsigned underflow in a length ternary across multiple
+  `inflate()` calls, not a simple guard mismatch.
+- Rescanned mt_wifi.ko (new binary at ~/40ccc/), reviewed 108 confirmed candidates.
+  Categorized by attack surface (OTA WiFi, ioctl, crypto internals).
+- Triage of remaining CVE candidates: mwifiex pair (CVE-2020-12653 + 12654) and
+  wpa_supplicant (CVE-2015-1863) identified as next quick wins.
+
+**Test status:** 221 unit, 127 e2e, 1 skip (ARM lower_bound_guard), 1 xfail
+(CVE-2026-53921).
+
+**Files changed:**
+- `tests/e2e/cve/CVE-2026-53921/` — binary + cve.toml (xfail)
+- `tests/e2e/test_cve.py` — xfail reason passthrough
+- `ROADMAP.md` — Phase 6.6 store-extent checker, CVE-8 reclassified, O-1 blocked,
+  session 4 log
 
 ### Session 3 — Struct field gap, CVE-2017-14493, solver optimization
 

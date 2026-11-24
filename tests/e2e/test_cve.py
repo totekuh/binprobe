@@ -123,7 +123,8 @@ def test_cve_finding(cve_pipelines, cve_id, expect):
 
     if outcome == "xfail":
         if fn not in pipeline["confirmed"]:
-            pytest.xfail(f"{cve_id}:{fn} not detected (expected miss)")
+            reason = expect.get("reason", "expected miss")
+            pytest.xfail(f"{cve_id}:{fn} not detected ({reason})")
         return
 
     assert fn in pipeline["confirmed"], f"{cve_id}:{fn} expected confirmed overflow but not found"

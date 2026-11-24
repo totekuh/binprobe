@@ -40,6 +40,10 @@ tests/e2e/build/
 # Manual, untracked driver acceptance check (operates on the external driver)
 check-driver.sh
 
+# Decomp lock files
+*.decomp.lock
+.odhcpd_decomp.lock
+
 # OS
 .DS_Store
 Thumbs.db
