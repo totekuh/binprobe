@@ -131,6 +131,11 @@ char *strcpy(char *dst, const char *src)
     return r;
 }
 
+int sprintf(char *dst, const char *fmt, ...)
+{
+    return 0;
+}
+
 void alloc_buf(void **out, unsigned long size)
 {
     *out = bump(size);

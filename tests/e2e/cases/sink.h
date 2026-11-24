@@ -42,6 +42,7 @@ char *strlcat(char *dst, const char *src, size_t n);
 
 /* NUL-terminated sinks (no length arg — skipped by find_sinks) */
 char *strcpy(char *dst, const char *src);
+int sprintf(char *dst, const char *fmt, ...);
 
 /* I/O sinks: write into caller buffer */
 long read(int fd, void *buf, size_t count);

@@ -161,14 +161,14 @@ No production code changes — all tests confirmed existing behavior is correct.
 
 False-positive resistance and missing positive patterns.
 
-### 4.1 Missing e2e negatives
-- Correct signed guard (`neg_signed_guard_*`)
-- Correct compound AND guard (both conditions correctly bound)
-- Correct `copy_to_user` (reversed-dest sink)
-- `devm_kcalloc` exact fit
-- `strscpy`/`strlcpy` with correct guard
-- NUL-terminated sinks explicit negative (strcpy, sprintf not flagged)
-- **Files:** `tests/e2e/cases/negatives/negatives.c`
+### 4.1 Missing e2e negatives — DONE
+- [x] Correct signed guard (`neg_signed_guard_correct`)
+- [x] Correct compound AND guard (`neg_compound_and_both_bound`, session 5)
+- [x] Correct `copy_to_user` (`neg_copy_to_user_ok`, session 5)
+- [x] `devm_kcalloc` exact fit (`neg_devm_kcalloc_exact`, session 5)
+- [x] `strscpy`/`strlcpy` with correct guard (`neg_strscpy_exact`, `neg_strlcpy_ok`, session 5)
+- [x] NUL-terminated sinks (`neg_strcpy_no_finding`, `neg_sprintf_no_finding`)
+- **Files:** `tests/e2e/cases/negatives/negatives.c`, `sink.h`, `stubs.c`
 
 ### 4.2 Stack buffer overflow positive
 - [x] Struct field gap capacity: `struct_field_capacity` infers field size from PTRADD offset

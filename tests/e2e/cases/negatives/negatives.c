@@ -233,3 +233,22 @@ long neg_strcpy_no_finding(char *src)
     strcpy(p, src);
     return 0;
 }
+
+/* Correct signed guard: signed int n with tight upper bound matching capacity.
+ * Must NOT fire — guard is correct even though the type is signed. */
+long neg_signed_guard_correct(int n)
+{
+    char *buf = (char *)malloc(64);
+    if (n > 0 && n <= 64)
+        memcpy(buf, buf, n);
+    return 0;
+}
+
+/* NUL-terminated sink: sprintf has no length argument, so find_sinks skips it.
+ * Same as strcpy — no candidate should be emitted. */
+long neg_sprintf_no_finding(char *src)
+{
+    char *p = malloc(64);
+    sprintf(p, "%s", src);
+    return 0;
+}
