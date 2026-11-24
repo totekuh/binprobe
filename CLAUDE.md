@@ -388,7 +388,8 @@ make help           # list available targets
   CVE-2020-8597 (pppd `eap_request` unguarded + `eap_response` signed guard mismatch) PASS,
   CVE-2015-1863 (wpa_supplicant `p2p_add_device` unguarded memcpy into heap struct field) PASS,
   CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (inlined memcpy, needs 6.6a),
-  CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) skipped (inlined memcpy, needs 6.6a).
+  CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) skipped (inlined memcpy, needs 6.6a),
+  CVE-2020-24490 (BleedingTooth `process_adv_report`) skipped (inlined memcpy, needs 6.6a).
   Runs under `make e2e` with `BINPROBE_CVE=1`.
 
 The real driver is checked only **manually, outside the suite**: run the installed CLI

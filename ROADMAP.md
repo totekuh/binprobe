@@ -331,7 +331,7 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 7 CVEs integrated, 5 PASS + 2 skipped. Runs under `make e2e`.
+- **Status:** 8 CVEs integrated, 5 PASS + 3 skipped. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
@@ -347,6 +347,9 @@ Each is 1+ day effort. Ordered by value/effort ratio.
   - CVE-2020-12653 **skipped** — gcc x86-64 inlines memcpy, store-extent V1 handles param
     dests only (needs struct-field dest support, 6.6a). Scan skipped to save ~15s.
   - CVE-2020-12654 **skipped** — same blocker. Re-enable when 6.6a ships.
+  - CVE-2020-24490 **skipped** — BleedingTooth. gcc x86-64 inlines memcpy,
+    `store_pending_adv_report` inlined into `process_adv_report`. Same blocker
+    as mwifiex: needs 6.6a for struct-field destinations.
 - Effort: ~1 day infrastructure (done) + ongoing per-CVE work
 
 **Candidate CVEs (10 total, source-verified against upstream patches).**
@@ -354,7 +357,8 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 Expected outcomes: 3 expected miss (CVE-2022-37434: unsigned underflow in length
 ternary, multi-call state machine; CVE-2022-25315: integer overflow in size calc;
 CVE-2023-0179: arithmetic sign error).
-Next candidate: CVE-2020-24490 (BleedingTooth, unguarded advertising data copy).
+All remaining userspace candidates exhausted. Next PASS requires either 6.6a
+(unblocks 3 kernel .ko skips) or new userspace CVE candidates.
 
 Build approach: checkout vulnerable version, compile module/binary, decomp with Ghidra,
 cache pcode, pin expected findings. Detection runs without Ghidra on cached pcode.
@@ -417,9 +421,9 @@ Not every-commit — release gate / weekly.
   2020-07 fix. Stable backports exist including 4.4.
 - **Build:** `CONFIG_BT=m`, then `make M=net/bluetooth modules`.
   Checkout: `git checkout a2ec905d1e16^`.
-- **Detection:** unguarded copy. Caveat: length reaches sink as function argument (tests
-  whether engine handles parameter-sourced lengths). Capacity recovery for `last_adv_data`
-  field-sized buffer is uncertain.
+- **Detection:** skipped (scan not run). gcc x86-64 inlines memcpy — zero CALL ops.
+  `store_pending_adv_report` inlined into `process_adv_report`. Same blocker as
+  mwifiex: needs store-extent V2 (6.6a) for struct-field destinations.
 - **Sources:**
   <https://github.com/torvalds/linux/commit/a2ec905d1e160a33b2e210e45ad30445ef26ce0e>,
   <https://google.github.io/security-research/pocs/linux/bleedingtooth/writeup.html>
