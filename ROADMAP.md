@@ -731,16 +731,24 @@ Carried forward from sessions 2–3. Priority order.
 - **CI fix:** Added `GITHUB_TOKEN` auth to Ghidra release API call (was hitting
   60 req/hr unauthenticated rate limit).
 - **Version bump:** 0.2.0 → 0.3.0. First GitHub release created.
+- **CVE-2020-24490 (BleedingTooth):** xfail — gcc x86-64 inlines memcpy,
+  `store_pending_adv_report` inlined into `process_adv_report`. Same .ko
+  blocker as mwifiex. 8 CVEs integrated, 5 PASS + 3 skipped.
+- **Phase 4.1 done:** Last 2 missing negatives added (`neg_signed_guard_correct`,
+  `neg_sprintf_no_finding`). sprintf stub + declaration. All 8 items covered.
 
-**Test status:** 352 unit, 163 e2e (1 skip ARM lower_bound_guard), 5 CVE PASS +
-2 CVE skipped (mwifiex, blocked on 6.6a).
+**Test status:** 352 unit, 167 e2e (1 skip ARM lower_bound_guard), 5 CVE PASS +
+3 CVE skipped (mwifiex x2 + BleedingTooth, all blocked on 6.6a).
 
-**Commits** (merged to master, pushed):
+**Commits** (merged to master):
 - `51e036f` feat: extend struct_field_capacity for x86-64 patterns
 - `8d8606c` test: CVE-2015-1863 wpa_supplicant P2P SSID heap overflow ground truth
 - `10ee327` docs: update CLAUDE.md + ROADMAP.md for CVE-2015-1863
 - `12a9362` chore: bump version to 0.3.0
 - `6fb3110` fix: use GITHUB_TOKEN for Ghidra release API in CI
+- `60ca8da` test: CVE-2020-24490 BleedingTooth advertising overflow (xfail)
+- `6b9a1ed` docs: CVE-2020-24490 xfail — inlined memcpy, same as mwifiex
+- `dfcbca3` test: Phase 4.1 done — signed guard + sprintf negatives
 
 ### Session 6 — Phase 5.3, sink wrappers, CVE-2020-8597, stack local capacity
 
