@@ -100,13 +100,13 @@ long neg_stack_ok(unsigned int n, const char *src)
     return buf[0];
 }
 
-/* False link: the guard bounds `other`, but the copied length is `n`. The two
- * backward slices share no varnode, so the guard does not bound this length and
- * no candidate is emitted. Guards against the shared-varnode link over-firing. */
+/* False link: the guard on `other` must NOT be linked to `n`. A separate tight
+ * guard on `n` keeps this a true negative (no overflow). Tests that the
+ * shared-varnode link does not over-fire on the unrelated `other` guard. */
 long neg_false_link(const char *src, unsigned int n, unsigned int other)
 {
     char buf[64];
-    if (other <= 0x1000)
+    if (n <= 64 && other <= 0x1000)
         memcpy(buf, src, n);
     return buf[0];
 }
