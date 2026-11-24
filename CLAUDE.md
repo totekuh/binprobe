@@ -89,12 +89,13 @@ orchestrator:
   buffer is its kernel source, not the user destination; also includes I/O sinks: `recv`,
   `read`, `write`, `send`, `sendto`, `pread`, `pread64`, `recvfrom`). Wide-char sinks
   (`wmemcpy`, `wmemmove`, `wmemset`, `wcsncpy`, `wcsncat`) and NUL-terminated variants
-  (`wcscpy`, `wcscat`) are also tracked.
+  (`wcscpy`, `wcscat`, `gets`, `realpath`, `getwd`) are also tracked. `gets_s` has
+  length at arg 1; `SINK_DEST["realpath"] = 1`.
 - `pointers.py` — `resolve_pointer(vn)` → `(base_key, offset)` folding add/sub offsets;
   `dest_fields(dest_vn)` → the set of struct fields a destination buffer may be loaded from.
 - `allocs.py` — allocator discovery + constant sizing only (`"alloc" in name` +
   `KNOWN_ALLOCATORS`, `ALLOC_SPECS`); `find_allocations` records `unknown`/`var_arg_vns`.
-  `SKIP_ALLOCATORS` excludes page-order allocators.
+  `SKIP_ALLOCATORS` excludes page-order allocators. `xmalloc` tracked (`{"size": 0}`).
 - `capacity.py` — `recover_capacity(func, sink, allocs=None)` links a buffer to its
   allocation (direct / out-param via INDIRECT / field-matched / cross-func field via
   alloc_map / caller-param walk / struct field gap; see below) and the stack fallback.
@@ -162,6 +163,10 @@ orchestrator:
   simultaneous multi-guard Z3 check; UNSAT candidates (false positives) are dropped.
 - After the per-sink loop, `check_store_extent(func)` runs a function-level pass detecting
   constant-length write overflows (see `pcode/solving/store_extent.py`).
+- `_detect_file` is the per-file isolation boundary. Catches known errors
+  (`ValueError, KeyError, OSError, SliceTooLarge`) at DEBUG + a broad `Exception`
+  catch at WARNING for unexpected types. A single malformed function never crashes
+  the scan.
 
 **Top-level modules (`src/binprobe/`)**
 
@@ -313,14 +318,19 @@ make help           # list available targets
 
 - **Unit** — pure-python, every `Func` built in-memory with `mkfunc`; no Ghidra, Docker or
   binary. Tests are organized into subpackages under `tests/unit/`:
-  `cli/test_cache.py` (cache management), `cli/test_cli_sarif.py` (CLI + SARIF output),
+  `cli/test_cache.py` (cache management + corrupt manifest),
+  `cli/test_cache_cmd.py` (`binprobe cache` list/clear/info subcommands),
+  `cli/test_cli_sarif.py` (CLI + SARIF output),
   `cli/test_results_cache.py` (results cache read/write/list),
-  `pcode/test_pcode_model.py` (model/cfg/dataflow/pointers),
+  `cli/test_results_cmd.py` (`binprobe results` list/show/clear subcommands),
+  `pcode/test_pcode_model.py` (model/cfg/dataflow/pointers + load/from_dict failures),
   `pcode/test_pcode_allocs.py` (alloc sizing + sink specs),
   `pcode/test_pcode_capacity.py` (capacity linking),
   `pcode/test_pcode_struct_fields.py` (struct field gap capacity),
   `pcode/test_pcode_alloc_map.py` (alloc map loading/cross-func/caller walk),
   `pcode/test_pcode_detect.py` (guard/polarity/parallel/checker ordering/dedup),
+  `pcode/test_pcode_failures.py` (detector failure paths: empty dir, all-fail,
+  SliceTooLarge, unexpected exceptions, log levels),
   `solving/test_solver.py` (Z3 guard reasoning),
   `solving/test_solver_edges.py` (64-bit bitvectors, nested compound guards,
   multiple compares, bound arithmetic, signed exact-fit),
@@ -369,8 +379,8 @@ against the external `.ko` and confirm the known highs still surface.
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
   crossing it. Current largest is `solver.py` (400 — at limit, next change needs split),
   then `test_pcode_alloc_map.py` (~383), `test_pcode_detect.py` (~381),
-  `test_pcode_allocs.py` (~348), `callers.py` (~338), `test_cache.py` (~330),
-  `test_solver.py` (~327). The `cli.py` → `cli/` package split, the `pcode/` →
+  `test_pcode_allocs.py` (~378), `test_cache.py` (~362), `test_solver_edges.py` (~357),
+  `store_extent.py` (~356), `callers.py` (~338). The `cli.py` → `cli/` package split, the `pcode/` →
   `pcode/{ir,analysis,solving}/` subpackage splits, and the `test_solver_multiplier.py`
   split were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).
