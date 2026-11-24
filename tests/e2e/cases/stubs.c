@@ -302,6 +302,26 @@ char *gets_s(char *s, size_t n)
     return s;
 }
 
+void *os_memcpy(void *dst, const void *src, size_t n)
+{
+    return memcpy(dst, src, n);
+}
+
+void *os_memmove(void *dst, const void *src, size_t n)
+{
+    return memmove(dst, src, n);
+}
+
+void *os_memset(void *dst, int c, size_t n)
+{
+    return memset(dst, c, n);
+}
+
+void *zmemcpy(void *dst, const void *src, size_t n)
+{
+    return memcpy(dst, src, n);
+}
+
 void *acme_alloc(unsigned long size)
 {
     return bump(size);

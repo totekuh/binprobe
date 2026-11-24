@@ -376,3 +376,15 @@ class TestSinkSpecs:
 
     def test_getwd_in_sink_specs(self):
         assert SINK_SPECS["getwd"] is None
+
+    def test_os_memcpy_is_sink_at_arg2(self):
+        assert SINK_SPECS["os_memcpy"] == 2
+
+    def test_os_memmove_is_sink_at_arg2(self):
+        assert SINK_SPECS["os_memmove"] == 2
+
+    def test_os_memset_is_sink_at_arg2(self):
+        assert SINK_SPECS["os_memset"] == 2
+
+    def test_zmemcpy_is_sink_at_arg2(self):
+        assert SINK_SPECS["zmemcpy"] == 2

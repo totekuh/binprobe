@@ -19,6 +19,11 @@ SINK_SPECS = {
     "_memcpy": 2,
     "_memmove": 2,
     "memset": 2,
+    # --- project-specific wrappers (same arg layout as libc) ---
+    "os_memcpy": 2,  # wpa_supplicant (non-macro build)
+    "os_memmove": 2,
+    "os_memset": 2,
+    "zmemcpy": 2,  # zlib
     # --- kernel copy ---
     "copy_from_user": 2,
     "_copy_from_user": 2,

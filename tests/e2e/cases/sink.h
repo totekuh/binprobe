@@ -69,6 +69,12 @@ void *wmemset(void *dst, int c, size_t n);
 void *wcsncpy(void *dst, const void *src, size_t n);
 void *wcsncat(void *dst, const void *src, size_t n);
 
+/* Project-specific wrappers (same arg layout as libc) */
+void *os_memcpy(void *dst, const void *src, size_t n);  /* wpa_supplicant */
+void *os_memmove(void *dst, const void *src, size_t n);
+void *os_memset(void *dst, int c, size_t n);
+void *zmemcpy(void *dst, const void *src, size_t n);    /* zlib */
+
 /* Userspace allocator wrappers */
 void *xmalloc(size_t size);
 
