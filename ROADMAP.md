@@ -178,11 +178,11 @@ False-positive resistance and missing positive patterns.
   before comparing against `abs(stack_offset)`. Session 5 drop root-caused and fixed.
 - **Files:** `capacity.py` (fix), `guard_basic.c` (e2e), `test_pcode_stack_local.py` (unit)
 
-### 4.3 Missing sink-specific positives
-- `memset` as sole sink (always secondary in current tests)
-- `strlcpy`/`strlcat` as sole sink
-- `pread64` (in SINK_SPECS, no e2e case)
-- **Files:** `tests/e2e/cases/sinks/`
+### 4.3 Missing sink-specific positives — DONE
+- [x] `memset` as sole sink (`pos_memset_only_cap32`, session 5)
+- [x] `strlcpy`/`strlcat` as sole sink (`pos_strlcpy_cap16`, `pos_strlcat_cap16`, session 5)
+- [x] `pread64` (`pos_pread64_cap32`, session 5)
+- **Files:** `tests/e2e/cases/sinks/sink_io.c`, `sink_string.c`, `guards/guard_basic.c`
 
 ### 4.4 Missing structural patterns
 - Multiple sinks in one function (real drivers have several per function)
