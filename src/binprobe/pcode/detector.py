@@ -31,6 +31,7 @@ from .ir.cfg import Dominators
 from .ir.model import Func, input_vn
 from .solving.path_verify import verify_path
 from .solving.solver import SolverGuardChecker, compare_ops
+from .solving.store_extent import check_store_extent
 from .solving.unguarded import UnguardedCopyChecker
 
 log = logging.getLogger(__name__)
@@ -58,8 +59,16 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None):
     """
     if sinks is None:
         sinks = find_sinks(func)
+
+    out = []
+
     if not sinks:
-        return []
+        # No variable-length sinks, but store-extent may still find overflows
+        # from constant-length writes through parameter pointers.
+        extent_cands = check_store_extent(func)
+        for c in extent_cands:
+            c["path_verified"] = True
+        return extent_cands
 
     # Computed once per function and reused across every sink.
     allocs = find_allocations(func)
@@ -98,8 +107,6 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None):
             continue
         false_block, true_block = succ[0], succ[1]
         branches.append((cbr_block, false_block, true_block, cond_vn))
-
-    out = []
 
     for sink in sinks:
         capacity, cap_source, cap_conf, cap_detail = recover_capacity(
@@ -146,6 +153,11 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None):
                 continue
             cand["path_verified"] = pv is True
             out.append(cand)
+
+    extent_cands = check_store_extent(func)
+    for c in extent_cands:
+        c["path_verified"] = True
+    out.extend(extent_cands)
 
     return out
 

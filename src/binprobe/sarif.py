@@ -17,6 +17,7 @@ SARIF_SCHEMA = (
 
 RULE_ID = "guard-capacity-mismatch"
 RULE_ID_UNGUARDED = "unguarded-copy"
+RULE_ID_STORE_EXTENT = "store-extent-overflow"
 
 _RULE = {
     "id": RULE_ID,
@@ -59,6 +60,26 @@ _RULE_UNGUARDED = {
     ],
 }
 
+_RULE_STORE_EXTENT = {
+    "id": RULE_ID_STORE_EXTENT,
+    "name": "StoreExtentOverflow",
+    "shortDescription": {"text": "Aggregate writes through parameter exceed guard guarantee"},
+    "fullDescription": {
+        "text": (
+            "A function's dominating bounds check on a size parameter guarantees "
+            "fewer bytes than the aggregate constant-sized writes through the "
+            "buffer parameter actually reach."
+        )
+    },
+    "defaultConfiguration": {"level": "error"},
+    "relationships": [
+        {
+            "target": {"id": "787", "toolComponent": {"name": "CWE"}},
+            "kinds": ["superset"],
+        }
+    ],
+}
+
 _CWE_TAXONOMY = {
     "name": "CWE",
     "version": "4.15",
@@ -92,8 +113,11 @@ def _message(c):
 
 
 def _rule_id(c):
-    if c.get("z3", {}).get("model") == "unguarded_copy":
+    model = c.get("z3", {}).get("model")
+    if model == "unguarded_copy":
         return RULE_ID_UNGUARDED
+    if model == "store_extent":
+        return RULE_ID_STORE_EXTENT
     return RULE_ID
 
 
@@ -170,7 +194,7 @@ def to_sarif(results, artifact_uri=None):
                         "name": "binprobe",
                         "version": __version__,
                         "informationUri": "https://github.com/totekuh/binprobe",
-                        "rules": [_RULE, _RULE_UNGUARDED],
+                        "rules": [_RULE, _RULE_UNGUARDED, _RULE_STORE_EXTENT],
                     }
                 },
                 "taxonomies": [_CWE_TAXONOMY],

@@ -42,6 +42,7 @@ pytestmark = pytest.mark.skipif(
 BUG_CLASS_TO_MODEL = {
     "unguarded_copy": "unguarded_copy",
     "guard_mismatch": "single_write",
+    "store_extent": "store_extent",
 }
 
 

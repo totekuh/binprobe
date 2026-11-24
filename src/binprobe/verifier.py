@@ -35,6 +35,21 @@ def _z3_result(candidate):
             "gap": None,
         }
 
+    # Store-extent overflow: aggregate writes exceed guard guarantee.
+    if status == "sat" and candidate.get("guard_type") == "store_extent":
+        extent = candidate.get("max_extent", 0)
+        gap = candidate.get("gap")
+        return {
+            "status": "sat",
+            "model": "store_extent",
+            "data_size": extent,
+            "data_size_hex": hex(extent),
+            "overflow_bytes": gap,
+            "width_bits": width,
+            "signed_guard": False,
+            "gap": gap,
+        }
+
     # Solver-proven overflow.
     if status == "sat" and witness is not None:
         gap = (guard_const - capacity) if guard_const is not None else None
