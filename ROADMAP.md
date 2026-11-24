@@ -32,7 +32,7 @@ bitcode.
 | False guard bypass (solver signals "no upper bound" to unguarded checker) | Nobody distinguishes protocol checks from real bounds |
 | Cross-function capacity via alloc map + 3-frame caller walk with deref-local | Nobody tracks allocations across call boundaries |
 | RSP-relative stack local capacity (precise offset matching) | Nobody links stack locals to copy destinations |
-| CVE ground-truth testing (4 PASS: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921) | Nobody tests against known CVEs |
+| CVE ground-truth testing (5 PASS: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863) | Nobody tests against known CVEs |
 | Standalone CLI on stripped .ko, no Ghidra GUI | BinAbsInspector/GhiHorn: Ghidra plugins only |
 
 ### Their advantages (gaps to close)
@@ -331,7 +331,7 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 6 CVEs integrated, 4 PASS + 2 skipped. Runs under `make e2e`.
+- **Status:** 7 CVEs integrated, 5 PASS + 2 skipped. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
@@ -341,6 +341,9 @@ Each is 1+ day effort. Ordered by value/effort ratio.
     < capacity 0x100). Stack local capacity via RSP-relative offset matching.
   - CVE-2026-53921 **PASS** — store-extent overflow in `build_ia`, guard guarantees 16,
     writes reach 29, gap 13.
+  - CVE-2015-1863 **PASS** — unguarded memcpy in `p2p_add_device`, capacity 36 via
+    struct field gap 884..920 on CALL return base through phi node. Required
+    struct_field_capacity x86-64 fix (resolve_pointer rewrite).
   - CVE-2020-12653 **skipped** — gcc x86-64 inlines memcpy, store-extent V1 handles param
     dests only (needs struct-field dest support, 6.6a). Scan skipped to save ~15s.
   - CVE-2020-12654 **skipped** — same blocker. Re-enable when 6.6a ships.
@@ -351,8 +354,7 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 Expected outcomes: 3 expected miss (CVE-2022-37434: unsigned underflow in length
 ternary, multi-call state machine; CVE-2022-25315: integer overflow in size calc;
 CVE-2023-0179: arithmetic sign error).
-Next candidates: CVE-2015-1863 (wpa_supplicant, unguarded os_memcpy),
-CVE-2020-24490 (BleedingTooth, unguarded advertising data copy).
+Next candidate: CVE-2020-24490 (BleedingTooth, unguarded advertising data copy).
 
 Build approach: checkout vulnerable version, compile module/binary, decomp with Ghidra,
 cache pcode, pin expected findings. Detection runs without Ghidra on cached pcode.
@@ -566,10 +568,14 @@ Not every-commit — release gate / weekly.
   `src/p2p/`).
 - **Build:** `git clone https://w1.fi/hostap.git && cd hostap/wpa_supplicant &&
   git checkout hostap_2_4 && cp defconfig .config && echo CONFIG_P2P=y >> .config && make`.
-  Needs `libssl-dev`, `libnl-3-dev`.
-- **Detection:** unguarded copy. Different attack surface (802.11 management frames vs
-  DNS/DHCP). Heap overflow into adjacent struct fields including a pointer — classic
-  "corrupt adjacent field" shape.
+  Built with `CONFIG_TLS=internal CONFIG_DRIVER_NONE=y` to avoid libssl/libnl deps.
+  `os_memcpy` is a macro expanding to `memcpy` in default build — sink fires on `memcpy`.
+- **Detection:** PASS. Unguarded copy confirmed. Capacity 36 via struct field gap
+  884..920 (medium confidence). Dest `dev->oper_ssid` at offset 884 in heap-allocated
+  `struct p2p_device`, base pointer from CALL return through phi node. Required
+  struct_field_capacity rewrite to use `resolve_pointer` (handles INT_ADD, CALL bases,
+  phi nodes). Different attack surface (802.11 management frames vs DNS/DHCP). Heap
+  overflow into adjacent struct fields.
 - **Sources:**
   <https://w1.fi/security/2015-1/>,
   upstream commit `9ed4eee345f8`

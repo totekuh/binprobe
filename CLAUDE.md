@@ -105,8 +105,10 @@ orchestrator:
   bases. `_stack_local_capacity` matches the exact local by pointer offset (medium
   confidence); `_stack_capacity` returns the largest local (low confidence).
 - `struct_fields.py` — `struct_field_capacity(func, dest_vn)` infers capacity from the
-  byte gap between consecutive PTRADD offsets on the same base pointer parameter.
-  Returns `(gap, detail)` or `(None, None)`. Used by capacity tier 2b.
+  byte gap between consecutive pointer-offset accesses on the same base.  Uses
+  `resolve_pointer` internally so it handles PTRADD (MIPS/ARM), PTRSUB (MIPS/ARM),
+  and INT_ADD (x86-64), with bases from function parameters, CALL returns, or phi-merged
+  pointers. Returns `(gap, detail)` or `(None, None)`. Used by capacity tier 2b.
 - `alloc_map.py` — loads `alloc_map.json` from ghidra-decomp `--alloc-map`, indexes by
   struct-field offset. `FieldCap` carries size (or None for variable), `base_type` for
   disambiguation. `pick_field_cap` resolves colliding offsets. `resolve_variable_cap`
@@ -240,12 +242,14 @@ orchestrator:
   2. *field-matched* — the allocation's return is stored into a struct field the destination
      is loaded from (`allocation_fields` ∩ `dest_fields`). Order-independent: on the
      reference bug the alloc is textually *after* the sink.
-  2b. *struct field gap* — when the dest is `PTRADD/PTRSUB(param, N, ...)` and another
-     PTRADD/PTRSUB on the same base at a higher offset exists in the function, the byte
-     gap between the two offsets is the field capacity. Medium confidence. Handles x86-64
-     (PTRADD with element-size scaling) and MIPS/ARM (PTRSUB with direct byte offsets),
-     plus named params (not just `param_N`). This is how CVE-2017-14493 recovers capacity
-     16 for `state->mac[16]` from offsets 152..168 in `dhcp6_maybe_relay`.
+  2b. *struct field gap* — when the dest is at a constant offset from a base pointer and
+     another offset access on the same base exists at a higher offset, the byte gap is the
+     field capacity. Medium confidence. Uses `resolve_pointer` so it handles INT_ADD
+     (x86-64), PTRADD (x86-64 with scaling, MIPS), PTRSUB (MIPS/ARM), and bases from
+     function parameters, CALL returns, or phi-merged pointers. This is how
+     CVE-2017-14493 recovers capacity 16 for `state->mac[16]` (offsets 152..168) and
+     CVE-2015-1863 recovers capacity 36 for `dev->oper_ssid[32]` (offsets 884..920 on
+     a CALL return base through a phi node).
   2c. *cross-func field* — `alloc_map.json` from ghidra-decomp `--alloc-map` indexes
      allocations by struct-field offset globally. When the dest traces to a field but no
      in-function allocation matches, the alloc map provides the size (including variable-size
@@ -382,6 +386,7 @@ make help           # list available targets
   CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) PASS,
   CVE-2026-53921 (odhcpd `build_ia` store-extent overflow) PASS,
   CVE-2020-8597 (pppd `eap_request` unguarded + `eap_response` signed guard mismatch) PASS,
+  CVE-2015-1863 (wpa_supplicant `p2p_add_device` unguarded memcpy into heap struct field) PASS,
   CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (inlined memcpy, needs 6.6a),
   CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) skipped (inlined memcpy, needs 6.6a).
   Runs under `make e2e` with `BINPROBE_CVE=1`.
