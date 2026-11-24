@@ -125,31 +125,34 @@ Quick competitive wins. All 3 items shipped.
 
 ---
 
-## Phase 3: Solver Edge Cases
+## Phase 3: Solver Edge Cases — DONE
 
-Subtle correctness bugs in Z3 guard reasoning.
+All 5 categories covered in `tests/unit/solving/test_solver_edges.py` (14 tests).
+No production code changes — all tests confirmed existing behavior is correct.
 
-### 3.1 64-bit bitvector tests
-- All solver tests use 32-bit width; 64-bit kernels produce 64-bit compares
-- **Files:** `tests/unit/solving/test_solver.py`
+### 3.1 64-bit bitvector tests — DONE
+- 3 tests: overflow, signed wrap, tight guard at 64-bit width
+- **Files:** `tests/unit/solving/test_solver_edges.py`
 
-### 3.2 Nested compound guards
-- `AND(OR(a, b), c)` and `OR(AND(a, b), c)` — never tested
-- Z3 encodes these recursively; need to confirm correct behavior
-- **Files:** `tests/unit/solving/test_solver.py`
+### 3.2 Nested compound guards — DONE
+- 3 tests: OR-inside-AND (tightens to inner bound), AND-inside-OR (loosens),
+  NEGATE-OR-inside-AND (NOT flips OR → lower bound, AND with upper → range)
+- **Files:** `tests/unit/solving/test_solver_edges.py`
 
-### 3.3 Multiple compares in same branch
-- Solver iterates `compare_list` and picks best; never tested with 2+ compares
-- **Files:** `tests/unit/solving/test_solver.py`
+### 3.3 Multiple compares in same branch — DONE
+- 2 tests via full `SolverGuardChecker.check()` pipeline with BOOL_OR fixture:
+  two overflows (picks larger gap), one tight + one overflow (overflow still reported)
+- **Files:** `tests/unit/solving/test_solver_edges.py`
 
-### 3.4 Bound arithmetic beyond INT_ADD
-- `_BOUND_ARITH` accepts INT_MULT/INT_LEFT/INT_RIGHT but only INT_ADD tested
-- **Files:** `tests/unit/solving/test_solver.py`
+### 3.4 Bound arithmetic beyond INT_ADD — DONE
+- 3 tests: INT_MULT (recovers plausible constant), INT_LEFT (shift amount < GUARD_MIN
+  → no recovery → `"no_upper_bound"`), INT_SUB (recovers constant)
+- **Files:** `tests/unit/solving/test_solver_edges.py`
 
-### 3.5 Signed exact-fit
-- `INT_SLESSEQUAL(len, capacity)` where signed max == capacity
-- Should be unsat for unsigned portion but sat for signed-wrap portion
-- **Files:** `tests/unit/solving/test_solver.py`
+### 3.5 Signed exact-fit — DONE
+- 3 tests: INT_SLESSEQUAL at capacity (signed wrap → sat), INT_SLESS at cap+1
+  (signed wrap → sat), INT_LESSEQUAL at capacity (unsigned tight → None)
+- **Files:** `tests/unit/solving/test_solver_edges.py`
 
 ---
 
@@ -657,6 +660,23 @@ Carried forward from sessions 2–3. Priority order.
 ---
 
 ## Session Log
+
+### Session 5 — Phase 3 solver edge cases
+
+**Completed:**
+- All 5 Phase 3 categories: 14 tests in `tests/unit/solving/test_solver_edges.py`.
+  64-bit bitvectors, nested compound guards (OR-in-AND, AND-in-OR, NEGATE-OR-in-AND),
+  multiple compares same branch (via full SolverGuardChecker pipeline with BOOL_OR),
+  bound arithmetic (INT_MULT, INT_LEFT, INT_SUB), signed exact-fit boundary.
+  All confirmed existing solver behavior is correct — no production code changes.
+
+**Test status:** 235 unit, 127 e2e, 1 skip (ARM lower_bound_guard), 1 xfail
+(CVE-2026-53921).
+
+**Files changed:**
+- `tests/unit/solving/test_solver_edges.py` — new (357 lines, 14 tests)
+- `CLAUDE.md` — test listing updated
+- `ROADMAP.md` — Phase 3 marked DONE, session 5 log
 
 ### Session 4 — CVE-2026-53921 attempt, store-extent checker design, CVE triage
 

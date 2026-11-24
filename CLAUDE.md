@@ -312,6 +312,8 @@ make help           # list available targets
   `pcode/test_pcode_alloc_map.py` (alloc map loading/cross-func/caller walk),
   `pcode/test_pcode_detect.py` (guard/polarity/parallel/checker ordering/dedup),
   `solving/test_solver.py` (Z3 guard reasoning),
+  `solving/test_solver_edges.py` (64-bit bitvectors, nested compound guards,
+  multiple compares, bound arithmetic, signed exact-fit),
   `solving/test_solver_multiplier.py` (product sink length_multiplier),
   `solving/test_unguarded.py` (unguarded-copy detection),
   `solving/test_path_verify.py` (Z3 path feasibility verification),
