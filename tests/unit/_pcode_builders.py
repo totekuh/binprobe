@@ -48,12 +48,21 @@ def blk(bid, pred, succ, ops, start=None):
     return b
 
 
-def mkfunc(ops=(), blocks=(), calls=(), locals=(), varnodes=(), entry="00001000"):
+def mkfunc(
+    ops=(),
+    blocks=(),
+    calls=(),
+    locals=(),
+    varnodes=(),
+    entry="00001000",
+    arch="",
+):
     return Func.from_dict(
         {
             "schema_version": 7,
             "function": "t",
             "entry": entry,
+            "arch": arch,
             "ops": list(ops),
             "varnodes": list(varnodes),
             "blocks": list(blocks),

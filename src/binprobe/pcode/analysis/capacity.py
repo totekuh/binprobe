@@ -123,18 +123,41 @@ def _local_size(loc):
     return None
 
 
+def _sign_extend(value, bits):
+    """Sign-extend an integer to ``bits`` width."""
+    mask = (1 << bits) - 1
+    value = value & mask
+    if value & (1 << (bits - 1)):
+        value -= 1 << bits
+    return value
+
+
+def _ptr_width(func):
+    """Pointer width in bits from arch string (e.g. ``MIPS:LE:32:default`` → 32)."""
+    for part in func.arch.split(":"):
+        if part.isdigit():
+            return int(part)
+    return 64
+
+
 def _stack_local_capacity(func, dest_vn):
     """Match a specific stack local by resolved pointer offset.
 
-    On x86-64 Ghidra emits stack locals with negative stack_offset and
-    accesses them as RSP + abs(stack_offset). Match the resolve_pointer
-    offset against abs(local.stack_offset) to find the exact local and
-    return its size (minus any intra-local write offset). Returns
-    ``(size, detail)`` or ``(None, None)``.
+    On x86-64, Ghidra accesses stack locals as RSP + positive offset. On
+    MIPS/ARM (32-bit), ``resolve_pointer`` folds unsigned 32-bit stack offsets
+    (e.g. ``0xFFFFFF78``) into large Python ints that need sign-extension to
+    recover the actual negative offset (``-0x88 = -136``). After sign-extension,
+    ``abs(ptr_offset)`` matches ``abs(local.stack_offset)``.
+
+    Returns ``(size, detail)`` or ``(None, None)``.
     """
     base_key, ptr_offset = resolve_pointer(func, dest_vn)
-    if base_key is None or ptr_offset <= 0:
+    if base_key is None or ptr_offset == 0:
         return None, None
+    width = _ptr_width(func)
+    if width < 64:
+        ptr_offset = _sign_extend(ptr_offset, width)
+    ptr_offset = abs(ptr_offset)
     for loc in func.locals:
         so = loc.get("storage", {}).get("stack_offset")
         if so is None:

@@ -86,3 +86,13 @@ long pos_memset_only_cap32(unsigned long n)
         memset(p, 0, n);
     return p[0];
 }
+
+/* Stack buffer overflow: guard admits 256 into 128-byte stack local.
+ * No heap allocation — exercises _stack_local_capacity path. */
+long pos_stack_overflow_cap128(unsigned int n, const char *src)
+{
+    char buf[128];
+    if (n <= 256)
+        memcpy(buf, src, n);
+    return buf[0];
+}
