@@ -267,24 +267,34 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Needs `SINK_DEST` awareness: the read source, not the destination
 - Effort: ~1 day
 
-### 6.6 Store-extent checker (parameter-bounded buffer writes)
-- Detect overflows where the compiler inlines small memcpy into direct STOREs
-- Pattern: function takes `(buf, buflen, ...)`, guard checks `buflen < N`, but STOREs
-  write through `buf + offset` up to extent > N. No copy sink to anchor on.
-- **Approach:** `StoreExtentChecker` in `pcode/solving/`:
-  1. Find all STORE ops where dest traces to a function parameter
-  2. Compute max write extent: `max(offset + store_size)` across all STOREs to that base
-  3. Find dominating guards on a sibling size parameter (heuristic: adjacent param,
-     integer type, guard references it, stores go through the pointer)
-  4. Z3 prove: guard passes AND extent > buflen
-- **Motivated by:** CVE-2026-53921 (odhcpd `build_ia`) — gcc `-Os` inlines the 6-byte
-  `memcpy(&o_status, ...)` into direct stores. Guard checks `buflen < 0x10` (16) but
-  writes reach offset 0x16 (22). The `-O0` build preserves the memcpy call and is caught
-  by the existing engine; production `-Os` builds are not.
-- Also catches other protocol serializers (DHCPv6, DNS, TLV builders) where gcc inlines
-  small struct copies at any optimization level above `-O0`.
-- **Hard parts:** pairing `buf` ↔ `buflen` without type info (heuristic); accumulated
-  offsets across conditional branches; path verification for conditional writes.
+### 6.6 Store-extent checker (parameter-bounded buffer writes) — DONE (V1)
+- Detect overflows where constant-sized writes through a function parameter exceed the
+  guarantee of a dominating guard on a sibling size parameter.
+- Handles both constant-length copy CALLs and raw STORE ops through param pointers.
+- Z3 `Optimize.minimize` on the guard condition to find the guaranteed buffer floor.
+- **CVE-2026-53921 (odhcpd `build_ia`) confirmed:** guard guarantees 16 bytes, writes
+  reach 29. Gap 13 bytes. Flipped from xfail to PASS.
+- **Files:** `pcode/solving/store_extent.py` (342 lines), integrated in `detector.py`,
+  `verifier.py`, `sarif.py` (new `store-extent-overflow` rule, CWE-787).
+- **V1 limitations** (follow-up work):
+  - Only handles **param-based destinations** (`buf` is a function parameter). Does NOT
+    detect writes through struct-field pointers (`s->buf`) where the guard is on a
+    sibling field (`s->buflen`). This blocks CVE-2020-12653 and CVE-2020-12654.
+  - Path-sensitive extent (counting only writes on feasible paths) is V2.
+  - No path verification via `verify_path` (Z3 SAT already proves feasibility).
+
+### 6.6a Store-extent V2: struct-field destinations
+- Extend store-extent checker to detect writes through struct-field pointers where the
+  guard is on a sibling struct field, not a sibling function parameter.
+- **Motivated by:** CVE-2020-12653 + CVE-2020-12654 (mwifiex). gcc x86-64 inlines
+  memcpy into STORE ops. Destinations are struct fields (`vs_param_set->ie`,
+  `wmm_tlv->*`). The guard checks a struct field length, not a function parameter.
+  V1's param-based buf↔buflen pairing doesn't fire.
+- **Approach:** Instead of `resolve_pointer` → param base, trace STORE dests to
+  `LOAD@addr` bases (struct field loads). Group by base, compute extent. Find guards
+  that reference the same base (or a field at the same struct base + different offset).
+- **Hard parts:** struct base identity without type info; distinguishing field guards
+  from unrelated comparisons; cross-field offset arithmetic.
 - Effort: ~2-3 days
 
 ### 6.7 General forward indexing analysis
@@ -350,8 +360,11 @@ Not every-commit — release gate / weekly.
 - **Build:** `CONFIG_MWIFIEX=m CONFIG_MWIFIEX_SDIO=m`, then
   `make M=drivers/net/wireless/marvell/mwifiex modules`.
   Checkout: `git checkout b70261a288ea^`.
-- **Detection:** unguarded copy. Length from runtime header, no dominating branch bounds it.
-  Capacity recovery goes through struct-field/stack fallback (lower confidence expected).
+- **Detection:** xfail. gcc x86-64 inlines the memcpy — zero CALL ops in the pcode.
+  The store-extent checker sees STORE ops but the destination is a struct field (not a
+  function parameter), so the buf↔buflen pairing heuristic doesn't fire. Needs
+  store-extent to handle struct-field destinations. 7 other findings confirmed in the
+  same module (the binary works, these two functions don't).
 - **Source:** <https://github.com/torvalds/linux/commit/b70261a288ea4d2f4ac7cd04be08a9f0f2de4f4d>
 
 #### CVE-2: CVE-2020-12654 — mwifiex WMM element overflow (unguarded)
@@ -365,7 +378,8 @@ Not every-commit — release gate / weekly.
 - **Affected:** same as CVE-1, same module.
 - **Build:** same as CVE-1 (same directory).
   Checkout: `git checkout 3a9b153c5591^`.
-- **Detection:** unguarded copy. Same structure as CVE-1; pair of positives from same module.
+- **Detection:** xfail. Same as CVE-1 — gcc inlines memcpy, store-extent can't pair
+  struct-field destinations to a size guard.
 - **Source:** <https://github.com/torvalds/linux/commit/3a9b153c5591548612c3955c9600a98150c81875>
 
 #### CVE-3: CVE-2020-24490 — Bluetooth BleedingTooth advertising overflow (unguarded)
