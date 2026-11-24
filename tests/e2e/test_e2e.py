@@ -91,6 +91,10 @@ EXPECT = {
     "pos_write_cap16": {"source": "heap", "confidence": "high"},
     "pos_send_cap16": {"source": "heap", "confidence": "high"},
     "pos_sendto_cap16": {"source": "heap", "confidence": "high"},
+    "pos_memset_only_cap32": {"source": "heap", "confidence": "high"},
+    "pos_strlcpy_cap16": {"source": "heap", "confidence": "high"},
+    "pos_strlcat_cap16": {"source": "heap", "confidence": "high"},
+    "pos_pread64_cap32": {"source": "heap", "confidence": "high"},
 }
 
 # Per-arch skip list for known arch-specific failures (e.g. Ghidra pcode

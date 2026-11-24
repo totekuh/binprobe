@@ -74,3 +74,12 @@ long pos_sendto_cap16(unsigned int n, int fd)
         sendto(fd, p, n, 0, (void *)0, 0);
     return p[0];
 }
+
+/* pread64 into 32B buffer, guard permits 128. */
+long pos_pread64_cap32(unsigned int n, int fd)
+{
+    char *p = malloc(32);
+    if (n <= 128)
+        pread64(fd, p, n, 0);
+    return p[0];
+}

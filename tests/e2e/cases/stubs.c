@@ -70,6 +70,13 @@ void *devm_kmalloc(void *dev, unsigned long size, int flags)
     return bump(size);
 }
 
+void *devm_kcalloc(void *dev, unsigned long count, unsigned long size, int flags)
+{
+    (void)dev;
+    (void)flags;
+    return bump(count * size);
+}
+
 int snprintf(char *dst, size_t n, const char *fmt, ...)
 {
     (void)fmt;
@@ -98,6 +105,30 @@ long strscpy(char *dst, const char *src, size_t n)
     while (n--)
         *dst++ = *src++;
     return (long)(dst - r);
+}
+
+char *strlcpy(char *dst, const char *src, size_t n)
+{
+    char *r = dst;
+    while (n--)
+        *dst++ = *src++;
+    return r;
+}
+
+char *strlcat(char *dst, const char *src, size_t n)
+{
+    char *r = dst;
+    while (n--)
+        *dst++ = *src++;
+    return r;
+}
+
+char *strcpy(char *dst, const char *src)
+{
+    char *r = dst;
+    while ((*dst++ = *src++))
+        ;
+    return r;
 }
 
 void alloc_buf(void **out, unsigned long size)
@@ -155,6 +186,14 @@ long recvfrom(int fd, void *buf, size_t len, int flags,
 }
 
 long pread(int fd, void *buf, size_t count, long offset)
+{
+    (void)fd;
+    (void)offset;
+    memset(buf, 0, count);
+    return (long)count;
+}
+
+long pread64(int fd, void *buf, size_t count, long offset)
 {
     (void)fd;
     (void)offset;

@@ -171,3 +171,65 @@ long neg_fwrite_exact(unsigned int count, void *fp)
         fwrite(p, 1, count, fp);
     return p[0];
 }
+
+/* Compound AND where the tighter bound matches capacity. Uses unsigned
+ * comparisons so signed wrap is not a factor — the test is about compound
+ * AND, not signed guards. O0 keeps both conditions in a single BOOL_AND
+ * CBRANCH; at -O1 the compiler splits the && into two branches, and the
+ * solver sees the upper bound alone (which is tight → no overflow). */
+__attribute__((optimize("O0")))
+long neg_compound_and_both_bound(unsigned long n, char *src)
+{
+    char *p = malloc(128);
+    if (n > 0 && n <= 128)
+        memcpy(p, src, n);
+    return 0;
+}
+
+/* copy_to_user with correct guard matching the kernel source buffer capacity.
+ * SINK_DEST maps copy_to_user dest to arg 1 (kernel buffer). */
+long neg_copy_to_user_ok(unsigned long n, void *user, char *src)
+{
+    char *kbuf = malloc(16);
+    memcpy(kbuf, src, 16);
+    if (n <= 16)
+        copy_to_user(user, kbuf, n);
+    return 0;
+}
+
+/* devm_kcalloc exact fit: device at arg0, count=arg1, size=arg2.
+ * 8 * 16 = 128 bytes. Guard matches capacity. */
+long neg_devm_kcalloc_exact(unsigned long n, char *src, void *dev)
+{
+    char *p = devm_kcalloc(dev, 8, 16, 0);
+    if (n <= 128)
+        memcpy(p, src, n);
+    return 0;
+}
+
+/* strscpy with correct guard matching capacity. */
+long neg_strscpy_exact(unsigned long n, char *src)
+{
+    char *p = malloc(64);
+    if (n <= 64)
+        strscpy(p, src, n);
+    return 0;
+}
+
+/* strlcpy with correct guard matching capacity. */
+long neg_strlcpy_ok(unsigned long n, char *src)
+{
+    char *p = malloc(64);
+    if (n <= 64)
+        strlcpy(p, src, n);
+    return 0;
+}
+
+/* NUL-terminated sink: strcpy has no length argument, so find_sinks skips it.
+ * No candidate should be emitted for this function at all. */
+long neg_strcpy_no_finding(char *src)
+{
+    char *p = malloc(64);
+    strcpy(p, src);
+    return 0;
+}

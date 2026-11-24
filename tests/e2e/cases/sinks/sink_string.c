@@ -47,3 +47,21 @@ long pos_vsnprintf_cap16(unsigned int sz, const char *src)
         vsnprintf(p, sz, "%s", (void *)0);
     return p[0];
 }
+
+/* strlcpy into 16B buffer, guard permits 64. */
+long pos_strlcpy_cap16(unsigned int n, const char *src)
+{
+    char *p = malloc(16);
+    if (n <= 64)
+        strlcpy(p, src, n);
+    return p[0];
+}
+
+/* strlcat into 16B buffer, guard permits 64. */
+long pos_strlcat_cap16(unsigned int n, const char *src)
+{
+    char *p = malloc(16);
+    if (n <= 64)
+        strlcat(p, src, n);
+    return p[0];
+}

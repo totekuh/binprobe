@@ -77,3 +77,12 @@ long pos_lower_bound_guard_cap8(unsigned int n, const char *src)
         memcpy(p, src, n);
     return p[0];
 }
+
+/* memset as the sole copy sink — no memcpy/memmove in this function. */
+long pos_memset_only_cap32(unsigned long n)
+{
+    char *p = malloc(32);
+    if (n <= 64)
+        memset(p, 0, n);
+    return p[0];
+}

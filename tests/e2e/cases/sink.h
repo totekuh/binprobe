@@ -22,6 +22,7 @@ int posix_memalign(void **out, size_t align, size_t size);
 void *kmalloc(unsigned long size, int flags);
 void *kcalloc(unsigned long count, unsigned long size, int flags);
 void *devm_kmalloc(void *dev, unsigned long size, int flags); /* device at arg0 */
+void *devm_kcalloc(void *dev, unsigned long count, unsigned long size, int flags);
 long copy_from_user(void *dst, const void *src, unsigned long n);
 long copy_to_user(void *dst, const void *src, unsigned long n); /* dst is USER space */
 void alloc_buf(void **out, unsigned long size); /* void-returning out-param allocator */
@@ -36,6 +37,11 @@ int vsnprintf(char *dst, size_t n, const char *fmt, void *ap);
 char *strncpy(char *dst, const char *src, size_t n);
 char *stpncpy(char *dst, const char *src, size_t n);
 long strscpy(char *dst, const char *src, size_t n);
+char *strlcpy(char *dst, const char *src, size_t n);
+char *strlcat(char *dst, const char *src, size_t n);
+
+/* NUL-terminated sinks (no length arg — skipped by find_sinks) */
+char *strcpy(char *dst, const char *src);
 
 /* I/O sinks: write into caller buffer */
 long read(int fd, void *buf, size_t count);
@@ -43,6 +49,7 @@ long recv(int fd, void *buf, size_t len, int flags);
 long recvfrom(int fd, void *buf, size_t len, int flags,
               void *addr, void *addrlen);
 long pread(int fd, void *buf, size_t count, long offset);
+long pread64(int fd, void *buf, size_t count, long offset);
 char *fgets(char *buf, int size, void *stream);
 
 /* I/O sinks: read from buffer (OOB read of source) */
