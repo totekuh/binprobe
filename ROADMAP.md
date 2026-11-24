@@ -170,12 +170,13 @@ False-positive resistance and missing positive patterns.
 - [x] NUL-terminated sinks (`neg_strcpy_no_finding`, `neg_sprintf_no_finding`)
 - **Files:** `tests/e2e/cases/negatives/negatives.c`, `sink.h`, `stubs.c`
 
-### 4.2 Stack buffer overflow positive
+### 4.2 Stack buffer overflow positive — DONE
 - [x] Struct field gap capacity: `struct_field_capacity` infers field size from PTRADD offset
   gaps on the same base param. Confirmed via CVE-2017-14493 (`dhcp6_maybe_relay`, cap 16).
-- Stack capacity recovery via locals never confirmed working e2e for a true positive
-- Need `pos_stack_overflow_cap<N>` case for the locals-based path
-- **Files:** `tests/e2e/cases/guards/guard_basic.c` or new `stack/` category
+- [x] Stack local capacity via `_stack_local_capacity`: `pos_stack_overflow_cap128` on
+  MIPS + ARM. Required fix: sign-extend 32-bit unsigned offsets from `resolve_pointer`
+  before comparing against `abs(stack_offset)`. Session 5 drop root-caused and fixed.
+- **Files:** `capacity.py` (fix), `guard_basic.c` (e2e), `test_pcode_stack_local.py` (unit)
 
 ### 4.3 Missing sink-specific positives
 - `memset` as sole sink (always secondary in current tests)
