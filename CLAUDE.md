@@ -25,7 +25,7 @@ generic: it matches only public libc/kernel function names, never any target's o
 
 Sequence lives in `cli/scan.py:run_scan()`:
 
-1. **Decompile + cache** (`cache.py`) — run `ghidra-decomp --combined --pcode` on the
+1. **Decompile + cache** (`cache.py`) — run `ghidra-decomp --combined --pcode --alloc-map` on the
    binary, cache output in `~/.cache/binprobe/<sha256>/`. Cache keyed by file SHA-256
    with a manifest that records the function count; reused only on hash match AND matching
    on-disk `*.pcode.json` count (a partial/legacy cache is a miss), re-run on mismatch or
@@ -309,7 +309,7 @@ an angr stage that proved only reachability. On the installed semgrep (1.176.0) 
 comparator paired every alloc constant with every guard constant with no data-flow link.
 All of it (`scanner.py`, `comparator.py`, `verifier.py`'s old form, `symbolic.py`,
 `address_resolver.py`, `rules/`, semgrep + angr deps) was deleted and replaced by the
-pcode engine above. Enabler: `ghidra-decomp` v1.1.0 `--pcode` (spec at
+pcode engine above. Enabler: `ghidra-decomp` v1.3.0 `--pcode --alloc-map` (spec at
 `~/tools/ghidra-decomp/HANDOFF_pcode_export.md`), schema_version 7.
 
 ## Commands
@@ -356,12 +356,13 @@ make help           # list available targets
   non-collected helper (leading underscore) imported as a sibling module. Run with
   `uv run pytest tests/unit/ -v`.
 - **End-to-end** (`tests/e2e/`) — `make e2e` cross-compiles authored C cases to a
-  MIPS:LE:32 shared object in Docker, runs the real `ghidra-decomp --pcode` → `detect` →
+  MIPS:LE:32 shared object in Docker, runs the real `ghidra-decomp --pcode --alloc-map` → `detect` →
   Z3 pipeline, and asserts every `pos_*` is a confirmed overflow and every `neg_*` is not.
   Cases are split into category subdirectories under `tests/e2e/cases/`:
   `allocs/alloc_variants.c`, `guards/guard_basic.c`, `guards/guard_compound.c`,
   `negatives/negatives.c`, `sinks/sink_io.c`, `sinks/sink_string.c`,
-  `sinks/sink_wchar.c`, `sinks/sink_buffered_io.c`, `unguarded/unguarded.c` — with
+  `sinks/sink_wchar.c`, `sinks/sink_buffered_io.c`, `sinks/sink_wrappers.c`,
+  `unguarded/unguarded.c` — with
   shared `stubs.c` (local sink/allocator stubs so each call
   stays a named direct call; a PIC `.so` otherwise collapses imports into `_MIPS_STUBS_`)
   and `sink.h`. `tests/e2e/build.sh` handles cross-compilation. The compose file lives at

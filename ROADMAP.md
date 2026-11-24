@@ -31,7 +31,8 @@ bitcode.
 | Confidence scoring (high/low) | Nobody else has confidence levels |
 | False guard bypass (solver signals "no upper bound" to unguarded checker) | Nobody distinguishes protocol checks from real bounds |
 | Cross-function capacity via alloc map + 3-frame caller walk with deref-local | Nobody tracks allocations across call boundaries |
-| CVE ground-truth testing (CVE-2017-14491 confirmed) | Nobody tests against known CVEs |
+| RSP-relative stack local capacity (precise offset matching) | Nobody links stack locals to copy destinations |
+| CVE ground-truth testing (4 PASS: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921) | Nobody tests against known CVEs |
 | Standalone CLI on stripped .ko, no Ghidra GUI | BinAbsInspector/GhiHorn: Ghidra plugins only |
 
 ### Their advantages (gaps to close)
@@ -235,7 +236,7 @@ False-positive resistance and missing positive patterns.
 - `Confidence` — 7 tests: rank() with enum/string/invalid, at_least() filtering
 - **Files:** `tests/unit/pcode/test_pcode_model.py` (+94 lines),
   `tests/unit/pcode/test_pcode_capacity.py` (+26 lines),
-  `tests/unit/test_confidence.py` (new, 42 lines). 336 total unit tests.
+  `tests/unit/test_confidence.py` (new, 42 lines).
 
 ---
 
@@ -330,11 +331,14 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 5 CVEs integrated, 3 PASS + 2 xfail. Runs under `make e2e`.
+- **Status:** 6 CVEs integrated, 4 PASS + 2 xfail. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
     struct field gap + solver false guard fix.
+  - CVE-2020-8597 **PASS** — pppd `eap_request` unguarded copy into `rhostname[256]`
+    (tautological guard) + `eap_response` signed guard mismatch (INT_SLESS bound 0x10
+    < capacity 0x100). Stack local capacity via RSP-relative offset matching.
   - CVE-2026-53921 **PASS** — store-extent overflow in `build_ia`, guard guarantees 16,
     writes reach 29, gap 13.
   - CVE-2020-12653 **xfail** — gcc x86-64 inlines memcpy, store-extent V1 handles param
@@ -344,12 +348,11 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 
 **Candidate CVEs (10 total, source-verified against upstream patches).**
 
-Expected outcomes: 6 should be caught (unguarded variable-length copies), 4 expected miss
-(CVE-2026-53921: constant-length copy past guarded region, needs store-extent checker 6.6;
-CVE-2022-37434: unsigned underflow in length ternary, multi-call state machine;
-CVE-2022-25315: integer overflow in size calc; CVE-2023-0179: arithmetic sign error).
-Next quick wins: CVE-2020-12653 + CVE-2020-12654 (mwifiex, one build, two unguarded
-memcpy), CVE-2015-1863 (wpa_supplicant, unguarded os_memcpy).
+Expected outcomes: 3 expected miss (CVE-2022-37434: unsigned underflow in length
+ternary, multi-call state machine; CVE-2022-25315: integer overflow in size calc;
+CVE-2023-0179: arithmetic sign error).
+Next candidates: CVE-2015-1863 (wpa_supplicant, unguarded os_memcpy),
+CVE-2020-24490 (BleedingTooth, unguarded advertising data copy).
 
 Build approach: checkout vulnerable version, compile module/binary, decomp with Ghidra,
 cache pcode, pin expected findings. Detection runs without Ghidra on cached pcode.
@@ -517,6 +520,26 @@ Not every-commit — release gate / weekly.
   from the same binary.
 - **Source:** <https://github.com/openwrt/odhcpd/commit/d329a15413387027453644cd363dca06ade28328>
 
+#### CVE-6b: CVE-2020-8597 — pppd EAP stack overflow (tautological guard + signed mismatch)
+
+- **File:** `pppd/eap.c`
+- **Functions:** `eap_request()`, `eap_response()`
+- **Sink:** `BCOPY(inp, rhostname, vallen - sizeof(rhostname))` — copies EAP peer name
+  into stack buffer `rhostname[256]`.
+- **Bug (eap_request):** guard `vallen >= len + sizeof(rhostname)` is always false given
+  prior `vallen < len` check. The guard is tautologically dead. No effective upper bound
+  on copy length.
+- **Bug (eap_response):** signed guard `INT_SLESS` bound 0x10 < capacity 0x100. Negative
+  length values pass the signed comparison but wrap to huge unsigned copy.
+- **Fix:** `8d7970b8f3db727fe798b65f3377fe6787575426` — adds proper length check.
+- **Affected:** ppp 2.4.2 through 2.4.8. CVSS 9.8.
+- **Build:** `git clone https://github.com/paulusmack/ppp.git && git checkout ppp-2.4.8 &&
+  ./configure && make`. Single binary, standard deps.
+- **Detection:** PASS. `eap_request` detected as unguarded copy (tautological guard
+  bypassed). `eap_response` detected as guard mismatch (signed guard wrap). Stack local
+  capacity 256 recovered via RSP-relative `_stack_local_capacity`.
+- **Source:** <https://github.com/paulusmack/ppp/commit/8d7970b8f3db727fe798b65f3377fe6787575426>
+
 #### CVE-7: CVE-2015-1863 — wpa_supplicant P2P SSID heap overflow (unguarded)
 
 - **File:** `src/p2p/p2p.c`
@@ -683,6 +706,38 @@ Carried forward from sessions 2–3. Priority order.
 ---
 
 ## Session Log
+
+### Session 6 — Phase 5.3, sink wrappers, CVE-2020-8597, stack local capacity
+
+**Completed:**
+- **Phase 5.3 (underexercised functions):** 27 new tests across 3 files.
+  `resolve_pointer` (8), `backward_slice` phi (3), `shared_varnodes` (2),
+  `_stack_capacity` (6), `Confidence` rank + at_least (8).
+- **Sink wrappers:** `os_memcpy`/`os_memmove`/`os_memset` (wpa_supplicant),
+  `zmemcpy` (zlib) added to `SINK_SPECS`. 4 unit tests, e2e stubs + test cases
+  (`sink_wrappers.c`).
+- **RSP-relative stack local capacity:** `_is_stack_dest` recognizes RSP/ESP
+  register bases. New `_stack_local_capacity` matches pointer offset against
+  `abs(local.stack_offset)` for precise local — medium confidence. `_local_size`
+  helper shared by both stack paths. 6 unit tests in `test_pcode_stack_local.py`.
+- **CVE-2020-8597 (pppd):** 4th CVE PASS. `eap_request` unguarded copy
+  (tautological guard), `eap_response` signed guard mismatch (INT_SLESS 0x10
+  < capacity 0x100). Stack capacity 256 via RSP-relative offset matching.
+- **ghidra-decomp >=1.3.0:** dep bumped from 1.1.0, required for `--alloc-map`.
+- **neg_false_link e2e fix:** RSP stack capacity exposed hidden unguarded copy in
+  test negative — added tight guard on `n` to maintain true negative status.
+
+**Test status:** 348 unit, 162 e2e, 1 skip (ARM lower_bound_guard), 2 xfail
+(CVE-2020-12653, CVE-2020-12654).
+
+**Commits** (merged to master, pushed):
+- `4f89d6d` test: Phase 5.3 — underexercised function coverage (27 new tests)
+- `8deacdd` feat: add os_memcpy/os_memmove/os_memset/zmemcpy sink wrappers
+- `1090ff1` feat: RSP-relative stack local capacity + CVE-2020-8597 ground truth
+- `ce2c59c` docs: update CLAUDE.md for CVE-2020-8597 + stack local capacity
+- `749a473` docs: update CLAUDE.md for sink wrappers + fix line counts
+- `2672ed9` chore: bump ghidra-decomp dep to >=1.3.0
+- `525fab2` fix: neg_false_link e2e case — add tight guard on n
 
 ### Session 5 — Phase 3, Phase 4 partial, Phase 6.6, mwifiex CVEs
 
