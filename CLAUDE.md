@@ -4,14 +4,15 @@ Guidance for working in this repo.
 
 ## What this is
 
-`binprobe` finds overflow vulnerabilities in binary drivers via two detection strategies:
+`binprobe` finds overflow vulnerabilities in binary drivers via three detection strategies:
 (1) allocation/guard mismatches — a bounds check exists but compares against the wrong
-constant, so the guard permits more bytes than the destination buffer holds; and
+constant, so the guard permits more bytes than the destination buffer holds;
 (2) unguarded copies — a copy sink with a runtime-variable length into a fixed-size buffer
-and no dominating branch constraining the length at all. Target domain is Ghidra-decompiled
-kernel modules (`.ko`). The sample binary is kept OUTSIDE the repo at
-`/home/witchtape/bug-bounty/tp-link-router/decompiled/mt_wifi.ko` and is never copied in;
-run the tool against that path directly. There is no `data/` dir.
+and no dominating branch constraining the length at all; and
+(3) store-extent overflows — constant-length writes through a function parameter exceed the
+guarantee of a dominating guard on a sibling size parameter. Target domain is
+Ghidra-decompiled kernel modules (`.ko`). The sample binary is kept OUTSIDE the repo (never
+copied in); run the tool against its path directly. There is no `data/` dir.
 
 Python package, `src/` layout, `typer` CLI, installed via `pipx`. Entry point:
 `binprobe` → `binprobe.cli:app`.
@@ -366,9 +367,10 @@ against the external `.ko` and confirm the known highs still surface.
 ## Conventions
 
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
-  crossing it. Current largest is `solver.py` (~397), then `test_pcode_alloc_map.py` (~383),
-  `test_pcode_detect.py` (~376), `test_pcode_allocs.py` (~348), `callers.py` (~338),
-  `test_cache.py` (~330), `test_solver.py` (~329). The `cli.py` → `cli/` package split, the `pcode/` →
+  crossing it. Current largest is `solver.py` (400 — at limit, next change needs split),
+  then `test_pcode_alloc_map.py` (~383), `test_pcode_detect.py` (~381),
+  `test_pcode_allocs.py` (~348), `callers.py` (~338), `test_cache.py` (~330),
+  `test_solver.py` (~327). The `cli.py` → `cli/` package split, the `pcode/` →
   `pcode/{ir,analysis,solving}/` subpackage splits, and the `test_solver_multiplier.py`
   split were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).

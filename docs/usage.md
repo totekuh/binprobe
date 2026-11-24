@@ -4,16 +4,16 @@
 
 ```bash
 # Full pipeline: decompile to high-pcode + detect + verify
-binprobe firmware.ko
+binprobe scan firmware.ko
 
 # Scan a directory of pre-generated *.pcode.json directly
-binprobe ./decompiled/functions/
+binprobe scan ./decompiled/functions/
 
 # JSON output
-binprobe firmware.ko --json-output
+binprobe scan firmware.ko --json-output
 
 # SARIF 2.1.0 output (also written to results.sarif)
-binprobe firmware.ko --sarif
+binprobe scan firmware.ko --sarif
 ```
 
 ## Filtering
@@ -21,20 +21,20 @@ binprobe firmware.ko --sarif
 ```bash
 # Keep only high-confidence findings with a gap of at least 16 bytes,
 # in functions whose name matches a regex
-binprobe firmware.ko --confidence high --min-gap 16 --function '^RTMP'
+binprobe scan firmware.ko --confidence high --min-gap 16 --function '^RTMP'
 ```
 
 ## Performance
 
 ```bash
 # Parallelise detection (0 = one worker per CPU, 1 = serial)
-binprobe firmware.ko --jobs 0
+binprobe scan firmware.ko --jobs 0
 
 # Force re-decompilation (ignore cache)
-binprobe firmware.ko --force-decomp
+binprobe scan firmware.ko --force-decomp
 
 # Enable debug logging
-binprobe firmware.ko -v
+binprobe scan firmware.ko -v
 ```
 
 ## Results

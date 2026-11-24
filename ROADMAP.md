@@ -320,12 +320,16 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** infrastructure done (`tests/e2e/cve/`, `test_cve.py`). 2 CVEs attempted:
-  CVE-2017-14491 PASS (unguarded memcpy in `add_resource_record`, capacity 1535 via
-  3-frame caller walk + alloc map + deref-local + false guard bypass),
-  CVE-2017-14493 PASS (unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
-  struct field gap + solver false guard fix for no-bound-const / sub-capacity guards).
-  Runs under `make e2e`.
+- **Status:** 5 CVEs integrated, 3 PASS + 2 xfail. Runs under `make e2e`.
+  - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
+    3-frame caller walk + alloc map + deref-local + false guard bypass.
+  - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
+    struct field gap + solver false guard fix.
+  - CVE-2026-53921 **PASS** — store-extent overflow in `build_ia`, guard guarantees 16,
+    writes reach 29, gap 13.
+  - CVE-2020-12653 **xfail** — gcc x86-64 inlines memcpy, store-extent V1 handles param
+    dests only (needs struct-field dest support, 6.6a).
+  - CVE-2020-12654 **xfail** — same: inlined memcpy + struct-field dest.
 - Effort: ~1 day infrastructure (done) + ongoing per-CVE work
 
 **Candidate CVEs (10 total, source-verified against upstream patches).**
@@ -626,16 +630,12 @@ Not every-commit — release gate / weekly.
 
 Carried forward from sessions 2–3. Priority order.
 
-### O-1 odhcpd CVE-2026-53921 (golden case) — BLOCKED on Phase 6.6
-- Wrong-bound guard, CVSS 9.8, but the vulnerable memcpy has **constant length** (6
-  bytes) at a fixed offset past the guarded region. Guard checks `buflen < 0x10` (16)
-  but writes reach 0x16 (22). Current engine requires variable-length copy sinks.
-- gcc inlines the 6-byte memcpy even at `-O0` (builtin); `-fno-builtin` preserves the
-  call, but the constant-length pattern still doesn't match the solver's framing.
-- **Status:** binary built (`-O0 -fno-builtin`), decomp cached, test fixture added as
-  xfail. Unblocked by Phase 6.6 (store-extent checker).
-- Bonus: 4 other findings in odhcpd (`handle_client_request` wrong-bound gap 128 bytes,
-  `config_parse_interface` unguarded, `send_reconf` unguarded).
+### O-1 odhcpd CVE-2026-53921 (golden case) — DONE
+- Was blocked on Phase 6.6 (store-extent checker). Store-extent V1 shipped in session 5.
+- CVE-2026-53921 flipped from xfail to **PASS**: guard guarantees 16 bytes, writes reach
+  29, gap 13. New SARIF rule `store-extent-overflow` (CWE-787).
+- Bonus findings confirmed: `handle_client_request` wrong-bound gap 128 bytes,
+  `config_parse_interface` unguarded, `send_reconf` unguarded.
 
 ### O-2 Cross-func field offset 0
 - Tier 2c (alloc_map) skips offset 0 entirely (`capacity.py:226`). Offset 0 is the

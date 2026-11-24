@@ -20,6 +20,13 @@ MIPS:LE:32 and ARM:LE:32 shared objects and exercises the real pipeline. Cases a
 organized by category: `allocs/`, `guards/`, `negatives/`, `sinks/` (string, I/O,
 wide-char, buffered I/O), `unguarded/`.
 
+## CVE ground-truth tests
+
+The end-to-end suite also includes CVE rediscovery tests (`tests/e2e/cve/`). Precompiled
+binaries with `cve.toml` metadata are tested against expected findings. Run with `make e2e`
+(set `BINPROBE_CVE=1` to include CVE tests). Currently: 3 PASS (CVE-2017-14491,
+CVE-2017-14493, CVE-2026-53921), 2 xfail (CVE-2020-12653, CVE-2020-12654).
+
 ### Requirements
 
 - Docker

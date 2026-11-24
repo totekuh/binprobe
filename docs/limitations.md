@@ -3,14 +3,16 @@
 ## Capacity linking
 
 Capacity linking is high-confidence only when the destination buffer is genuinely linked to
-an allocation (direct return, out-param write, or shared struct field). When no link is found
-the tool falls back to the single / smallest constant allocation (low confidence) or a stack
-extent, so an unlinked capacity can be wrong.
+an allocation (direct return, out-param write, shared struct field, struct field gap,
+cross-function alloc map, or interprocedural caller walk). When no link is found the tool
+falls back to the single / smallest constant allocation (low confidence) or a stack extent,
+so an unlinked capacity can be wrong.
 
-## Call sinks only
+## Call sinks and constant-length stores
 
-Copy *loops* (`STORE` under a CFG back-edge) are not yet detected. Only call-based write
-sinks are covered.
+Copy *loops* (`STORE` under a CFG back-edge) are not yet detected. Call-based write sinks
+and constant-length STORE ops (via the store-extent checker) are covered, but variable-index
+array writes (`buf[i] = x`) are not.
 
 ## Product sinks require one constant factor
 

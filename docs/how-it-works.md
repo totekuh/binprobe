@@ -30,12 +30,19 @@ Nothing is target-specific: sinks and allocators are matched by generic libc/ker
 
 ## Detection strategies
 
-Two checker classes run in order; the first one that fires for a sink wins:
+Three checker classes run in order; the first one that fires for a sink wins:
 
 - **SolverGuardChecker** — a guard exists but admits more bytes than the buffer holds. Z3
   proves the overflow.
 - **UnguardedCopyChecker** — no dominating branch constrains the copy length at all. The
   overflow is trivially real.
+
+A separate function-level pass runs after the per-sink checkers:
+
+- **Store-extent checker** — constant-length writes (STORE ops and constant-length copy
+  CALLs) through a function parameter exceed the guarantee of a dominating guard on a
+  sibling size parameter. Z3 `Optimize.minimize` proves the minimum guaranteed buffer is
+  too small.
 
 ## Capacity linking
 
@@ -46,5 +53,8 @@ A specific allocation is tied to a specific sink buffer through one of:
 | Direct | high | Destination derives (def-use) from allocation's return value |
 | Out-param | high | Allocator returns buffer through pointer argument (Ghidra `INDIRECT` model) |
 | Field-matched | high | Allocation stored into struct field the destination is loaded from (order-independent) |
+| Struct field gap | medium | Byte gap between consecutive PTRADD/PTRSUB offsets on the same base parameter |
+| Cross-func field | medium | Allocation indexed by struct-field offset from `alloc_map.json` (ghidra-decomp `--alloc-map`) |
+| Caller-param walk | medium | Destination traced through function parameters up the callgraph (3 frames max, cycle-safe) |
 | Unlinked | low | Single / smallest constant allocation in the function |
 | Stack | low | Largest recovered stack-local extent (only when destination is a stack slot) |

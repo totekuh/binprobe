@@ -12,7 +12,7 @@ A Z3 solver then verifies whether a concrete input exists that passes the guard 
 ## Quick demo
 
 ```bash
-binprobe firmware.ko
+binprobe scan firmware.ko
 ```
 
 ```
@@ -32,7 +32,7 @@ binprobe firmware.ko
 - **Capacity linking** — ties the destination buffer to its allocation across function boundaries (7-tier: direct, out-param, field-matched, struct field gap, cross-function alloc map, interprocedural caller walk, stack locals)
 - **Unguarded copy detection** — catches missing bounds checks, not just wrong ones; sees through false guards (protocol checks, lower bounds, unevaluable comparisons)
 - **Path verification** — simultaneous multi-guard Z3 feasibility check eliminates false positives where individual guards look insufficient but collectively constrain the length
-- **CVE-tested** — validated against real CVEs (CVE-2017-14491 dnsmasq heap overflow, CVE-2017-14493 dnsmasq DHCPv6 stack overflow — both confirmed)
+- **CVE-tested** — validated against real CVEs (CVE-2017-14491 dnsmasq heap overflow, CVE-2017-14493 dnsmasq DHCPv6 stack overflow, CVE-2026-53921 odhcpd store-extent overflow — all confirmed)
 - **SARIF output** — findings drop into code-scanning dashboards and IDEs
 - **Caching** — decompilation results are cached by SHA-256; re-runs are instant
 
@@ -60,7 +60,7 @@ make install
 ## Commands
 
 ```
-binprobe TARGET              Full pipeline: decompile + detect + verify
+binprobe scan TARGET         Full pipeline: decompile + detect + verify
   -o, --output DIR           Results output directory
   --json-output              JSON instead of human-readable report
   --sarif                    SARIF 2.1.0 output
@@ -70,6 +70,9 @@ binprobe TARGET              Full pipeline: decompile + detect + verify
   --jobs N                   Parallel workers (0 = per CPU, 1 = serial)
   -v, --verbose              Enable debug logging
   --force-decomp             Force re-decompilation
+
+binprobe cache list|clear|info   Manage decompilation cache
+binprobe results list|show|clear Manage scan results cache
 ```
 
 ## License
