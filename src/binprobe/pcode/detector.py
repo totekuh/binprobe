@@ -29,6 +29,7 @@ from .analysis.dataflow import SliceTooLarge, backward_slice
 from .analysis.sinks import find_sinks
 from .ir.cfg import Dominators
 from .ir.model import Func, input_vn
+from .solving.path_verify import verify_path
 from .solving.solver import SolverGuardChecker, compare_ops
 from .solving.unguarded import UnguardedCopyChecker
 
@@ -137,7 +138,14 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None):
             alloc_line=alloc_line,
             length_multiplier=sink.length_multiplier,
         )
-        out.extend(run_checkers(CHECKERS, ctx))
+        candidates = run_checkers(CHECKERS, ctx)
+        for cand in candidates:
+            pv = verify_path(func, sink, capacity, width_bytes * 8)
+            if pv is False:
+                log.debug("path verify UNSAT, dropping %s/%s", func.name, sink.callee)
+                continue
+            cand["path_verified"] = pv is True
+            out.append(cand)
 
     return out
 
