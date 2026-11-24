@@ -62,7 +62,7 @@ def _unguarded_candidate(ctx):
         "inclusive": False,
         "width_bits": ctx.width_bytes * 8,
         "capacity_source": ctx.cap_source,
-        "capacity_confidence": ctx.cap_conf,
+        "capacity_confidence": ctx.cap_conf.name,
         "guard_type": "none",
         "z3_status": "not_applicable",
         "z3_witness": None,
