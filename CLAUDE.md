@@ -89,8 +89,10 @@ orchestrator:
   buffer is its kernel source, not the user destination; also includes I/O sinks: `recv`,
   `read`, `write`, `send`, `sendto`, `pread`, `pread64`, `recvfrom`). Wide-char sinks
   (`wmemcpy`, `wmemmove`, `wmemset`, `wcsncpy`, `wcsncat`) and NUL-terminated variants
-  (`wcscpy`, `wcscat`, `gets`, `realpath`, `getwd`) are also tracked. `gets_s` has
-  length at arg 1; `SINK_DEST["realpath"] = 1`.
+  (`wcscpy`, `wcscat`, `gets`, `realpath`, `getwd`) are also tracked. Project-specific
+  wrappers with identical arg layout: `os_memcpy`/`os_memmove`/`os_memset`
+  (wpa_supplicant), `zmemcpy` (zlib). `gets_s` has length at arg 1;
+  `SINK_DEST["realpath"] = 1`.
 - `pointers.py` — `resolve_pointer(vn)` → `(base_key, offset)` folding add/sub offsets;
   `dest_fields(dest_vn)` → the set of struct fields a destination buffer may be loaded from.
 - `allocs.py` — allocator discovery + constant sizing only (`"alloc" in name` +
@@ -390,10 +392,9 @@ against the external `.ko` and confirm the known highs still surface.
 
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
   crossing it. Current largest is `solver.py` (400 — at limit, next change needs split),
-  then `test_pcode_alloc_map.py` (~383), `test_pcode_detect.py` (~381),
-  `test_pcode_allocs.py` (~378), `test_pcode_capacity.py` (~375), `test_cache.py` (~362),
-  `test_solver_edges.py` (~357), `store_extent.py` (~356), `callers.py` (~338),
-  `test_pcode_model.py` (~326), `capacity.py` (~312). The `cli.py` → `cli/` package split, the `pcode/` →
+  then `test_pcode_allocs.py` (~390), `test_pcode_alloc_map.py` (~383),
+  `test_pcode_detect.py` (~381), `test_pcode_capacity.py` (~375), `test_cache.py` (~362),
+  `test_solver_edges.py` (~357), `store_extent.py` (~356), `callers.py` (~338). The `cli.py` → `cli/` package split, the `pcode/` →
   `pcode/{ir,analysis,solving}/` subpackage splits, and the `test_solver_multiplier.py`
   split were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).
