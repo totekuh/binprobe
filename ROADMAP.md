@@ -204,10 +204,12 @@ False-positive resistance and missing positive patterns.
 
 ## Phase 5: Untested Modules + Failure Paths
 
-### 5.1 CLI subcommands
-- `cli/cache_cmd.py` — `list`, `clear`, `info`: zero tests
-- `cli/results_cmd.py` — `list`, `show`, `clear`, `_filter_confidence`: zero tests
-- **Files:** new `tests/unit/cli/test_cache_cmd.py`, `tests/unit/cli/test_results_cmd.py`
+### 5.1 CLI subcommands — DONE
+- 15 tests for `cache_cmd.py` (list/clear/info) in `test_cache_cmd.py`
+- 19 tests for `results_cmd.py` (list/show/clear + `_filter_confidence` + `_find_entry`)
+  in `test_results_cmd.py`
+- Uses `typer.testing.CliRunner` with monkeypatched `CACHE_DIR`/`RESULTS_DIR`
+- **Files:** `tests/unit/cli/test_cache_cmd.py`, `tests/unit/cli/test_results_cmd.py`
 
 ### 5.2 Failure paths
 - `detect()` with empty directory (0 pcode files)
