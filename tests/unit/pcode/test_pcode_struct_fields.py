@@ -64,8 +64,8 @@ class TestStructFieldCapacity:
         assert cap == 48
         assert "152..200" in detail
 
-    def test_non_param_base_returns_none(self):
-        """PTRADD on a stack local — not a struct pointer param."""
+    def test_stack_base_still_works(self):
+        """PTRADD on a stack local — gap is valid (struct on stack)."""
         f = mkfunc(
             ops=[
                 op(0, "PTRADD", out="vdest", ins=[vn("vbase"), const(19), const(8)]),
@@ -75,7 +75,9 @@ class TestStructFieldCapacity:
             calls=_calls([(2, "memcpy", [vn("vdest"), vn("vsrc"), vn("vn")])]),
             varnodes=[_stack_vn()],
         )
-        assert struct_field_capacity(f, "vdest") == (None, None)
+        cap, detail = struct_field_capacity(f, "vdest")
+        assert cap == 16
+        assert "152..168" in detail
 
     def test_variable_index_skipped(self):
         """PTRADD with a varnode index (not const) is ignored in offset scan."""
@@ -170,3 +172,64 @@ class TestStructFieldCapacity:
         cap, detail = struct_field_capacity(f, "vdest")
         assert cap == 16
         assert "152..168" in detail
+
+    def test_int_add_basic_gap(self):
+        """INT_ADD(param, 884) as dest, INT_ADD(param, 920) elsewhere → gap 36."""
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="vdest", ins=[vn("vbase"), const(884)]),
+                op(1, "INT_ADD", out="vother", ins=[vn("vbase"), const(920)]),
+                op(2, "CALL", addr="1000"),
+            ],
+            calls=_calls([(2, "memcpy", [vn("vdest"), vn("vsrc"), vn("vn")])]),
+            varnodes=[PARAM1],
+        )
+        cap, detail = struct_field_capacity(f, "vdest")
+        assert cap == 36
+        assert "884..920" in detail
+
+    def test_call_return_base(self):
+        """Dest from CALL return + INT_ADD offset (CVE-2015-1863 pattern)."""
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vret", addr="a000"),
+                op(1, "CAST", out="vcast", ins=[vn("vret")]),
+                op(2, "INT_ADD", out="vdest", ins=[vn("vcast"), const(100)]),
+                op(3, "INT_ADD", out="vother", ins=[vn("vcast"), const(132)]),
+                op(4, "CALL", addr="b000"),
+            ],
+            calls=_calls([(4, "memcpy", [vn("vdest"), vn("vsrc"), vn("vlen")])]),
+        )
+        cap, detail = struct_field_capacity(f, "vdest")
+        assert cap == 32
+        assert "100..132" in detail
+
+    def test_phi_node_base(self):
+        """Dest through MULTIEQUAL (phi) + INT_ADD — same base from two paths."""
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vret1", addr="a000"),
+                op(1, "CALL", out="vret2", addr="a000"),
+                op(2, "MULTIEQUAL", out="vphi", ins=[vn("vret1"), vn("vret2")]),
+                op(3, "INT_ADD", out="vdest", ins=[vn("vphi"), const(200)]),
+                op(4, "INT_ADD", out="vother", ins=[vn("vphi"), const(264)]),
+                op(5, "CALL", addr="b000"),
+            ],
+            calls=_calls([(5, "memcpy", [vn("vdest"), vn("vsrc"), vn("vlen")])]),
+        )
+        cap, detail = struct_field_capacity(f, "vdest")
+        assert cap == 64
+        assert "200..264" in detail
+
+    def test_zero_offset_rejected(self):
+        """INT_ADD(base, 0) gives offset 0 — struct base, not a field."""
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="vdest", ins=[vn("vbase"), const(0)]),
+                op(1, "INT_ADD", out="vother", ins=[vn("vbase"), const(32)]),
+                op(2, "CALL", addr="1000"),
+            ],
+            calls=_calls([(2, "memcpy", [vn("vdest"), vn("vsrc"), vn("vn")])]),
+            varnodes=[PARAM1],
+        )
+        assert struct_field_capacity(f, "vdest") == (None, None)
