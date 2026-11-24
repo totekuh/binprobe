@@ -211,14 +211,18 @@ False-positive resistance and missing positive patterns.
 - Uses `typer.testing.CliRunner` with monkeypatched `CACHE_DIR`/`RESULTS_DIR`
 - **Files:** `tests/unit/cli/test_cache_cmd.py`, `tests/unit/cli/test_results_cmd.py`
 
-### 5.2 Failure paths
-- `detect()` with empty directory (0 pcode files)
-- `detect()` with all files failing (should return failures, 0 candidates)
-- Corrupt/truncated JSON in `Func.load`
-- Corrupt cache manifest (`_read_manifest` catches JSONDecodeError, never tested)
-- Empty blocks list in `Func.from_dict`
-- `SliceTooLarge` captured inside `_detect_file`
-- **Files:** various test files
+### 5.2 Failure paths — DONE
+- **Production fix:** `_detect_file` now catches `Exception` (not just 4 types) —
+  unexpected errors logged at WARNING, known at DEBUG. Prevents single malformed
+  function from crashing entire scan.
+- 8 tests in `test_pcode_failures.py` (new): empty dir, all-fail, mixed good/bad,
+  SliceTooLarge capture, unexpected TypeError capture, WARNING vs DEBUG log levels
+- 9 tests in `test_pcode_model.py`: Func.load corrupt JSON + missing file,
+  Func.from_dict empty blocks + malformed varnodes/blocks, _entry_block 3-tier
+  fallback, compute_dominators empty CFG
+- 2 tests in `test_cache.py`: corrupt manifest JSON → cache miss + WARNING log
+- **Files:** `detector.py` (fix), `test_pcode_failures.py` (new),
+  `test_pcode_model.py`, `test_cache.py`
 
 ### 5.3 Underexercised functions
 - `resolve_pointer` — depth limit (>64), SUB path, LOAD/CALL opaque return

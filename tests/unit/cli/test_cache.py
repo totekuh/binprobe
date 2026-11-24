@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -328,3 +329,34 @@ class TestCachePopulateAndRetrieve:
         result, _h = get_cached_decomp(fake_binary)
         assert result is not None
         assert (result / "functions" / name).exists()
+
+
+class TestCorruptManifest:
+    def test_corrupt_json_treated_as_cache_miss(self, cache_home, fake_binary):
+        file_hash = hash_file(fake_binary)
+        decomp_dir = cache_home / file_hash
+        functions_dir = decomp_dir / "functions"
+        functions_dir.mkdir(parents=True)
+        (functions_dir / "func.pcode.json").write_text("{}")
+
+        manifest = decomp_dir / MANIFEST_NAME
+        manifest.write_text("{not valid json at all")
+
+        result, _h = get_cached_decomp(fake_binary)
+        assert result is None
+
+    def test_corrupt_manifest_logs_warning(self, cache_home, fake_binary, caplog):
+        file_hash = hash_file(fake_binary)
+        decomp_dir = cache_home / file_hash
+        functions_dir = decomp_dir / "functions"
+        functions_dir.mkdir(parents=True)
+        (functions_dir / "func.pcode.json").write_text("{}")
+
+        manifest = decomp_dir / MANIFEST_NAME
+        manifest.write_text("{not valid json at all")
+
+        with caplog.at_level(logging.WARNING, logger="binprobe.cache"):
+            get_cached_decomp(fake_binary)
+        warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert len(warnings) >= 1
+        assert "corrupt" in warnings[0].message.lower()

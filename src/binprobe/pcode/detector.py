@@ -210,6 +210,9 @@ def _detect_file(pf):
     except (ValueError, KeyError, OSError, SliceTooLarge) as e:
         log.debug("failed to analyse %s: %s: %s", pf, type(e).__name__, e)
         return (False, 0, [], f"{pf}: {type(e).__name__}: {e}")
+    except Exception as e:
+        log.warning("unexpected error analysing %s: %s: %s", pf, type(e).__name__, e)
+        return (False, 0, [], f"{pf}: {type(e).__name__}: {e}")
     log.debug("%s: %d sinks, %d candidates", pf, len(sinks), len(cands))
     return (True, len(sinks), cands, None)
 

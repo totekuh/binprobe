@@ -5,6 +5,8 @@ suite needs no binary, Ghidra or Docker. Integrated detection on real compiled
 code is covered by the Docker e2e suite (``tests/e2e``, ``make e2e``).
 """
 
+import json
+
 import pytest
 from _pcode_builders import A0, FIELD, blk, const, mkfunc, op, vn
 from _pcode_builders import calls as _calls
@@ -12,7 +14,7 @@ from _pcode_builders import calls as _calls
 from binprobe.pcode.analysis.capacity import allocation_fields
 from binprobe.pcode.analysis.dataflow import backward_slice
 from binprobe.pcode.analysis.pointers import dest_fields, resolve_pointer
-from binprobe.pcode.ir.cfg import Dominators
+from binprobe.pcode.ir.cfg import Dominators, _entry_block, compute_dominators
 from binprobe.pcode.ir.model import Func
 
 
@@ -169,3 +171,62 @@ class TestPointers:
             varnodes=[A0],
         )
         assert resolve_pointer(f, "vchurn") == FIELD
+
+
+class TestFuncLoadFailures:
+    def test_corrupt_json_raises(self, tmp_path):
+        p = tmp_path / "bad.pcode.json"
+        p.write_text("{not valid json")
+        with pytest.raises(json.JSONDecodeError):
+            Func.load(p)
+
+    def test_nonexistent_raises_oserror(self):
+        with pytest.raises(FileNotFoundError):
+            Func.load("/no/such/file.pcode.json")
+
+
+class TestFuncFromDictEdgeCases:
+    def test_empty_blocks_produces_empty_cfg(self):
+        f = Func.from_dict({"schema_version": 7, "ops": [], "blocks": []})
+        assert f.blocks == []
+        assert f.blocks_by_id == {}
+
+    def test_malformed_varnodes_raises_key_error(self):
+        with pytest.raises(KeyError):
+            Func.from_dict({"schema_version": 7, "ops": [], "varnodes": [{"size": 4}]})
+
+    def test_malformed_blocks_raises_key_error(self):
+        with pytest.raises(KeyError):
+            Func.from_dict({"schema_version": 7, "ops": [], "blocks": [{"pred": [], "succ": []}]})
+
+
+class TestEntryBlockFallbacks:
+    def test_no_pred_fallback(self):
+        f = mkfunc(
+            entry="",
+            blocks=[
+                blk(5, [3], [], []),
+                blk(3, [], [], []),
+            ],
+        )
+        assert _entry_block(f) == 3
+
+    def test_lowest_id_fallback(self):
+        f = mkfunc(
+            entry="",
+            blocks=[
+                blk(5, [3], [], []),
+                blk(3, [5], [], []),
+            ],
+        )
+        assert _entry_block(f) == 3
+
+    def test_empty_blocks_returns_none(self):
+        f = mkfunc(blocks=[])
+        assert _entry_block(f) is None
+
+
+class TestComputeDominatorsEmpty:
+    def test_empty_cfg_returns_empty_dict(self):
+        f = mkfunc(blocks=[])
+        assert compute_dominators(f) == {}
