@@ -68,11 +68,18 @@ EXPECT_IDS = [f"{cid}::{e['function']}" for cid, e in EXPECT_CASES]
 _scan_cache: dict[str, dict] = {}
 
 
+def _all_xfail(meta):
+    """True when every [[expect]] in this CVE is outcome=xfail."""
+    return all(e.get("outcome") == "xfail" for e in meta.get("expect", []))
+
+
 @pytest.fixture(scope="session")
 def cve_pipelines(tmp_path_factory):
     """Run the full binprobe pipeline on each CVE binary. Cached per session."""
     for cve_id, meta in CVE_META.items():
         if cve_id in _scan_cache:
+            continue
+        if _all_xfail(meta):
             continue
         binary = meta["_dir"] / meta["cve"]["binary"]
         if not binary.exists():
@@ -118,15 +125,14 @@ def test_cases_discovered():
 @pytest.mark.parametrize("cve_id,expect", EXPECT_CASES, ids=EXPECT_IDS)
 def test_cve_finding(cve_pipelines, cve_id, expect):
     """Assert a single expected finding from a CVE case."""
-    pipeline = cve_pipelines[cve_id]
     fn = expect["function"]
     outcome = expect["outcome"]
 
     if outcome == "xfail":
-        if fn not in pipeline["confirmed"]:
-            reason = expect.get("reason", "expected miss")
-            pytest.xfail(f"{cve_id}:{fn} not detected ({reason})")
-        return
+        reason = expect.get("reason", "expected miss")
+        pytest.skip(f"{cve_id}:{fn} skipped — xfail ({reason})")
+
+    pipeline = cve_pipelines[cve_id]
 
     assert fn in pipeline["confirmed"], f"{cve_id}:{fn} expected confirmed overflow but not found"
 

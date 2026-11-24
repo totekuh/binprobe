@@ -341,9 +341,9 @@ Each is 1+ day effort. Ordered by value/effort ratio.
     < capacity 0x100). Stack local capacity via RSP-relative offset matching.
   - CVE-2026-53921 **PASS** — store-extent overflow in `build_ia`, guard guarantees 16,
     writes reach 29, gap 13.
-  - CVE-2020-12653 **xfail** — gcc x86-64 inlines memcpy, store-extent V1 handles param
-    dests only (needs struct-field dest support, 6.6a).
-  - CVE-2020-12654 **xfail** — same: inlined memcpy + struct-field dest.
+  - CVE-2020-12653 **skipped** — gcc x86-64 inlines memcpy, store-extent V1 handles param
+    dests only (needs struct-field dest support, 6.6a). Scan skipped to save ~15s.
+  - CVE-2020-12654 **skipped** — same blocker. Re-enable when 6.6a ships.
 - Effort: ~1 day infrastructure (done) + ongoing per-CVE work
 
 **Candidate CVEs (10 total, source-verified against upstream patches).**

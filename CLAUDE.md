@@ -382,8 +382,8 @@ make help           # list available targets
   CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) PASS,
   CVE-2026-53921 (odhcpd `build_ia` store-extent overflow) PASS,
   CVE-2020-8597 (pppd `eap_request` unguarded + `eap_response` signed guard mismatch) PASS,
-  CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) xfail (inlined memcpy),
-  CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) xfail (inlined memcpy).
+  CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (inlined memcpy, needs 6.6a),
+  CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) skipped (inlined memcpy, needs 6.6a).
   Runs under `make e2e` with `BINPROBE_CVE=1`.
 
 The real driver is checked only **manually, outside the suite**: run the installed CLI
