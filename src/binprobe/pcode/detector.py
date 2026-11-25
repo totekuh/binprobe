@@ -33,6 +33,7 @@ from .solving.path_verify import verify_path
 from .solving.solver import SolverGuardChecker, compare_ops
 from .solving.store_extent import check_store_extent
 from .solving.unguarded import UnguardedCopyChecker
+from .solving.unguarded_stores import check_unguarded_stores
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ def _addr_int(hexstr):
         return 0
 
 
-def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None):
+def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None, struct_map=None):
     """Return overflow candidates (candidate dicts) for one function.
 
     ``sinks`` may be passed in to avoid recomputing :func:`find_sinks`.
@@ -159,6 +160,11 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None):
         c["path_verified"] = True
     out.extend(extent_cands)
 
+    ug_store_cands = check_unguarded_stores(func, struct_map, global_field_caps)
+    for c in ug_store_cands:
+        c["path_verified"] = True
+    out.extend(ug_store_cands)
+
     return out
 
 
@@ -191,6 +197,7 @@ def _dedup_sort(candidates):
 
 _global_field_caps = None
 _global_caller_ctx = None
+_global_struct_map = None
 
 
 def _detect_file(pf):
@@ -206,6 +213,7 @@ def _detect_file(pf):
             sinks=sinks,
             global_field_caps=_global_field_caps,
             caller_ctx=ctx,
+            struct_map=_global_struct_map,
         )
     except (ValueError, KeyError, OSError, SliceTooLarge) as e:
         log.debug("failed to analyse %s: %s: %s", pf, type(e).__name__, e)
@@ -222,10 +230,13 @@ def detect(decomp_dir, jobs=1):
 
     Returns ``(candidates, n_funcs, n_sinks, failures)``.
     """
-    global _global_field_caps, _global_caller_ctx  # noqa: PLW0603
+    global _global_field_caps, _global_caller_ctx, _global_struct_map  # noqa: PLW0603
 
     decomp_dir = Path(decomp_dir)
     _global_field_caps = load_field_caps(decomp_dir)
+    from .analysis.struct_map import StructMap
+
+    _global_struct_map = StructMap.load(decomp_dir / "struct_map.json")
     callgraph = load_callgraph(decomp_dir)
     _global_caller_ctx = (
         {"callgraph": callgraph, "decomp_dir": str(decomp_dir)} if callgraph else None
