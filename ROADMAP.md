@@ -307,7 +307,14 @@ Each is 1+ day effort. Ordered by value/effort ratio.
   that reference the same base (or a field at the same struct base + different offset).
 - **Hard parts:** struct base identity without type info; distinguishing field guards
   from unrelated comparisons; cross-field offset arithmetic.
-- Effort: ~2-3 days
+- **Blocked on:** ghidra-decomp `--build-kernel-gdt` (kernel GDT builder) + binprobe
+  `--struct-map` integration. Without struct field sizes from a GDT, capacity recovery
+  for stripped .ko files returns wrong values (struct_field_gap underestimates, alloc_map
+  has no sizes). Handoff doc: `~/tools/ghidra-decomp/HANDOFF_kernel_gdt.md`.
+- **binprobe side (ready to implement once GDT ships):** bump ghidra-decomp >=1.4.0,
+  add `--struct-map` + `--gdt` passthrough to cache.py, build struct_map.py loader,
+  new `unguarded_stores.py` checker module (~200 lines), integrate in detector.py.
+- Effort: ~2-3 days binprobe side + ghidra-decomp GDT builder
 
 ### 6.7 General forward indexing analysis
 - BinAbsInspector checks every LOAD/STORE in function; we only check named copy sinks
