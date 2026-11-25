@@ -12,7 +12,8 @@ from _pcode_builders import calls as _calls
 
 from binprobe.pcode.analysis.checkers import Checker, SinkContext, run_checkers
 from binprobe.pcode.analysis.sinks import find_sinks
-from binprobe.pcode.detector import CHECKERS, _dedup_sort, detect, detect_in_func
+from binprobe.pcode.analysis.struct_map import StructMap
+from binprobe.pcode.detector import CHECKERS, detect, detect_in_func
 
 
 class TestGuardConst:
@@ -325,57 +326,50 @@ class TestSolverBeatsUnguarded:
         assert isinstance(CHECKERS[0], SolverGuardChecker)
 
 
-class TestDedupSort:
-    """Direct tests for _dedup_sort: deduplication and sort order."""
+class TestNoSinksUnguardedStores:
+    """detect_in_func must run check_unguarded_stores when no CALL sinks exist."""
 
-    @staticmethod
-    def _cand(
-        func="f", alloc=64, guard_const=128, guard_type="wrong_bound", confidence="high", gap=64
-    ):
-        return {
-            "file": "test.pcode.json",
-            "func_addr_hex": "1000",
-            "function": func,
-            "alloc_size": alloc,
-            "guard_const": guard_const,
-            "guard_type": guard_type,
-            "capacity_confidence": confidence,
-            "gap": gap,
+    _SMAP = StructMap(
+        {
+            "test_struct": {
+                "size": 256,
+                "fields": [
+                    {"offset": 0, "name": "hdr", "size": 4, "type": "u32"},
+                    {"offset": 4, "name": "buf", "size": 50, "type": "u8[50]"},
+                    {"offset": 54, "name": "next", "size": 8, "type": "ptr"},
+                    {"offset": 100, "name": "flags", "size": 4, "type": "u32"},
+                    {"offset": 200, "name": "tail", "size": 8, "type": "u64"},
+                ],
+            }
         }
+    )
 
-    def test_identical_candidates_deduped(self):
-        c = self._cand()
-        assert len(_dedup_sort([c, c.copy()])) == 1
-
-    def test_different_guard_const_kept(self):
-        a = self._cand(guard_const=128)
-        b = self._cand(guard_const=256)
-        assert len(_dedup_sort([a, b])) == 2
-
-    def test_different_guard_type_kept(self):
-        a = self._cand(guard_type="wrong_bound")
-        b = self._cand(guard_type="none", guard_const=None, gap=None)
-        assert len(_dedup_sort([a, b])) == 2
-
-    def test_sort_high_confidence_first(self):
-        low = self._cand(func="low", confidence="low", gap=100)
-        high = self._cand(func="high", confidence="high", gap=50)
-        result = _dedup_sort([low, high])
-        assert result[0]["function"] == "high"
-        assert result[1]["function"] == "low"
-
-    def test_sort_larger_gap_first(self):
-        small = self._cand(func="small", gap=50)
-        big = self._cand(func="big", gap=100)
-        result = _dedup_sort([small, big])
-        assert result[0]["function"] == "big"
-        assert result[1]["function"] == "small"
-
-    def test_unguarded_gap_none_sorts_before_numeric_gap(self):
-        guarded = self._cand(func="guarded", gap=50)
-        unguarded = self._cand(func="unguarded", gap=None, guard_type="none", guard_const=None)
-        result = _dedup_sort([guarded, unguarded])
-        assert result[0]["function"] == "unguarded"
-
-    def test_empty_input(self):
-        assert _dedup_sort([]) == []
+    def test_unguarded_stores_fires_without_call_sinks(self):
+        param_buf = {
+            "vn": "vbuf",
+            "highvar": "param_1",
+            "storage": {"description": "RDI:8", "kind": "register", "register": "RDI"},
+        }
+        param_src = {
+            "vn": "vsrc",
+            "highvar": "param_2",
+            "storage": {"description": "RSI:8", "kind": "register", "register": "RSI"},
+        }
+        f = mkfunc(
+            ops=[
+                op(0, "LOAD", out="vlen", ins=[const(433, 8), vn("vsrc")], addr="a0"),
+                op(1, "INT_ADD", out="vd1", ins=[vn("vbuf"), const(4)]),
+                op(2, "STORE", ins=[const(433, 8), vn("vd1"), vn("vlen", 8)], addr="a1"),
+                op(3, "INT_ADD", out="vd2", ins=[vn("vbuf"), vn("vlen")]),
+                op(4, "STORE", ins=[const(433, 8), vn("vd2"), const(0, 8)], addr="a2"),
+                op(5, "INT_ADD", out="vd3", ins=[vn("vbuf"), const(100)]),
+                op(6, "STORE", ins=[const(433, 8), vn("vd3"), const(0, 4)], addr="a3"),
+                op(7, "INT_ADD", out="vd4", ins=[vn("vbuf"), const(200)]),
+                op(8, "STORE", ins=[const(433, 8), vn("vd4"), const(0, 8)], addr="a4"),
+            ],
+            varnodes=[param_buf, param_src],
+        )
+        assert find_sinks(f) == []
+        cands = detect_in_func(f, struct_map=self._SMAP)
+        assert len(cands) >= 1
+        assert any(c["sink"] == "inlined_memcpy" for c in cands)

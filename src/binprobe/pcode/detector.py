@@ -64,12 +64,16 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None, st
     out = []
 
     if not sinks:
-        # No variable-length sinks, but store-extent may still find overflows
-        # from constant-length writes through parameter pointers.
+        out = []
         extent_cands = check_store_extent(func)
         for c in extent_cands:
             c["path_verified"] = True
-        return extent_cands
+        out.extend(extent_cands)
+        ug_store_cands = check_unguarded_stores(func, struct_map, global_field_caps)
+        for c in ug_store_cands:
+            c["path_verified"] = True
+        out.extend(ug_store_cands)
+        return out
 
     # Computed once per function and reused across every sink.
     allocs = find_allocations(func)

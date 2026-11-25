@@ -348,7 +348,8 @@ make help           # list available targets
   `pcode/test_pcode_stack_local.py` (RSP/ESP stack local capacity + _is_stack_dest),
   `pcode/test_pcode_struct_fields.py` (struct field gap capacity),
   `pcode/test_pcode_alloc_map.py` (alloc map loading/cross-func/caller walk),
-  `pcode/test_pcode_detect.py` (guard/polarity/parallel/checker ordering/dedup),
+  `pcode/test_pcode_detect.py` (guard/polarity/parallel/checker ordering/no-sinks dispatch),
+  `pcode/test_pcode_dedup.py` (dedup_sort deduplication and sort order),
   `pcode/test_pcode_failures.py` (detector failure paths: empty dir, all-fail,
   SliceTooLarge, unexpected exceptions, log levels),
   `solving/test_solver.py` (Z3 guard reasoning),
@@ -390,9 +391,9 @@ make help           # list available targets
   CVE-2026-53921 (odhcpd `build_ia` store-extent overflow) PASS,
   CVE-2020-8597 (pppd `eap_request` unguarded + `eap_response` signed guard mismatch) PASS,
   CVE-2015-1863 (wpa_supplicant `p2p_add_device` unguarded memcpy into heap struct field) PASS,
-  CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (rebuilt with DWARF debug info, capacity recovery still fails),
-  CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) skipped (rebuilt with DWARF debug info, capacity recovery still fails),
-  CVE-2020-24490 (BleedingTooth `process_adv_report`) skipped (inlined memcpy, needs 6.6a).
+  CVE-2020-24490 (BleedingTooth `process_adv_report` inlined memcpy, STORE-based detection) PASS,
+  CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (inlined memcpy detected but capacity=1 from wrong struct_map match),
+  CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) skipped (inlined memcpy detected but capacity=1 from struct_field_gap on adjacent offsets).
   Runs under `make e2e` with `BINPROBE_CVE=1`.
 
 The real driver is checked only **manually, outside the suite**: run the installed CLI
@@ -403,7 +404,7 @@ against the external `.ko` and confirm the known highs still surface.
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
   crossing it. Current largest is `solver.py` (400 — at limit, next change needs split),
   then `test_pcode_allocs.py` (~390), `test_pcode_alloc_map.py` (~383),
-  `test_pcode_detect.py` (~381), `test_pcode_capacity.py` (~372), `test_cache.py` (~364),
+  `test_pcode_detect.py` (~375), `test_pcode_capacity.py` (~372), `test_cache.py` (~364),
   `test_solver_edges.py` (~357), `store_extent.py` (~356), `callers.py` (~338),
   `capacity.py` (~335). The `cli.py` → `cli/` package split, the `pcode/` →
   `pcode/{ir,analysis,solving}/` subpackage splits, the `test_solver_multiplier.py`
