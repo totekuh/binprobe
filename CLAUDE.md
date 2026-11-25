@@ -25,13 +25,15 @@ generic: it matches only public libc/kernel function names, never any target's o
 
 Sequence lives in `cli/scan.py:run_scan()`:
 
-1. **Decompile + cache** (`cache.py`) — run `ghidra-decomp --combined --pcode --alloc-map` on the
-   binary, cache output in `~/.cache/binprobe/<sha256>/`. Cache keyed by file SHA-256
-   with a manifest that records the function count; reused only on hash match AND matching
-   on-disk `*.pcode.json` count (a partial/legacy cache is a miss), re-run on mismatch or
+1. **Decompile + cache** (`cache.py`) — run `ghidra-decomp --combined --pcode --alloc-map
+   --struct-map` on the binary, cache output in `~/.cache/binprobe/<sha256>/`. Cache keyed
+   by file SHA-256 with a manifest that records the function count and `--gdt` path (if
+   any); reused only on hash match AND matching on-disk `*.pcode.json` count AND matching
+   gdt (a partial/legacy cache or gdt mismatch is a miss), re-run on mismatch or
    `--force-decomp`. Decompiles into a temp dir then atomically swaps it in under a per-hash
    lock; raises if ghidra exits 0 with zero functions. Skipped when the target is already a
-   directory of `*.pcode.json`.
+   directory of `*.pcode.json`. CLI `--gdt PATH` passes a Ghidra type archive through to
+   ghidra-decomp.
 2. **Detect** (`pcode/` package) — sink-anchored data-flow over the per-function
    `*.pcode.json`. Emits deduped `candidates`, sorted high-confidence first then by gap.
    `detect(decomp_dir, jobs=1)` returns `(candidates, n_funcs, n_sinks, failures)`; a file
@@ -333,6 +335,7 @@ make help           # list available targets
 - **Unit** — pure-python, every `Func` built in-memory with `mkfunc`; no Ghidra, Docker or
   binary. Tests are organized into subpackages under `tests/unit/`:
   `cli/test_cache.py` (cache management + corrupt manifest),
+  `cli/test_cache_gdt.py` (`--gdt` passthrough + cache invalidation on gdt mismatch),
   `cli/test_cache_cmd.py` (`binprobe cache` list/clear/info subcommands),
   `cli/test_cli_sarif.py` (CLI + SARIF output),
   `cli/test_results_cache.py` (results cache read/write/list),
@@ -366,7 +369,7 @@ make help           # list available targets
   `allocs/alloc_variants.c`, `guards/guard_basic.c`, `guards/guard_compound.c`,
   `negatives/negatives.c`, `sinks/sink_io.c`, `sinks/sink_string.c`,
   `sinks/sink_wchar.c`, `sinks/sink_buffered_io.c`, `sinks/sink_wrappers.c`,
-  `unguarded/unguarded.c` — with
+  `structural/structural.c`, `unguarded/unguarded.c` — with
   shared `stubs.c` (local sink/allocator stubs so each call
   stays a named direct call; a PIC `.so` otherwise collapses imports into `_MIPS_STUBS_`)
   and `sink.h`. `tests/e2e/build.sh` handles cross-compilation. The compose file lives at
@@ -387,8 +390,8 @@ make help           # list available targets
   CVE-2026-53921 (odhcpd `build_ia` store-extent overflow) PASS,
   CVE-2020-8597 (pppd `eap_request` unguarded + `eap_response` signed guard mismatch) PASS,
   CVE-2015-1863 (wpa_supplicant `p2p_add_device` unguarded memcpy into heap struct field) PASS,
-  CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (inlined memcpy, needs 6.6a),
-  CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) skipped (inlined memcpy, needs 6.6a),
+  CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (rebuilt with DWARF debug info, capacity recovery still fails),
+  CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) skipped (rebuilt with DWARF debug info, capacity recovery still fails),
   CVE-2020-24490 (BleedingTooth `process_adv_report`) skipped (inlined memcpy, needs 6.6a).
   Runs under `make e2e` with `BINPROBE_CVE=1`.
 
@@ -400,11 +403,11 @@ against the external `.ko` and confirm the known highs still surface.
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
   crossing it. Current largest is `solver.py` (400 — at limit, next change needs split),
   then `test_pcode_allocs.py` (~390), `test_pcode_alloc_map.py` (~383),
-  `test_pcode_detect.py` (~381), `test_pcode_capacity.py` (~372), `test_cache.py` (~362),
+  `test_pcode_detect.py` (~381), `test_pcode_capacity.py` (~372), `test_cache.py` (~364),
   `test_solver_edges.py` (~357), `store_extent.py` (~356), `callers.py` (~338),
   `capacity.py` (~335). The `cli.py` → `cli/` package split, the `pcode/` →
-  `pcode/{ir,analysis,solving}/` subpackage splits, and the `test_solver_multiplier.py`
-  split were driven by this rule.
+  `pcode/{ir,analysis,solving}/` subpackage splits, the `test_solver_multiplier.py`
+  split, and the `test_cache_gdt.py` split were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).
 - Add new sinks in `pcode/analysis/sinks.py:SINK_SPECS` (callee → arg index for simple
   sinks, or `{"count": N, "size": M}` dict for product sinks) and allocators in
