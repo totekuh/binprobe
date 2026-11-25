@@ -177,9 +177,10 @@ class TestDecompileToCache:
             assert cmd[0] == "ghidra-decomp"
             assert "--combined" in cmd
             assert "--pcode" in cmd
+            assert "--alloc-map" in cmd
+            assert "--struct-map" in cmd
             assert str(fake_binary) in cmd
 
-            # Decompiled into a temp dir, then atomically swapped into place.
             assert result_dir == cache_home / file_hash
             assert n == 2
 
@@ -188,6 +189,7 @@ class TestDecompileToCache:
             data = json.loads(manifest.read_text())
             assert data["hash"] == file_hash
             assert data["n_functions"] == 2
+            assert data["gdt"] is None
 
     def test_raises_on_failure(self, cache_home, fake_binary):
         with patch("binprobe.cache.subprocess.run") as mock_run:

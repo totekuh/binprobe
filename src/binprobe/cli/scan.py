@@ -79,6 +79,7 @@ def run_scan(
     min_gap,
     function,
     jobs,
+    gdt=None,
 ):
     target = Path(target).resolve()
 
@@ -92,8 +93,14 @@ def run_scan(
             log.error("--function is not a valid regex: %s", e)
             raise typer.Exit(code=1) from None
 
+    if gdt and not Path(gdt).is_file():
+        log.error("--gdt file not found: %s", gdt)
+        raise typer.Exit(code=1)
+
     log.info("binprobe v%s", __version__)
     log.info("target: %s", target)
+    if gdt:
+        log.info("gdt: %s", gdt)
 
     # Step 1: Decompile to high-pcode (cached)
     decomp = None
@@ -108,10 +115,10 @@ def run_scan(
             file_hash = hash_file(target)
             log.info("sha256: %s", file_hash)
             log.info("forced re-decompilation...")
-            decomp, n = decompile_to_cache(target, file_hash)
+            decomp, n = decompile_to_cache(target, file_hash, gdt=gdt)
             log.info("decompiled %d functions", n)
         else:
-            decomp, file_hash, cached, n = ensure_decomp(target)
+            decomp, file_hash, cached, n = ensure_decomp(target, gdt=gdt)
             log.info("sha256: %s", file_hash)
             if cached:
                 log.info("cache hit: %d functions", n)

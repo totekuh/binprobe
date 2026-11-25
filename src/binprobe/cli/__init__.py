@@ -109,6 +109,12 @@ def scan(
         help="Parallel worker processes for detection (0 = one per CPU, 1 = serial).",
         rich_help_panel="Performance",
     ),
+    gdt: str | None = typer.Option(
+        None,
+        "--gdt",
+        help="Path to a Ghidra .gdt type archive (from --build-kernel-gdt).",
+        rich_help_panel="Decompilation",
+    ),
 ):
     """Run the full scan pipeline: decompile, detect, verify."""
     run_scan(
@@ -121,4 +127,5 @@ def scan(
         min_gap=min_gap,
         function=function,
         jobs=jobs,
+        gdt=gdt,
     )

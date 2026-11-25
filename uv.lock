@@ -126,7 +126,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.0" },
-    { name = "ghidra-decomp", specifier = ">=1.3.0" },
+    { name = "ghidra-decomp", specifier = ">=1.4.2" },
     { name = "typer", specifier = ">=0.9" },
     { name = "z3-solver", specifier = ">=4.12" },
 ]
@@ -170,7 +170,7 @@ wheels = [
 
 [[package]]
 name = "ghidra-decomp"
-version = "1.3.0"
+version = "1.4.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -178,9 +178,9 @@ dependencies = [
     { name = "tree-sitter" },
     { name = "tree-sitter-c" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/13/8e/a6f7a5749240f8eb1adc248736d4bebc987fd41220ae6a3b704f96589628/ghidra_decomp-1.3.0.tar.gz", hash = "sha256:230f9a760622b9c8ccf0bcc7a4109d71f4f7c3e123130ac0ffe3409b02924e30", size = 572832, upload-time = "2026-11-23T16:13:04.468Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4b/95/28d178714ac2fd0e42f9a084299caea237d040478f0b3a1591793da20abb/ghidra_decomp-1.4.2.tar.gz", hash = "sha256:cfb03e570369322ed4307ca5e04bc46814d9de36b2565e5cb69a64de9eff892e", size = 585914, upload-time = "2026-11-25T14:43:56.854Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1c/d3/4c5740c9e3193392abcae64bb021de48a0adb2989790c878cc2fa3d24dd9/ghidra_decomp-1.3.0-py3-none-any.whl", hash = "sha256:a03150f03bcd2b0df707aa57fb1b1c08389bfa6061f95be7bafb10aa25d499ac", size = 76012, upload-time = "2026-11-23T16:13:03.452Z" },
+    { url = "https://files.pythonhosted.org/packages/08/0d/77be8643f0c713d0ab91b3de0e28eb8b5dfda2bd166b96cdcde5ed22fbd3/ghidra_decomp-1.4.2-py3-none-any.whl", hash = "sha256:068455e78c68b683c5547ba8ef31f9db12edf859a1b9dff787d7cb4d30a83df6", size = 84544, upload-time = "2026-11-25T14:43:55.962Z" },
 ]
 
 [[package]]

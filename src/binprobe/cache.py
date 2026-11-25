@@ -48,7 +48,7 @@ def _read_manifest(decomp_dir):
         return None
 
 
-def _write_manifest(decomp_dir, binary_path, file_hash, n_functions):
+def _write_manifest(decomp_dir, binary_path, file_hash, n_functions, gdt=None):
     manifest = decomp_dir / MANIFEST_NAME
     data = {
         "hash_algo": HASH_ALGO,
@@ -58,6 +58,7 @@ def _write_manifest(decomp_dir, binary_path, file_hash, n_functions):
         # Recorded so a partial/truncated decomp (ghidra exited 0 but wrote fewer
         # functions) is detected on reuse instead of silently analysing a subset.
         "n_functions": n_functions,
+        "gdt": str(Path(gdt).resolve()) if gdt else None,
     }
     with open(manifest, "w") as f:
         json.dump(data, f, indent=2)
@@ -67,7 +68,7 @@ def get_cache_dir(file_hash):
     return CACHE_DIR / file_hash
 
 
-def get_cached_decomp(binary_path):
+def get_cached_decomp(binary_path, gdt=None):
     """Return cached decompilation dir if hash matches, else None."""
     file_hash = hash_file(binary_path)
     decomp_dir = get_cache_dir(file_hash)
@@ -95,6 +96,12 @@ def get_cached_decomp(binary_path):
     if expected != n_files:
         return None, file_hash
 
+    # A decomp produced with a different --gdt (or none) is a cache miss.
+    cached_gdt = manifest.get("gdt")
+    expected_gdt = str(Path(gdt).resolve()) if gdt else None
+    if cached_gdt != expected_gdt:
+        return None, file_hash
+
     return decomp_dir, file_hash
 
 
@@ -111,7 +118,7 @@ def _hash_lock(file_hash):
         os.close(fd)
 
 
-def decompile_to_cache(binary_path, file_hash=None, ghidra_decomp="ghidra-decomp"):
+def decompile_to_cache(binary_path, file_hash=None, ghidra_decomp="ghidra-decomp", gdt=None):
     """Decompile binary and store in cache. Return ``(cache_dir, n_functions)``.
 
     Decompiles into a private temporary directory, then atomically swaps it into
@@ -132,10 +139,14 @@ def decompile_to_cache(binary_path, file_hash=None, ghidra_decomp="ghidra-decomp
                 "--combined",
                 "--pcode",
                 "--alloc-map",
+                "--struct-map",
                 "-o",
                 str(tmp_dir),
                 str(binary_path),
             ]
+            if gdt:
+                cmd.insert(-1, "--gdt")
+                cmd.insert(-1, str(Path(gdt).resolve()))
             result = subprocess.run(cmd, check=False, capture_output=True, text=True)
             if result.returncode != 0:
                 raise RuntimeError(
@@ -144,15 +155,12 @@ def decompile_to_cache(binary_path, file_hash=None, ghidra_decomp="ghidra-decomp
 
             n_files = len(list((tmp_dir / "functions").glob("*.pcode.json")))
             if n_files == 0:
-                # Exit 0 with no pcode output (unsupported arch, silent internal
-                # error) is never a legitimate "no findings" — fail loud instead
-                # of caching an empty decomp that later looks like a clean scan.
                 raise RuntimeError(
                     f"ghidra-decomp exited 0 but produced no *.pcode.json in "
                     f"{tmp_dir / 'functions'}"
                 )
 
-            _write_manifest(tmp_dir, binary_path, file_hash, n_files)
+            _write_manifest(tmp_dir, binary_path, file_hash, n_files, gdt=gdt)
 
             if final_dir.exists():
                 shutil.rmtree(final_dir)
@@ -165,12 +173,12 @@ def decompile_to_cache(binary_path, file_hash=None, ghidra_decomp="ghidra-decomp
     return final_dir, n_files
 
 
-def ensure_decomp(binary_path, ghidra_decomp="ghidra-decomp"):
+def ensure_decomp(binary_path, ghidra_decomp="ghidra-decomp", gdt=None):
     """Return decompilation dir, decompiling if needed. Returns (dir, hash, cached)."""
-    cached_dir, file_hash = get_cached_decomp(binary_path)
+    cached_dir, file_hash = get_cached_decomp(binary_path, gdt=gdt)
     if cached_dir is not None:
         n = len(list((cached_dir / "functions").glob("*.pcode.json")))
         return cached_dir, file_hash, True, n
 
-    decomp_dir, n = decompile_to_cache(binary_path, file_hash, ghidra_decomp)
+    decomp_dir, n = decompile_to_cache(binary_path, file_hash, ghidra_decomp, gdt=gdt)
     return decomp_dir, file_hash, False, n
