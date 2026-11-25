@@ -31,7 +31,9 @@ class StructMap:
         for name, info in structs.items():
             idx = {}
             for f in info.get("fields", []):
-                idx[f["offset"]] = f
+                off = f.get("offset")
+                if off is not None:
+                    idx[off] = f
             self._field_index[name] = idx
 
     @classmethod
