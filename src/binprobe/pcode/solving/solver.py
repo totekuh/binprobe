@@ -20,34 +20,22 @@ import logging
 from z3 import ULE, ULT, And, BitVec, BitVecVal, Not, Optimize, Or, sat
 
 from ..analysis.checkers import Checker
-from ..ir.model import input_const, input_vn, op_output_vn
+from ..ir.model import input_vn, op_output_vn
+from .bounds import (
+    COMPARE_OPS,
+    LE_OPS,
+    SIGNED_CMP,
+    bound_operand_const,
+    plausible_guard,
+)
 
 log = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Pre-filter constants (unchanged from guards.py)
-# ---------------------------------------------------------------------------
-
-SIGNED_CMP = {"INT_SLESS", "INT_SLESSEQUAL"}
-UNSIGNED_CMP = {"INT_LESS", "INT_LESSEQUAL"}
-COMPARE_OPS = SIGNED_CMP | UNSIGNED_CMP
-LE_OPS = {"INT_LESSEQUAL", "INT_SLESSEQUAL"}
-
-GUARD_MIN = 16
-GUARD_MAX = 0x1000000
-BITMASK_FLOOR = 0xFFF00000
-
-# Ops transparent to the condition walk (value passes through unchanged).
 _TRANSPARENT = {"COPY", "CAST", "INT_ZEXT", "INT_SEXT", "SUBPIECE"}
 
 _MAX_WALK = 64
 
 _BOUND_ARITH = {"INT_ADD", "INT_SUB", "INT_MULT", "INT_LEFT", "INT_RIGHT"} | COMPARE_OPS
-
-
-def plausible_guard(value):
-    """True when ``value`` looks like a size bound, not a bitmask or flag."""
-    return GUARD_MIN <= value <= GUARD_MAX and value < BITMASK_FLOOR
 
 
 # ---------------------------------------------------------------------------
@@ -150,34 +138,8 @@ def _z3_compare(opcode, len_idx, len_bv, bound_bv):
 
 
 def _bound_operand_const(func, cmp_op, bound_idx):
-    """Constant on the bound operand (the non-length side).
-
-    Checks the direct input first; if it's a varnode, walks one level of
-    value-arithmetic to find a constant (same harvest depth as before, keeping
-    the solver query fast).
-    """
-    inputs = cmp_op.get("inputs", [])
-    if bound_idx >= len(inputs):
-        return None
-    inp = inputs[bound_idx]
-    direct = input_const(inp)
-    if direct is not None:
-        return direct
-    # One-level walk: the operand is a varnode → check its defining op.
-    vn_id = input_vn(inp)
-    if vn_id is None:
-        return None
-    dop = func.def_op(vn_id)
-    if dop is None:
-        return None
-    if dop.get("op") not in _BOUND_ARITH:
-        return None
-    consts = []
-    for sub in dop.get("inputs", []):
-        c = input_const(sub)
-        if c is not None and plausible_guard(c):
-            consts.append(c)
-    return max(consts) if consts else None
+    """Constant on the bound operand (the non-length side)."""
+    return bound_operand_const(func, cmp_op, bound_idx)
 
 
 # ---------------------------------------------------------------------------

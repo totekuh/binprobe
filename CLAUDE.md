@@ -128,6 +128,10 @@ orchestrator:
 
 **`pcode/solving/` — overflow proof strategies**
 
+- `bounds.py` — guard bound constant extraction. `bound_operand_const` walks the full
+  SSA def-chain through arithmetic ops (ADD/SUB/MULT/shift) to accumulate a constant
+  that may be spread across multiple pcode ops. `plausible_guard` checks the result.
+  `_fold_const` is the recursive walker; stops at LOAD/STORE/CALL/params/phi.
 - `solver.py` — `SolverGuardChecker(Checker)`: Z3-based guard reasoning for the
   wrong-bound bug class. For each dominating branch, encodes the compare as a Z3 bitvector
   expression and asks: does a length exist that passes the guard AND exceeds capacity? The
@@ -355,6 +359,7 @@ make help           # list available targets
   `solving/test_solver.py` (Z3 guard reasoning),
   `solving/test_solver_edges.py` (64-bit bitvectors, nested compound guards,
   multiple compares, bound arithmetic, signed exact-fit),
+  `solving/test_solver_folding.py` (multi-step bound constant folding),
   `solving/test_solver_multiplier.py` (product sink length_multiplier),
   `solving/test_store_extent.py` (store-extent overflow detection),
   `solving/test_unguarded.py` (unguarded-copy detection),
@@ -402,8 +407,7 @@ against the external `.ko` and confirm the known highs still surface.
 ## Conventions
 
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
-  crossing it. Current largest is `solver.py` (400 — at limit, next change needs split),
-  then `test_pcode_allocs.py` (~390), `test_pcode_alloc_map.py` (~383),
+  crossing it. Current largest is `test_pcode_allocs.py` (~390), `test_pcode_alloc_map.py` (~383),
   `test_pcode_detect.py` (~375), `test_pcode_capacity.py` (~372), `test_cache.py` (~364),
   `test_solver_edges.py` (~357), `store_extent.py` (~356), `callers.py` (~338),
   `capacity.py` (~335). The `cli.py` → `cli/` package split, the `pcode/` →

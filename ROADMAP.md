@@ -32,7 +32,7 @@ bitcode.
 | False guard bypass (solver signals "no upper bound" to unguarded checker) | Nobody distinguishes protocol checks from real bounds |
 | Cross-function capacity via alloc map + 3-frame caller walk with deref-local | Nobody tracks allocations across call boundaries |
 | RSP-relative stack local capacity (precise offset matching) | Nobody links stack locals to copy destinations |
-| CVE ground-truth testing (5 PASS: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863) | Nobody tests against known CVEs |
+| CVE ground-truth testing (6 PASS: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490) | Nobody tests against known CVEs |
 | Standalone CLI on stripped .ko, no Ghidra GUI | BinAbsInspector/GhiHorn: Ghidra plugins only |
 
 ### Their advantages (gaps to close)
@@ -40,7 +40,7 @@ bitcode.
 | Capability | Best competitor | Our gap |
 |---|---|---|
 | Multi-CWE coverage | cwe_checker: ~15 CWEs | CWE-787 only |
-| Multi-arch testing | cwe_checker: 12 arch x 2 compilers | 2 arch x 1 compiler |
+| Multi-arch/compiler testing | cwe_checker: 12 arch x 2 compilers | 2 arch x 1 compiler x 1 opt level |
 | Multi-binary analysis | Karonte: cross-binary taint via border-binary + BDG | Single binary only |
 | Forward whole-program analysis | BinAbsInspector: checks every LOAD/STORE | Named copy sinks only (misses `buf[i] = x`) |
 | Interprocedural dataflow | cwe_checker: forward+backward fixpoint | 3-frame caller walk + alloc map (partial); no general interprocedural slice |
@@ -184,22 +184,65 @@ False-positive resistance and missing positive patterns.
 - [x] `pread64` (`pos_pread64_cap32`, session 5)
 - **Files:** `tests/e2e/cases/sinks/sink_io.c`, `sink_string.c`, `guards/guard_basic.c`
 
-### 4.4 Missing structural patterns
-- Multiple sinks in one function (real drivers have several per function)
-- Multiple allocations with different sizes (detector must pick correct one)
-- Nested control flow (guard inside loop body or inner if-else)
-- **Files:** various under `tests/e2e/cases/`
+### 4.4 Missing structural patterns — DONE
+- [x] Multiple sinks in one function (pos + neg)
+- [x] Multiple allocations with different sizes (pos + neg)
+- [x] Nested control flow: nested if, switch case (pos + neg)
+- 8 new test functions, all 185 e2e tests pass (MIPS + ARM)
+- **Files:** `tests/e2e/cases/structural/structural.c`
 
-### 4.5 Multi-compiler e2e (gcc + clang)
-- Clang produces different pcode shapes (branch folding, phi-node patterns)
-- cwe_checker tests 12 arch x 2 compilers; we do 2 arch x 1 compiler
-- May need ARCH_SKIP entries for clang initially — finding those is the point
+### 4.5 Multi-compiler e2e
+- cwe_checker tests 12 arch x 2 compilers; we do 2 arch x 1 compiler x 1 opt level
+- Optimization levels matter more than compiler brand: gcc -O0 vs -O2 produces bigger
+  pcode shape differences than gcc vs clang at same -O2
+- Key boundary: CALL-based sinks (memcpy preserved) vs STORE-based (memcpy inlined).
+  CVE-2020-24490 broke because gcc -O2 inlined memcpy
+
+**Minimum (3 — covers CALL-vs-STORE boundary + compiler diversity):**
+- [ ] clang -O2 MIPS — different optimizer, different inlining decisions (Android/FreeBSD)
+- [ ] gcc -O0 MIPS — no inlining, all memcpy stays CALL
+- [ ] gcc -Os MIPS — embedded-typical (OpenWrt), different inlining threshold than -O2
+
+**Medium (add 3):**
+- [ ] clang -Os — Android/ChromeOS typical
+- [ ] gcc -O3 — aggressive inlining/unrolling, vectorization
+- [ ] gcc -O1 — partial inlining (middle ground)
+
+**Maximum (add 2):**
+- [ ] clang -Oz — extreme size optimization (iOS/embedded)
+- [ ] MSVC (cl.exe) — Windows drivers (.sys). Different ABI, PE loader, calling convention.
+  Big effort — separate project phase, not an e2e test variant.
+
+IAR/armcc (bare-metal ARM) — skip. Proprietary, rare in Linux targets. Would need license.
+
+May need OPT_SKIP entries initially — finding those is the point.
 - **Files:** `tests/e2e/build.sh`, `tests/docker-compose.e2e.yml`, `tests/Dockerfile.e2e`
 
 ### 4.6 Multi-arch expansion
-- cwe_checker proves same test on 12 architectures; we have MIPS + ARM
-- Next targets: x86, x86_64, ARM64, PowerPC (most common firmware/kernel targets)
+- cwe_checker proves same test on 12 architectures; we have MIPS:LE:32 + ARM:LE:32
 - Pcode is arch-agnostic in theory; e2e validates in practice
+- Endianness matters: MIPS LE (Mediatek/Realtek) vs MIPS BE (Broadcom) produce different
+  pcode for multi-byte loads. We only test LE currently.
+
+**Minimum (4 — covers 90%+ of real targets):**
+- [ ] x86-64 (x86:LE:64) — server/desktop kernels, most CVE binaries we test
+- [ ] i386 (x86:LE:32) — legacy embedded, 32-bit Linux, old routers
+- [ ] ARM64 (AARCH64:LE:64) — Android, modern embedded, Apple silicon
+- [ ] MIPS BE 32 (MIPS:BE:32) — Broadcom routers, older Cisco
+
+**Medium (add 3):**
+- [ ] PowerPC 32 (PowerPC:BE:32) — old Apple, automotive, Cisco IOS
+- [ ] MIPS64 LE (MIPS:LE:64) — high-end routers, Cavium/Octeon
+- [ ] RISC-V 64 (RISCV:LE:64) — emerging SBCs, Linux mainline
+
+**Maximum (add 3):**
+- [ ] PowerPC 64 (PowerPC:BE:64) — IBM POWER, some network gear
+- [ ] MIPS64 BE (MIPS:BE:64) — legacy SGI, some network appliances
+- [ ] RISC-V 32 (RISCV:LE:32) — emerging microcontrollers
+
+ARM Thumb (Cortex-M), SuperH — skip unless specific target needs them.
+
+**Already covered:** MIPS:LE:32 (primary e2e), ARM:LE:32 (secondary e2e)
 - **Files:** `tests/e2e/build.sh`, `tests/e2e/test_e2e.py`
 
 ---
@@ -307,13 +350,14 @@ Each is 1+ day effort. Ordered by value/effort ratio.
   that reference the same base (or a field at the same struct base + different offset).
 - **Hard parts:** struct base identity without type info; distinguishing field guards
   from unrelated comparisons; cross-field offset arithmetic.
-- **Blocked on:** ghidra-decomp `--build-kernel-gdt` (kernel GDT builder) + binprobe
-  `--struct-map` integration. Without struct field sizes from a GDT, capacity recovery
-  for stripped .ko files returns wrong values (struct_field_gap underestimates, alloc_map
-  has no sizes). Handoff doc: `~/tools/ghidra-decomp/HANDOFF_kernel_gdt.md`.
-- **binprobe side (ready to implement once GDT ships):** bump ghidra-decomp >=1.4.0,
-  add `--struct-map` + `--gdt` passthrough to cache.py, build struct_map.py loader,
-  new `unguarded_stores.py` checker module (~200 lines), integrate in detector.py.
+- **Status update (session 9):** `--struct-map` and `--gdt` passthrough shipped (session 8).
+  `struct_map.py` and `unguarded_stores.py` implemented and integrated. DWARF-rebuilt .ko
+  binaries have struct types in struct_map. `check_unguarded_stores` fires for all 3 kernel
+  CVEs but capacity recovery is wrong for mwifiex (1 byte instead of real field size).
+  CVE-2020-24490 works because `hci_dev` struct_map has clean field boundaries at the
+  `last_adv_data` offset. Remaining blocker: struct_map type inference picks wrong structs
+  for LOAD-based pointer bases, and struct_field_gap gives minimal gaps in large mixed
+  STORE groups.
 - Effort: ~2-3 days binprobe side + ghidra-decomp GDT builder
 
 ### 6.7 General forward indexing analysis
@@ -339,7 +383,7 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 8 CVEs integrated, 5 PASS + 3 skipped. Runs under `make e2e`.
+- **Status:** 8 CVEs integrated, 6 PASS + 2 skipped. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
@@ -365,8 +409,9 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 Expected outcomes: 3 expected miss (CVE-2022-37434: unsigned underflow in length
 ternary, multi-call state machine; CVE-2022-25315: integer overflow in size calc;
 CVE-2023-0179: arithmetic sign error).
-All remaining userspace candidates exhausted. Next PASS requires either 6.6a
-(unblocks 3 kernel .ko skips) or new userspace CVE candidates.
+All remaining userspace candidates exhausted. Next PASS requires improved
+struct_map capacity recovery (unblocks 2 remaining kernel .ko skips) or new
+userspace CVE candidates.
 
 Build approach: checkout vulnerable version, compile module/binary, decomp with Ghidra,
 cache pcode, pin expected findings. Detection runs without Ghidra on cached pcode.
@@ -391,11 +436,12 @@ Not every-commit — release gate / weekly.
 - **Build:** `CONFIG_MWIFIEX=m CONFIG_MWIFIEX_SDIO=m`, then
   `make M=drivers/net/wireless/marvell/mwifiex modules`.
   Checkout: `git checkout b70261a288ea^`.
-- **Detection:** skipped (scan not run). gcc x86-64 inlines the memcpy — zero CALL ops
-  in the pcode. The store-extent checker sees STORE ops but the destination is a struct
-  field (not a function parameter), so the buf↔buflen pairing heuristic doesn't fire.
-  Needs store-extent to handle struct-field destinations. 7 other findings confirmed in
-  the same module (the binary works, these two functions don't).
+- **Detection:** skipped. gcc x86-64 inlines memcpy into counted loop (single STORE in
+  body, not a cascade). `check_unguarded_stores` fires but recovers wrong capacity: 1
+  byte from `struct_map cfg80211_wowlan_wakeup.magic_pkt[1]` (wrong struct match via type
+  inference). STORE group `LOAD@0010e8df` has 9 stores at offsets [0,1,2,4]. The real
+  destination VS IE buffer capacity (`MWIFIEX_MAX_VSIE_LEN`) is not recoverable from the
+  pcode offsets. Needs improved struct_map type inference for LOAD-based pointer bases.
 - **Source:** <https://github.com/torvalds/linux/commit/b70261a288ea4d2f4ac7cd04be08a9f0f2de4f4d>
 
 #### CVE-2: CVE-2020-12654 — mwifiex WMM element overflow (unguarded)
@@ -409,8 +455,11 @@ Not every-commit — release gate / weekly.
 - **Affected:** same as CVE-1, same module.
 - **Build:** same as CVE-1 (same directory).
   Checkout: `git checkout 3a9b153c5591^`.
-- **Detection:** skipped (scan not run). Same as CVE-1 — gcc inlines memcpy, store-extent
-  can't pair struct-field destinations to a size guard.
+- **Detection:** skipped. gcc inlines memcpy. `check_unguarded_stores` fires but recovers
+  capacity 1 from struct_field_gap at offsets 498..499 (first field boundary in 19-store
+  group spanning 498-1733 on `priv/RDI` base). Real destination is deeply nested
+  `priv->curr_bss_params.bss_descriptor.wmm_ie` (sizeof `ieee_types_wmm_parameter`).
+  Needs better struct_map matching for deeply nested struct field destinations.
 - **Source:** <https://github.com/torvalds/linux/commit/3a9b153c5591548612c3955c9600a98150c81875>
 
 #### CVE-3: CVE-2020-24490 — Bluetooth BleedingTooth advertising overflow (unguarded)
@@ -429,9 +478,11 @@ Not every-commit — release gate / weekly.
   2020-07 fix. Stable backports exist including 4.4.
 - **Build:** `CONFIG_BT=m`, then `make M=net/bluetooth modules`.
   Checkout: `git checkout a2ec905d1e16^`.
-- **Detection:** skipped (scan not run). gcc x86-64 inlines memcpy — zero CALL ops.
-  `store_pending_adv_report` inlined into `process_adv_report`. Same blocker as
-  mwifiex: needs store-extent V2 (6.6a) for struct-field destinations.
+- **Detection:** PASS. gcc x86-64 inlines memcpy and `store_pending_adv_report` into
+  `process_adv_report` — zero CALL ops. `check_unguarded_stores` detects STORE group
+  on `hdev/RDI:8` base (37 stores, offsets 2718-2767). Capacity 31 from struct_map
+  `hci_dev` field lookup (matches `HCI_MAX_AD_LENGTH` exactly). Session 9 fix: added
+  `check_unguarded_stores` to no-sinks early return path in `detect_in_func`.
 - **Sources:**
   <https://github.com/torvalds/linux/commit/a2ec905d1e160a33b2e210e45ad30445ef26ce0e>,
   <https://google.github.io/security-research/pocs/linux/bleedingtooth/writeup.html>
@@ -710,11 +761,16 @@ Carried forward from sessions 2–3. Priority order.
   flag comparisons (0, 1) produce unsat or no_upper_bound naturally.
 - Risk: may expose new false positives from flag comparisons. Needs e2e validation.
 
-### O-5 Solver optimization: deeper constant folding
-- `_bound_operand_const` walks one level of arithmetic. Misses multi-step offset
+### O-5 Solver optimization: deeper constant folding — DONE
+- `_bound_operand_const` walked one level of arithmetic. Missed multi-step offset
   arithmetic like `INT_ADD(INT_ADD(base, 0x100), 0x200)` where the bound is 0x300.
-- Fix: recursive walk with depth limit of 3, accumulating through ADD/SUB/MULT.
-- Empirically rare but catches edge cases in sum guards.
+- Fix: recursive walk through full SSA def-chain via `_fold_const` in new `bounds.py`.
+  Accumulates through ADD/SUB/MULT/LEFT/RIGHT, passes through COPY/CAST/ZEXT/SEXT.
+  Stops at non-foldable ops (LOAD, STORE, CALL, PTRADD, PTRSUB, params, phi). No depth
+  limit — SSA DAG guarantees termination, `visited` set prevents cycles.
+- **Files:** `src/binprobe/pcode/solving/bounds.py` (new, 97 lines),
+  `solver.py` (362, extracted constants + plausible_guard + bound_operand_const),
+  `tests/unit/solving/test_solver_folding.py` (new, 7 tests)
 
 ### O-6 Solver optimization: cache cond_expr per branch
 - `_build_condition` is called per compare for the same branch condition varnode.
@@ -724,6 +780,51 @@ Carried forward from sessions 2–3. Priority order.
 ---
 
 ## Session Log
+
+### Session 9 — CVE pcode investigation, detect_in_func bug fix, CVE-2020-24490 PASS
+
+**Completed:**
+- **CVE pcode investigation:** Decompiled mwifiex.ko (13MB, 404 functions) and
+  bluetooth.ko (9.6MB, 876 functions) with `ghidra-decomp --pcode --struct-map`.
+  Inspected pcode shapes for all 3 xfailed CVE functions.
+- **Root cause found:** `detect_in_func()` early-returned at line 66-72 when
+  `find_sinks()` was empty. `check_store_extent` ran in that path but
+  `check_unguarded_stores` did NOT — skipped entirely. All 3 CVE functions have
+  zero CALL sinks (gcc inlined memcpy), so the STORE-based detector never ran.
+- **Bug fix:** Added `check_unguarded_stores` to the no-sinks early return path
+  in `detector.py`. 3-line addition.
+- **CVE-2020-24490 (BleedingTooth):** Flipped from xfail to **PASS**. STORE group
+  on `hdev/RDI:8` base (37 stores, offsets 2718-2767). Capacity 31 from struct_map
+  `hci_dev` field lookup. Matches `HCI_MAX_AD_LENGTH` exactly.
+- **CVE-2020-12653 + 12654 (mwifiex):** Still xfail but root cause now identified.
+  `check_unguarded_stores` fires but recovers wrong capacity (1 byte). 12653: wrong
+  struct_map type inference (LOAD-based pointer base). 12654: struct_field_gap gives
+  minimal 1-byte gap from adjacent offsets in large 19-store group.
+- **Test split:** `TestDedupSort` extracted from `test_pcode_detect.py` to
+  `test_pcode_dedup.py` (400-line limit). New `TestNoSinksUnguardedStores` added.
+
+**Test status:** 381 unit, 185 e2e, 6 CVE PASS + 2 CVE skipped.
+
+**Commits:**
+- `4676b43` fix: run check_unguarded_stores when no CALL sinks exist (CVE-2020-24490 PASS)
+
+### Session 8 — --gdt/--struct-map passthrough, CVE DWARF rebuild, Phase 4.4
+
+**Completed:**
+- `--gdt` and `--struct-map` passthrough from CLI to ghidra-decomp. Cache invalidation
+  on gdt mismatch.
+- CVE kernel modules rebuilt with `CONFIG_DEBUG_INFO=y` (mwifiex 534KB→13.3MB,
+  bluetooth 866KB→9.6MB). DWARF types now in struct_map but detection still failed
+  (root cause found in session 9).
+- Phase 4.4 structural e2e patterns: 8 new functions (multi-sink, multi-alloc, nested).
+
+**Test status:** 380 unit, 185 e2e, 5 CVE PASS + 3 CVE skipped.
+
+**Commits:**
+- `6fc5638` feat: wire --gdt and --struct-map passthrough to ghidra-decomp
+- `41f8ad8` test: rebuild CVE kernel modules with CONFIG_DEBUG_INFO=y
+- `cdf3d3f` test: Phase 4.4 — structural e2e patterns
+- `2b2eaf8` docs: session 8 handoff
 
 ### Session 7 — struct_field_capacity x86-64, CVE-2015-1863, v0.3.0
 
@@ -739,9 +840,8 @@ Carried forward from sessions 2–3. Priority order.
 - **CI fix:** Added `GITHUB_TOKEN` auth to Ghidra release API call (was hitting
   60 req/hr unauthenticated rate limit).
 - **Version bump:** 0.2.0 → 0.3.0. First GitHub release created.
-- **CVE-2020-24490 (BleedingTooth):** xfail — gcc x86-64 inlines memcpy,
-  `store_pending_adv_report` inlined into `process_adv_report`. Same .ko
-  blocker as mwifiex. 8 CVEs integrated, 5 PASS + 3 skipped.
+- **CVE-2020-24490 (BleedingTooth):** xfail in session 7 — gcc x86-64 inlines
+  memcpy. Flipped to PASS in session 9 (bug fix in detect_in_func early path).
 - **Phase 4.1 done:** Last 2 missing negatives added (`neg_signed_guard_correct`,
   `neg_sprintf_no_finding`). sprintf stub + declaration. All 8 items covered.
 - **Phase 4.2 done:** Stack local capacity fix for 32-bit targets. MIPS/ARM
