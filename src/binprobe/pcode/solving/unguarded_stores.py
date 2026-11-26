@@ -74,10 +74,30 @@ def _find_copy_length_vns(func, store_group):
     return length_vns
 
 
+def _base_type_name(func, store_group):
+    """Extract struct type from base pointer's varnode type annotation.
+
+    Returns the struct name (e.g. ``"dhcp6_sm_params"``) or ``None``.
+    """
+    _, _, _, sample_vn = store_group[0]
+    base_key, _ = resolve_pointer(func, sample_vn)
+    if not base_key:
+        return None
+    base_vn_id = base_key.split("/")[0] if "/" in base_key else base_key
+    vn_info = func.varnodes.get(base_vn_id)
+    if vn_info is None:
+        return None
+    vn_type = vn_info.get("type", "")
+    if not vn_type or vn_type == "undefined" or "*" not in vn_type:
+        return None
+    return vn_type.replace("*", "").strip()
+
+
 def _recover_capacity(func, store_group, struct_map, global_field_caps):
     """Recover destination capacity for a STORE group.
 
-    Tries struct_map field lookup (via type inference), then struct_field_gap.
+    Tries varnode type annotation first (direct struct name), then offset-based
+    type inference, then struct_field_gap.
     Returns ``(capacity, detail)`` or ``(None, None)``.
     """
     nonzero = [(off, sz, seq, dvn) for off, sz, seq, dvn in store_group if off > 0]
@@ -89,20 +109,22 @@ def _recover_capacity(func, store_group, struct_map, global_field_caps):
     type_name = None
 
     if struct_map is not None:
-        _, _, _, sample_vn = nonzero[0]
-        base_key, _ = resolve_pointer(func, sample_vn)
-        if base_key:
-            _OFFSET_OPS = {"INT_ADD", "PTRADD", "PTRSUB", "INT_SUB"}
-            for o in func.ops:
-                if o.get("op") not in _OFFSET_OPS:
-                    continue
-                out_vn = (o.get("output") or {}).get("vn")
-                if out_vn is None:
-                    continue
-                ob, oo = resolve_pointer(func, out_vn)
-                if ob == base_key and oo != 0:
-                    all_offsets.add(abs(oo))
-            type_name, _ = struct_map.infer_type(all_offsets)
+        type_name = _base_type_name(func, nonzero)
+        if type_name is None:
+            _, _, _, sample_vn = nonzero[0]
+            base_key, _ = resolve_pointer(func, sample_vn)
+            if base_key:
+                _OFFSET_OPS = {"INT_ADD", "PTRADD", "PTRSUB", "INT_SUB"}
+                for o in func.ops:
+                    if o.get("op") not in _OFFSET_OPS:
+                        continue
+                    out_vn = (o.get("output") or {}).get("vn")
+                    if out_vn is None:
+                        continue
+                    ob, oo = resolve_pointer(func, out_vn)
+                    if ob == base_key and oo != 0:
+                        all_offsets.add(abs(oo))
+                type_name, _ = struct_map.infer_type(all_offsets)
 
     for off, _, _, dvn in sorted(nonzero, key=lambda x: x[0]):
         if type_name:

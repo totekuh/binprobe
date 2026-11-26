@@ -306,11 +306,24 @@ ARM Thumb (Cortex-M), SuperH — skip unless specific target needs them.
 
 Each is 1+ day effort. Ordered by value/effort ratio.
 
-### 6.1 CWE-190 checker (integer overflow)
+### 6.1 CWE-190 checker (integer overflow) — P-2
 - Z3 proves `count * elem_size` wraps past allocation
 - Same bitvector arithmetic, new `Checker` subclass under `pcode/solving/`
 - cwe_checker's CWE-190 would benefit from Z3 — natural fit for us
 - Effort: ~2 days
+- **CVE ground truth (ranked by build simplicity):**
+  1. **CVE-2014-9766 (pixman)** — `height * stride` wraps `int`, feeds `malloc`, pixel
+     writes overflow. Textbook `count * elem_size` wrap. `meson build && ninja`. Cleanest
+     first target. Companion: CVE-2015-5297 same project.
+  2. **CVE-2022-25315 (libexpat)** — `nameLen + rawNameLength` wraps `int`, feeds
+     `realloc`, raw name write overflows. Already in roadmap (CVE-9). Validates addition
+     wrap + realloc. `./configure && make`.
+  3. **CVE-2012-1173 / CVE-2022-3970 (libtiff)** — tile/strip size multiplication wraps
+     `tsize_t`, feeds `malloc`. Stress-tests interprocedural capacity. `./configure && make`.
+  4. **CVE-2016-8622 (curl)** — accumulator wraps signed 32-bit. Lower priority (needs
+     ~2GB input to trigger).
+  - **Dropped:** CVE-2021-43527 (NSS) — not integer overflow, just fixed-buffer overrun.
+    CVE-2016-2108 (OpenSSL) — buffer underflow, not CWE-190.
 
 ### 6.2 Limited interprocedural backward slice
 - Follow CALL return values one level deep when callee is small leaf with constant return
@@ -433,10 +446,10 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 
 Expected outcomes: 3 expected miss (CVE-2022-37434: unsigned underflow in length
 ternary, multi-call state machine; CVE-2022-25315: integer overflow in size calc;
-CVE-2023-0179: arithmetic sign error).
-All remaining userspace candidates exhausted. Next PASS requires improved
-struct_map capacity recovery (unblocks 2 remaining kernel .ko skips) or new
-userspace CVE candidates.
+CVE-2023-0179: arithmetic sign error). 1 parked (U-Boot DHCPv6: blocked on
+capacity recovery + comparison dual-buffer).
+Next PASS requires improved struct_map capacity recovery (unblocks mwifiex x2 +
+U-Boot) or new userspace CVE candidates with simpler capacity patterns.
 
 Build approach: checkout vulnerable version, compile module/binary, decomp with Ghidra,
 cache pcode, pin expected findings. Detection runs without Ghidra on cached pcode.
@@ -777,14 +790,13 @@ Carried forward from sessions 2–3. Priority order.
 - Debug: compare MIPS vs ARM pcode for the same C source, find the shape difference.
 - Likely a Ghidra ARM decompiler quirk, not an engine bug.
 
-### O-4 Solver optimization: remove GUARD_MIN
-- `plausible_guard` rejects constants below 16. This blocks the solver from evaluating
-  guards with small constants (e.g. `count < 5` in neg_fread_exact). The sub-capacity
-  early-return in `check_guard_overflow` patches the worst symptom but GUARD_MIN still
-  filters legitimate guards.
-- Fix: remove GUARD_MIN, keep BITMASK_FLOOR only. Let Z3 handle small constants —
-  flag comparisons (0, 1) produce unsat or no_upper_bound naturally.
-- Risk: may expose new false positives from flag comparisons. Needs e2e validation.
+### O-4 Solver optimization: remove GUARD_MIN — DONE
+- Removed `GUARD_MIN` floor (was 16) from `plausible_guard`. Now `0 < g ≤ GUARD_MAX`.
+  Z3 handles small constants naturally: tight guards produce unsat, sub-capacity
+  guards hit the `bound_val < capacity` early return in `check_guard_overflow`.
+- `unguarded_stores.py` keeps its own local `_GUARD_MIN = 16` for gcc size-dispatch
+  filtering (different purpose — STORE group patterns, not solver guard evaluation).
+- **Files:** `bounds.py`, `test_solver.py`
 
 ### O-5 Solver optimization: deeper constant folding — DONE
 - `_bound_operand_const` walked one level of arithmetic. Missed multi-step offset
@@ -805,6 +817,37 @@ Carried forward from sessions 2–3. Priority order.
 ---
 
 ## Session Log
+
+### Session 10 — P-1 read-OOB sinks, E2E_CASE macro, U-Boot investigation, CWE-190 research
+
+**Completed:**
+- **P-1: Read-OOB sinks (CWE-125).** Added `memcmp`/`strncmp`/`strncasecmp`/`bcmp` to
+  `SINK_SPECS`. New SARIF rule `read-oob` (CWE-125). `READ_OOB_SINKS` set also
+  reclassifies `write`/`send`/`sendto`/`fwrite` from CWE-787 to CWE-125 (corrects
+  misclassification). 3 e2e positives + 1 negative on MIPS + ARM.
+- **E2E_CASE macro.** Replaced fragile `^long (\w+)\(` regex with explicit `E2E_CASE`
+  macro on all 93 test functions. `test_no_unmarked_cases()` fails loud when any
+  `pos_*/neg_*` function lacks the marker. Prevents silent test discovery failures.
+- **U-Boot DHCPv6 investigation (commit 20209a62).** Built vulnerable binary (21MB
+  sandbox mode). Decomped `dhcp6_parse_options` with `--include` (1 function in seconds).
+  `memcmp` sink detected, length is variable. Detection fails for two reasons:
+  (1) comparison sinks check only arg0 capacity, but vulnerable buffer is arg1
+  (`sm_params.duid`); (2) struct_field_gap gives wrong capacity (4 bytes from offsets
+  8..12 instead of real duid size). Dual-buffer check considered but parked — doubles
+  false positive exposure with unreliable capacity recovery. Parked alongside mwifiex.
+- **CWE-190 CVE research.** Best candidates: CVE-2014-9766 (pixman `height*stride` wrap),
+  CVE-2022-25315 (libexpat `nameLen+rawNameLength` wrap). Dropped: CVE-2021-43527 (NSS,
+  not integer overflow), CVE-2016-2108 (OpenSSL, buffer underflow).
+- **ghidra-decomp audit.** Varnode type info already exported (`varnodes[].type`).
+  `--include`/`--function` filters already exist. No ghidra-decomp changes needed.
+- **Documentation.** CLAUDE.md updated: 4 detection strategies, struct_map.py,
+  unguarded_stores.py, test index, SARIF rules. ROADMAP.md updated: P-1 DONE,
+  CWE-190 CVE candidates, competitive table.
+
+**Test status:** 391 unit, 195 e2e (3 skipped), 6 CVE PASS + 2 CVE skipped.
+
+**Commits:**
+- `f0314ff` feat: read-OOB sinks (memcmp, strncmp, strncasecmp, bcmp) + E2E_CASE macro
 
 ### Session 9 — CVE pcode investigation, detect_in_func bug fix, CVE-2020-24490 PASS
 

@@ -233,7 +233,7 @@ orchestrator:
   guards (no upper ceiling on length) are filtered out (`Optimize.maximize` returns the full
   bitvector range). The bound constant is harvested from the non-length operand through
   value-arithmetic (INT_ADD/SUB/MULT/shift), stopping at LOAD/STORE/CALL/PTRADD/PTRSUB;
-  `plausible_guard` keeps `16 ≤ g ≤ 0x1000000`, below the `0xfff00000` bitmask floor.
+  `plausible_guard` keeps `0 < g ≤ 0x1000000`, below the `0xfff00000` bitmask floor.
   Condition chains through `BOOL_NEGATE`, `AND`, `OR` are encoded recursively as
   `Not(...)`, `And(...)`, `Or(...)` — no conservative skip for any combination.
 - **False guard detection** (`pcode/solving/solver.py` + `unguarded.py`). Branches can touch
@@ -396,6 +396,7 @@ make help           # list available targets
   `allocs/alloc_variants.c`, `guards/guard_basic.c`, `guards/guard_compound.c`,
   `negatives/negatives.c`, `sinks/sink_io.c`, `sinks/sink_string.c`,
   `sinks/sink_wchar.c`, `sinks/sink_buffered_io.c`, `sinks/sink_wrappers.c`,
+  `sinks/sink_compare.c`,
   `structural/structural.c`, `unguarded/unguarded.c` — with
   shared `stubs.c` (local sink/allocator stubs so each call
   stays a named direct call; a PIC `.so` otherwise collapses imports into `_MIPS_STUBS_`)
@@ -428,7 +429,7 @@ against the external `.ko` and confirm the known highs still surface.
 ## Conventions
 
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
-  crossing it. Current largest is `test_pcode_allocs.py` (~390), `test_pcode_alloc_map.py` (~383),
+  crossing it. Current largest is `test_pcode_allocs.py` (~394), `test_pcode_alloc_map.py` (~383),
   `test_pcode_detect.py` (~375), `test_pcode_capacity.py` (~372), `test_cache.py` (~364),
   `test_solver_edges.py` (~357), `store_extent.py` (~356), `callers.py` (~338),
   `capacity.py` (~335). The `cli.py` → `cli/` package split, the `pcode/` →
