@@ -23,8 +23,12 @@ class TestPlausibleGuard:
         assert plausible_guard(128) is True
         assert plausible_guard(16) is True
 
-    def test_below_floor(self):
-        assert plausible_guard(8) is False
+    def test_small_values_accepted(self):
+        assert plausible_guard(8) is True
+        assert plausible_guard(1) is True
+
+    def test_zero_rejected(self):
+        assert plausible_guard(0) is False
 
     def test_above_ceiling(self):
         assert plausible_guard(0x1000001) is False

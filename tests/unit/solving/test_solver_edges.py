@@ -295,9 +295,9 @@ class TestBoundArithmetic:
         assert r is not None
         assert r["guard_const"] == 128
 
-    def test_bound_via_int_left_no_recovery(self):
-        # INT_LEFT(x, 7) defines the bound. Shift amount 7 < GUARD_MIN (16).
-        # No plausible constant → "no_upper_bound".
+    def test_bound_via_int_left_small_const(self):
+        # INT_LEFT(x, 7) defines the bound. Shift amount 7 is small but
+        # plausible (GUARD_MIN removed). Z3 sees max_len=7 <= capacity=64 → tight.
         extra = [
             op(0, "INT_LEFT", out="vbound", ins=[vn("x"), const(7)]),
         ]
@@ -310,7 +310,7 @@ class TestBoundArithmetic:
             extra_ops=extra,
             cond_vn="vc",
         )
-        assert r == "no_upper_bound"
+        assert r is None  # tight guard
 
     def test_bound_via_int_sub(self):
         # INT_SUB(256, x) defines the bound. 256 is the plausible constant.

@@ -8,7 +8,6 @@ CALL, PTRADD, PTRSUB, function parameters, phi nodes).
 
 from ..ir.model import input_const, input_vn
 
-GUARD_MIN = 16
 GUARD_MAX = 0x1000000
 BITMASK_FLOOR = 0xFFF00000
 
@@ -24,7 +23,7 @@ _FOLDABLE = {"INT_ADD", "INT_SUB", "INT_MULT", "INT_LEFT", "INT_RIGHT"}
 
 def plausible_guard(value):
     """True when ``value`` looks like a size bound, not a bitmask or flag."""
-    return GUARD_MIN <= value <= GUARD_MAX and value < BITMASK_FLOOR
+    return 0 < value <= GUARD_MAX and value < BITMASK_FLOOR
 
 
 def _fold_const(func, vn_id, visited):
