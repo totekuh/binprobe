@@ -9,7 +9,7 @@
 
 /* fread: elem_size=4, count guarded at 64, buffer=16B.
  * Max bytes = 64 * 4 = 256 > 16. Overflow. */
-long pos_fread_cap16(unsigned int count, void *fp)
+E2E_CASE long pos_fread_cap16(unsigned int count, void *fp)
 {
     char *p = malloc(16);
     if (count <= 64)
@@ -19,7 +19,7 @@ long pos_fread_cap16(unsigned int count, void *fp)
 
 /* fread: elem_size=1 (common pattern), count guarded at 64, buffer=16B.
  * Max bytes = 64 * 1 = 64 > 16. Overflow. */
-long pos_fread_size1_cap16(unsigned int count, void *fp)
+E2E_CASE long pos_fread_size1_cap16(unsigned int count, void *fp)
 {
     char *p = malloc(16);
     if (count <= 64)
@@ -29,7 +29,7 @@ long pos_fread_size1_cap16(unsigned int count, void *fp)
 
 /* fwrite: reads from buf. elem_size=4, count guarded at 64, buffer=16B.
  * Max read = 64 * 4 = 256 > 16. OOB read. */
-long pos_fwrite_cap16(unsigned int count, void *fp)
+E2E_CASE long pos_fwrite_cap16(unsigned int count, void *fp)
 {
     char *p = malloc(16);
     if (count <= 64)
@@ -39,7 +39,7 @@ long pos_fwrite_cap16(unsigned int count, void *fp)
 
 /* fread with variable size but constant count: size guarded at 128, count=2,
  * buffer=16B. Max bytes = 128 * 2 = 256 > 16. Overflow. */
-long pos_fread_const_count_cap16(unsigned int size, void *fp)
+E2E_CASE long pos_fread_const_count_cap16(unsigned int size, void *fp)
 {
     char *p = malloc(16);
     if (size <= 128)

@@ -3,7 +3,7 @@
 #include "sink.h"
 
 /* wmemcpy into a 16B buffer, guard permits 64. */
-long pos_wmemcpy_cap16(unsigned int n, const void *src)
+E2E_CASE long pos_wmemcpy_cap16(unsigned int n, const void *src)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -12,7 +12,7 @@ long pos_wmemcpy_cap16(unsigned int n, const void *src)
 }
 
 /* wmemmove into a 16B buffer, guard permits 64. */
-long pos_wmemmove_cap16(unsigned int n, const void *src)
+E2E_CASE long pos_wmemmove_cap16(unsigned int n, const void *src)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -21,7 +21,7 @@ long pos_wmemmove_cap16(unsigned int n, const void *src)
 }
 
 /* wmemset into a 16B buffer, guard permits 64. */
-long pos_wmemset_cap16(unsigned int n)
+E2E_CASE long pos_wmemset_cap16(unsigned int n)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -30,7 +30,7 @@ long pos_wmemset_cap16(unsigned int n)
 }
 
 /* wcsncpy into a 16B buffer, guard permits 64. */
-long pos_wcsncpy_cap16(unsigned int n, const void *src)
+E2E_CASE long pos_wcsncpy_cap16(unsigned int n, const void *src)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -39,7 +39,7 @@ long pos_wcsncpy_cap16(unsigned int n, const void *src)
 }
 
 /* wcsncat into a 16B buffer, guard permits 64. */
-long pos_wcsncat_cap16(unsigned int n, const void *src)
+E2E_CASE long pos_wcsncat_cap16(unsigned int n, const void *src)
 {
     char *p = malloc(16);
     if (n <= 64)

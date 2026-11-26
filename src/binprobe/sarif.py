@@ -18,6 +18,7 @@ SARIF_SCHEMA = (
 RULE_ID = "guard-capacity-mismatch"
 RULE_ID_UNGUARDED = "unguarded-copy"
 RULE_ID_STORE_EXTENT = "store-extent-overflow"
+RULE_ID_READ_OOB = "read-oob"
 
 _RULE = {
     "id": RULE_ID,
@@ -80,6 +81,26 @@ _RULE_STORE_EXTENT = {
     ],
 }
 
+_RULE_READ_OOB = {
+    "id": RULE_ID_READ_OOB,
+    "name": "ReadOutOfBounds",
+    "shortDescription": {"text": "Read sink accesses more bytes than buffer holds"},
+    "fullDescription": {
+        "text": (
+            "A read sink (comparison or I/O send) accesses a runtime-variable "
+            "number of bytes from a fixed-size buffer. The guard permits more "
+            "bytes than the buffer holds, or no guard exists."
+        )
+    },
+    "defaultConfiguration": {"level": "error"},
+    "relationships": [
+        {
+            "target": {"id": "125", "toolComponent": {"name": "CWE"}},
+            "kinds": ["superset"],
+        }
+    ],
+}
+
 _CWE_TAXONOMY = {
     "name": "CWE",
     "version": "4.15",
@@ -89,6 +110,7 @@ _CWE_TAXONOMY = {
     "taxa": [
         {"id": "787", "name": "Out-of-bounds Write"},
         {"id": "120", "name": "Buffer Copy without Checking Size of Input"},
+        {"id": "125", "name": "Out-of-bounds Read"},
     ],
 }
 
@@ -113,6 +135,10 @@ def _message(c):
 
 
 def _rule_id(c):
+    from .pcode.analysis.sinks import READ_OOB_SINKS
+
+    if c.get("sink") in READ_OOB_SINKS:
+        return RULE_ID_READ_OOB
     model = c.get("z3", {}).get("model")
     if model == "unguarded_copy":
         return RULE_ID_UNGUARDED
@@ -194,7 +220,7 @@ def to_sarif(results, artifact_uri=None):
                         "name": "binprobe",
                         "version": __version__,
                         "informationUri": "https://github.com/totekuh/binprobe",
-                        "rules": [_RULE, _RULE_UNGUARDED, _RULE_STORE_EXTENT],
+                        "rules": [_RULE, _RULE_UNGUARDED, _RULE_STORE_EXTENT, _RULE_READ_OOB],
                     }
                 },
                 "taxonomies": [_CWE_TAXONOMY],

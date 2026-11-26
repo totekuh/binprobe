@@ -5,7 +5,7 @@
 /* No guard: the copy length is completely unconstrained. No dominating branch
  * mentions n, so the UnguardedCopyChecker fires. This is the "missing bounds
  * check" bug class (CVE-2026-20465 style). Capacity 64. */
-long pos_unguarded_copy_cap64(unsigned int n, const char *src)
+E2E_CASE long pos_unguarded_copy_cap64(unsigned int n, const char *src)
 {
     char *p = malloc(64);
     memmove(p, src, n);
@@ -14,7 +14,7 @@ long pos_unguarded_copy_cap64(unsigned int n, const char *src)
 
 /* Unguarded copy with kmalloc + memcpy (not malloc/memmove): tests that the
  * unguarded checker fires regardless of which allocator/sink pair. Cap 32. */
-long pos_unguarded_memcpy_cap32(unsigned int n, const char *src)
+E2E_CASE long pos_unguarded_memcpy_cap32(unsigned int n, const char *src)
 {
     char *p = kmalloc(32, 0xcc0);
     memcpy(p, src, n);
@@ -24,7 +24,7 @@ long pos_unguarded_memcpy_cap32(unsigned int n, const char *src)
 /* A branch dominates the sink but guards a FLAG, not the length n. The branch
  * condition's backward slice does not intersect the length slice, so the copy
  * is still unguarded from the length's perspective. Cap 64. */
-long pos_unguarded_flag_only_guard_cap64(unsigned int n, int flag, const char *src)
+E2E_CASE long pos_unguarded_flag_only_guard_cap64(unsigned int n, int flag, const char *src)
 {
     char *p = malloc(64);
     if (flag)
@@ -34,7 +34,7 @@ long pos_unguarded_flag_only_guard_cap64(unsigned int n, int flag, const char *s
 
 /* Unguarded copy_from_user: a kernel sink, not just libc memcpy/memmove. The
  * length n is completely unconstrained. Cap 16. */
-long pos_unguarded_copy_from_user_cap16(unsigned int n, const void *u)
+E2E_CASE long pos_unguarded_copy_from_user_cap16(unsigned int n, const void *u)
 {
     char *p = malloc(16);
     copy_from_user(p, u, n);
@@ -44,7 +44,7 @@ long pos_unguarded_copy_from_user_cap16(unsigned int n, const void *u)
 /* Null-check on the pointer, not the length. The branch dominates the sink but
  * does NOT mention n — the unguarded checker should fire. A null check is not a
  * bounds check. Cap 64. */
-long pos_unguarded_after_null_check_cap64(unsigned int n, const char *src)
+E2E_CASE long pos_unguarded_after_null_check_cap64(unsigned int n, const char *src)
 {
     char *p = malloc(64);
     if (p != 0)
@@ -61,7 +61,7 @@ struct relay_state {
     long next_field;         /* offset 168 — defines the gap */
 };
 
-long pos_unguarded_struct_field_cap16(struct relay_state *state, unsigned int n,
+E2E_CASE long pos_unguarded_struct_field_cap16(struct relay_state *state, unsigned int n,
                                      const char *src)
 {
     state->next_field = 42;
@@ -73,7 +73,7 @@ long pos_unguarded_struct_field_cap16(struct relay_state *state, unsigned int n,
  * (wrong bound), not the unguarded checker. This tests that the first-checker-
  * wins ordering works: solver is more specific and takes priority. The finding
  * is a confirmed wrong-bound overflow, not an unguarded copy. Cap 64. */
-long pos_wrong_guard_not_unguarded_cap64(unsigned int n, const char *src)
+E2E_CASE long pos_wrong_guard_not_unguarded_cap64(unsigned int n, const char *src)
 {
     char *p = malloc(64);
     if (n <= 128)

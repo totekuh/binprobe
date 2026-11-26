@@ -5,7 +5,7 @@ builder both operate on plain dicts, so they are exercised directly.
 """
 
 from binprobe.cli.scan import _apply_filters
-from binprobe.sarif import RULE_ID, RULE_ID_UNGUARDED, to_sarif
+from binprobe.sarif import RULE_ID, RULE_ID_READ_OOB, RULE_ID_UNGUARDED, to_sarif
 
 
 def _cand(function="f", confidence="high", gap=10):
@@ -146,12 +146,12 @@ class TestToSarif:
         s = to_sarif(res)
         assert s["runs"][0]["results"][0]["ruleId"] == RULE_ID
 
-    def test_both_rules_in_driver(self):
+    def test_all_rules_in_driver(self):
         s = to_sarif(self._results())
         rule_ids = {r["id"] for r in s["runs"][0]["tool"]["driver"]["rules"]}
         from binprobe.sarif import RULE_ID_STORE_EXTENT
 
-        assert rule_ids == {RULE_ID, RULE_ID_UNGUARDED, RULE_ID_STORE_EXTENT}
+        assert rule_ids == {RULE_ID, RULE_ID_UNGUARDED, RULE_ID_STORE_EXTENT, RULE_ID_READ_OOB}
 
     def test_cwe_taxonomy_present(self):
         s = to_sarif(self._results())
@@ -161,6 +161,50 @@ class TestToSarif:
         taxa_ids = {t["id"] for t in taxonomies[0]["taxa"]}
         assert "787" in taxa_ids
         assert "120" in taxa_ids
+        assert "125" in taxa_ids
+
+    def _read_oob_results(self):
+        c = _cand("vuln_memcmp")
+        c["sink"] = "memcmp"
+        c["z3"] = {
+            "status": "sat",
+            "model": "single_write",
+            "data_size": 128,
+            "overflow_bytes": 64,
+            "width_bits": 32,
+            "signed_guard": False,
+            "gap": 64,
+        }
+        return {
+            "confirmed": [c],
+            "unconfirmed": [],
+            "summary": {"total_candidates": 1, "confirmed_overflows": 1, "unconfirmed": 0},
+        }
+
+    def test_read_oob_sink_uses_read_oob_rule(self):
+        s = to_sarif(self._read_oob_results())
+        r = s["runs"][0]["results"][0]
+        assert r["ruleId"] == RULE_ID_READ_OOB
+
+    def test_write_sink_uses_read_oob_rule(self):
+        c = _cand("vuln_write")
+        c["sink"] = "write"
+        c["z3"] = {
+            "status": "sat",
+            "model": "single_write",
+            "data_size": 128,
+            "overflow_bytes": 64,
+            "width_bits": 32,
+            "signed_guard": False,
+            "gap": 64,
+        }
+        res = {
+            "confirmed": [c],
+            "unconfirmed": [],
+            "summary": {"total_candidates": 1, "confirmed_overflows": 1, "unconfirmed": 0},
+        }
+        s = to_sarif(res)
+        assert s["runs"][0]["results"][0]["ruleId"] == RULE_ID_READ_OOB
 
     def test_cwe_relationship_on_rules(self):
         s = to_sarif(self._results())

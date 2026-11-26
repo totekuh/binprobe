@@ -4,7 +4,7 @@
 
 /* snprintf: the bounding length is arg1 (the size), not arg2 — exercises a
  * non-2 length index. Buffer holds 16, guard permits 64. */
-long pos_snprintf_cap16(unsigned int sz, const char *src)
+E2E_CASE long pos_snprintf_cap16(unsigned int sz, const char *src)
 {
     char *p = malloc(16);
     if (sz <= 64)
@@ -13,7 +13,7 @@ long pos_snprintf_cap16(unsigned int sz, const char *src)
 }
 
 /* strncpy into a 16B buffer, guard permits 64. */
-long pos_strncpy_cap16(unsigned int n, const char *src)
+E2E_CASE long pos_strncpy_cap16(unsigned int n, const char *src)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -22,7 +22,7 @@ long pos_strncpy_cap16(unsigned int n, const char *src)
 }
 
 /* strscpy into a 16B buffer, guard permits 64 — a newly covered sink. */
-long pos_strscpy_cap16(unsigned int n, const char *src)
+E2E_CASE long pos_strscpy_cap16(unsigned int n, const char *src)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -31,7 +31,7 @@ long pos_strscpy_cap16(unsigned int n, const char *src)
 }
 
 /* stpncpy into a 16B buffer, guard permits 64. */
-long pos_stpncpy_cap16(unsigned int n, const char *src)
+E2E_CASE long pos_stpncpy_cap16(unsigned int n, const char *src)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -40,7 +40,7 @@ long pos_stpncpy_cap16(unsigned int n, const char *src)
 }
 
 /* vsnprintf into a 16B buffer, guard permits 64. */
-long pos_vsnprintf_cap16(unsigned int sz, const char *src)
+E2E_CASE long pos_vsnprintf_cap16(unsigned int sz, const char *src)
 {
     char *p = malloc(16);
     if (sz <= 64)
@@ -49,7 +49,7 @@ long pos_vsnprintf_cap16(unsigned int sz, const char *src)
 }
 
 /* strlcpy into 16B buffer, guard permits 64. */
-long pos_strlcpy_cap16(unsigned int n, const char *src)
+E2E_CASE long pos_strlcpy_cap16(unsigned int n, const char *src)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -58,7 +58,7 @@ long pos_strlcpy_cap16(unsigned int n, const char *src)
 }
 
 /* strlcat into 16B buffer, guard permits 64. */
-long pos_strlcat_cap16(unsigned int n, const char *src)
+E2E_CASE long pos_strlcat_cap16(unsigned int n, const char *src)
 {
     char *p = malloc(16);
     if (n <= 64)

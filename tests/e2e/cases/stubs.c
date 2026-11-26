@@ -240,6 +240,31 @@ long sendto(int fd, const void *buf, size_t len, int flags,
     return (long)len;
 }
 
+int memcmp(const void *s1, const void *s2, size_t n)
+{
+    const unsigned char *a = s1, *b = s2;
+    size_t i;
+    for (i = 0; i < n; i++)
+        if (a[i] != b[i])
+            return a[i] - b[i];
+    return 0;
+}
+
+int strncmp(const char *s1, const char *s2, size_t n)
+{
+    return memcmp(s1, s2, n);
+}
+
+int strncasecmp(const char *s1, const char *s2, size_t n)
+{
+    return memcmp(s1, s2, n);
+}
+
+int bcmp(const void *s1, const void *s2, size_t n)
+{
+    return memcmp(s1, s2, n);
+}
+
 size_t fread(void *buf, size_t size, size_t count, void *stream)
 {
     (void)stream;

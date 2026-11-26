@@ -3,7 +3,7 @@
 #include "sink.h"
 
 /* malloc(64), guard permits ~128 -> heap overflow. Direct return->dest link. */
-long pos_malloc_memcpy_cap64(unsigned int n, const char *src)
+E2E_CASE long pos_malloc_memcpy_cap64(unsigned int n, const char *src)
 {
     char *p = malloc(64);
     if (n <= 128)
@@ -14,7 +14,7 @@ long pos_malloc_memcpy_cap64(unsigned int n, const char *src)
 /* The guard bounds a SUM that shares only a sub-term with the copied length
  * (a <= 128 written as a+b <= b+128, b read through a volatile so it is not
  * cancelled). This is the shared-varnode link, the core gotcha. */
-long pos_sum_guard_memmove_cap64(unsigned int a, const char *src)
+E2E_CASE long pos_sum_guard_memmove_cap64(unsigned int a, const char *src)
 {
     static volatile unsigned int bias;
     unsigned int b = bias;
@@ -25,7 +25,7 @@ long pos_sum_guard_memmove_cap64(unsigned int a, const char *src)
 }
 
 /* posix_memalign: size is arg2 (=64); the align arg must not be read as size. */
-long pos_posix_memalign_cap64(unsigned int n, const char *src)
+E2E_CASE long pos_posix_memalign_cap64(unsigned int n, const char *src)
 {
     void *p = 0;
     if (posix_memalign(&p, 16, 64) != 0)
@@ -37,7 +37,7 @@ long pos_posix_memalign_cap64(unsigned int n, const char *src)
 
 /* Out-param allocator (void return, buffer via &p): capacity linked through
  * Ghidra's INDIRECT model, not a return value. */
-long pos_outparam_void_cap64(unsigned int n, const char *src)
+E2E_CASE long pos_outparam_void_cap64(unsigned int n, const char *src)
 {
     void *p = 0;
     alloc_buf(&p, 64);
@@ -48,7 +48,7 @@ long pos_outparam_void_cap64(unsigned int n, const char *src)
 
 /* Signed guard: a negative length passes (int)n <= 128 yet reads as a huge
  * size_t at the copy. Exercises the Z3 signed-wrap path. */
-long pos_signed_guard_wrap_cap64(int n, const char *src)
+E2E_CASE long pos_signed_guard_wrap_cap64(int n, const char *src)
 {
     char *p = malloc(64);
     if (n <= 128)
@@ -59,7 +59,7 @@ long pos_signed_guard_wrap_cap64(int n, const char *src)
 /* Guard on the FALSE edge: the early return removes n > 64, so the memcpy runs
  * only when n <= 64 — an upper bound of 64 over a 16B buffer. Exercises branch
  * polarity (the admitted max comes from the fall-through, not the taken edge). */
-long pos_guard_false_branch_cap16(unsigned int n, const char *src)
+E2E_CASE long pos_guard_false_branch_cap16(unsigned int n, const char *src)
 {
     char *p = malloc(16);
     if (n > 64)
@@ -70,7 +70,7 @@ long pos_guard_false_branch_cap16(unsigned int n, const char *src)
 
 /* Lower-bound guard: n >= 16 is a minimum check, not an upper bound.
  * The copy length is unconstrained from above — overflow is trivial. */
-long pos_lower_bound_guard_cap8(unsigned int n, const char *src)
+E2E_CASE long pos_lower_bound_guard_cap8(unsigned int n, const char *src)
 {
     char *p = malloc(8);
     if (n >= 16)
@@ -79,7 +79,7 @@ long pos_lower_bound_guard_cap8(unsigned int n, const char *src)
 }
 
 /* memset as the sole copy sink — no memcpy/memmove in this function. */
-long pos_memset_only_cap32(unsigned long n)
+E2E_CASE long pos_memset_only_cap32(unsigned long n)
 {
     char *p = malloc(32);
     if (n <= 64)
@@ -89,7 +89,7 @@ long pos_memset_only_cap32(unsigned long n)
 
 /* Stack buffer overflow: guard admits 256 into 128-byte stack local.
  * No heap allocation — exercises _stack_local_capacity path. */
-long pos_stack_overflow_cap128(unsigned int n, const char *src)
+E2E_CASE long pos_stack_overflow_cap128(unsigned int n, const char *src)
 {
     char buf[128];
     if (n <= 256)

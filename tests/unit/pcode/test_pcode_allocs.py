@@ -388,3 +388,7 @@ class TestSinkSpecs:
 
     def test_zmemcpy_is_sink_at_arg2(self):
         assert SINK_SPECS["zmemcpy"] == 2
+
+    def test_comparison_sinks_at_arg2(self):
+        for name in ("memcmp", "strncmp", "strncasecmp", "bcmp"):
+            assert SINK_SPECS[name] == 2, name

@@ -1,13 +1,17 @@
-"""Write-sink identification from the resolved ``calls`` array.
+"""Sink identification from the resolved ``calls`` array.
 
-v1 covers *call* sinks only: library copies whose length operand is a positional
-argument. Loop / ``STORE``-under-back-edge sinks are a documented follow-up.
+v1 covers *call* sinks only: library copies and comparisons whose length operand
+is a positional argument. Loop / ``STORE``-under-back-edge sinks are a documented
+follow-up.
 
 ``SINK_SPECS`` maps a callee name to the positional index of its length/size
 argument (0-based, as it appears in ``calls[].args`` with the call target already
 stripped). ``None`` marks a sink whose copied length is not a simple positional
 count (e.g. ``strcpy`` copies until NUL); we still record it but cannot bound it
 by a length operand yet.
+
+``READ_OOB_SINKS`` lists sinks where the overflow is a read (CWE-125), not a
+write (CWE-787). Used by SARIF routing to assign the correct rule ID.
 """
 
 SINK_SPECS = {
@@ -62,6 +66,11 @@ SINK_SPECS = {
     "write": 2,
     "send": 2,
     "sendto": 2,
+    # --- comparison sinks (read OOB of either buffer) ---
+    "memcmp": 2,
+    "strncmp": 2,
+    "strncasecmp": 2,
+    "bcmp": 2,
     # --- buffered I/O (length = size * count) ---
     "fread": {"count": 2, "size": 1},
     "fwrite": {"count": 2, "size": 1},
@@ -71,6 +80,17 @@ SINK_SPECS = {
     # --- path resolution (NUL-terminated, no length arg) ---
     "realpath": None,
     "getwd": None,
+}
+
+READ_OOB_SINKS = {
+    "memcmp",
+    "strncmp",
+    "strncasecmp",
+    "bcmp",
+    "write",
+    "send",
+    "sendto",
+    "fwrite",
 }
 
 # Destination-buffer argument index, when it is NOT arg 0. ``copy_to_user`` writes

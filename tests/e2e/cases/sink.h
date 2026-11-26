@@ -13,6 +13,8 @@
 
 #include <stddef.h>
 
+#define E2E_CASE
+
 void *malloc(size_t size);
 void *memcpy(void *dst, const void *src, size_t n);
 void *memmove(void *dst, const void *src, size_t n);
@@ -58,6 +60,12 @@ long write(int fd, const void *buf, size_t count);
 long send(int fd, const void *buf, size_t len, int flags);
 long sendto(int fd, const void *buf, size_t len, int flags,
             const void *addr, size_t addrlen);
+
+/* Comparison sinks (read OOB of either buffer) */
+int memcmp(const void *s1, const void *s2, size_t n);
+int strncmp(const char *s1, const char *s2, size_t n);
+int strncasecmp(const char *s1, const char *s2, size_t n);
+int bcmp(const void *s1, const void *s2, size_t n);
 
 /* Buffered I/O sinks (length = size * count) */
 size_t fread(void *buf, size_t size, size_t count, void *stream);

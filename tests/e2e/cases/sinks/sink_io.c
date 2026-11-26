@@ -4,7 +4,7 @@
 
 /* recv into a 16B buffer, guard permits 64. Network input — attacker controls
  * length, highest-risk I/O sink. */
-long pos_recv_cap16(unsigned int n, int fd)
+E2E_CASE long pos_recv_cap16(unsigned int n, int fd)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -13,7 +13,7 @@ long pos_recv_cap16(unsigned int n, int fd)
 }
 
 /* recvfrom into a 16B buffer, guard permits 64. */
-long pos_recvfrom_cap16(unsigned int n, int fd)
+E2E_CASE long pos_recvfrom_cap16(unsigned int n, int fd)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -22,7 +22,7 @@ long pos_recvfrom_cap16(unsigned int n, int fd)
 }
 
 /* read into a 32B buffer, guard permits 128. */
-long pos_read_cap32(unsigned int n, int fd)
+E2E_CASE long pos_read_cap32(unsigned int n, int fd)
 {
     char *p = malloc(32);
     if (n <= 128)
@@ -31,7 +31,7 @@ long pos_read_cap32(unsigned int n, int fd)
 }
 
 /* pread into a 32B buffer, guard permits 128. */
-long pos_pread_cap32(unsigned int n, int fd)
+E2E_CASE long pos_pread_cap32(unsigned int n, int fd)
 {
     char *p = malloc(32);
     if (n <= 128)
@@ -40,7 +40,7 @@ long pos_pread_cap32(unsigned int n, int fd)
 }
 
 /* fgets into a 16B buffer, guard permits 64. Length is arg1 (size). */
-long pos_fgets_cap16(int sz)
+E2E_CASE long pos_fgets_cap16(int sz)
 {
     char *p = malloc(16);
     if (sz <= 64)
@@ -49,7 +49,7 @@ long pos_fgets_cap16(int sz)
 }
 
 /* write from a 16B buffer, guard permits 64. OOB read of source. */
-long pos_write_cap16(unsigned int n, int fd)
+E2E_CASE long pos_write_cap16(unsigned int n, int fd)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -58,7 +58,7 @@ long pos_write_cap16(unsigned int n, int fd)
 }
 
 /* send from a 16B buffer, guard permits 64. */
-long pos_send_cap16(unsigned int n, int fd)
+E2E_CASE long pos_send_cap16(unsigned int n, int fd)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -67,7 +67,7 @@ long pos_send_cap16(unsigned int n, int fd)
 }
 
 /* sendto from a 16B buffer, guard permits 64. */
-long pos_sendto_cap16(unsigned int n, int fd)
+E2E_CASE long pos_sendto_cap16(unsigned int n, int fd)
 {
     char *p = malloc(16);
     if (n <= 64)
@@ -76,7 +76,7 @@ long pos_sendto_cap16(unsigned int n, int fd)
 }
 
 /* pread64 into 32B buffer, guard permits 128. */
-long pos_pread64_cap32(unsigned int n, int fd)
+E2E_CASE long pos_pread64_cap32(unsigned int n, int fd)
 {
     char *p = malloc(32);
     if (n <= 128)
@@ -85,7 +85,7 @@ long pos_pread64_cap32(unsigned int n, int fd)
 }
 
 /* gets_s into a 32B buffer, guard permits 64. Bounded stdin read. */
-long pos_gets_s_cap32(unsigned int n)
+E2E_CASE long pos_gets_s_cap32(unsigned int n)
 {
     char *p = malloc(32);
     if (n <= 64)

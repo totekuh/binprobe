@@ -42,7 +42,7 @@ _HAS_GHIDRA_DECOMP = shutil.which("ghidra-decomp") is not None
 _ENABLED = os.environ.get("BINPROBE_E2E") == "1" and _HAS_GHIDRA_DECOMP
 _AVAILABLE_CCS = [cc for cc in _ALL_CCS if shutil.which(cc)] if _ENABLED else []
 
-pytestmark = pytest.mark.skipif(
+_skip_no_e2e = pytest.mark.skipif(
     not _AVAILABLE_CCS,
     reason="e2e disabled; set BINPROBE_E2E=1 with cross-compilers + ghidra-decomp (make e2e)",
 )
@@ -51,7 +51,9 @@ _CASE_FUNCS = []
 for _cf in sorted(CASES_DIR.rglob("*.c")):
     if _cf.name == "stubs.c":
         continue
-    _CASE_FUNCS.extend(re.findall(r"^long (\w+)\(", _cf.read_text(), re.MULTILINE))
+    _CASE_FUNCS.extend(
+        re.findall(r"^E2E_CASE\b[\s\S]*?\b((?:pos|neg)_\w+)\s*\(", _cf.read_text(), re.MULTILINE)
+    )
 POSITIVES = [f for f in _CASE_FUNCS if f.startswith("pos_")]
 NEGATIVES = [f for f in _CASE_FUNCS if f.startswith("neg_")]
 
@@ -96,6 +98,9 @@ EXPECT = {
     "pos_strlcat_cap16": {"source": "heap", "confidence": "high"},
     "pos_pread64_cap32": {"source": "heap", "confidence": "high"},
     "pos_stack_overflow_cap128": {"source": "stack"},
+    "pos_memcmp_cap16": {"source": "heap", "confidence": "high"},
+    "pos_strncmp_cap16": {"source": "heap", "confidence": "high"},
+    "pos_bcmp_cap16": {"source": "heap", "confidence": "high"},
 }
 
 # Per-arch skip list for known arch-specific failures (e.g. Ghidra pcode
@@ -163,6 +168,7 @@ def test_cases_discovered():
     assert NEGATIVES, "no neg_* cases found in cases.c"
 
 
+@_skip_no_e2e
 @pytest.mark.parametrize("cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS])
 @pytest.mark.parametrize("fn", POSITIVES)
 def test_positive_confirmed(pipeline_factory, cc, fn):
@@ -191,6 +197,7 @@ def test_positive_confirmed(pipeline_factory, cc, fn):
         )
 
 
+@_skip_no_e2e
 @pytest.mark.parametrize("cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS])
 @pytest.mark.parametrize("fn", NEGATIVES)
 def test_negative_not_confirmed(pipeline_factory, cc, fn):
@@ -201,3 +208,28 @@ def test_negative_not_confirmed(pipeline_factory, cc, fn):
     assert fn not in pipeline["confirmed"], (
         f"[{arch}] {fn} must not be confirmed; candidates={pipeline['candidates'].get(fn)}"
     )
+
+
+def test_no_unmarked_cases():
+    """Every pos_*/neg_* function definition must have an E2E_CASE marker."""
+    unmarked = []
+    for cf in sorted(CASES_DIR.rglob("*.c")):
+        if cf.name == "stubs.c":
+            continue
+        text = cf.read_text()
+        lines = text.splitlines()
+        marked = set(
+            re.findall(r"^E2E_CASE\b[\s\S]*?\b((?:pos|neg)_\w+)\s*\(", text, re.MULTILINE)
+        )
+        for i, line in enumerate(lines):
+            m = re.match(r".*\b((?:pos|neg)_\w+)\s*\(", line)
+            if not m:
+                continue
+            fn = m.group(1)
+            if fn in marked:
+                continue
+            prev = lines[i - 1] if i > 0 else ""
+            if "E2E_CASE" in prev:
+                continue
+            unmarked.append(f"{cf.name}:{i + 1}: {fn}")
+    assert not unmarked, "pos_/neg_ functions missing E2E_CASE marker:\n" + "\n".join(unmarked)

@@ -4,7 +4,7 @@
 #include "sink.h"
 
 /* os_memcpy into a 64B buffer, guard permits 128. */
-long pos_os_memcpy_cap64(unsigned int n, const void *src)
+E2E_CASE long pos_os_memcpy_cap64(unsigned int n, const void *src)
 {
     char *p = malloc(64);
     if (n <= 128)
@@ -13,7 +13,7 @@ long pos_os_memcpy_cap64(unsigned int n, const void *src)
 }
 
 /* os_memmove into a 64B buffer, guard permits 128. */
-long pos_os_memmove_cap64(unsigned int n, const void *src)
+E2E_CASE long pos_os_memmove_cap64(unsigned int n, const void *src)
 {
     char *p = malloc(64);
     if (n <= 128)
@@ -22,7 +22,7 @@ long pos_os_memmove_cap64(unsigned int n, const void *src)
 }
 
 /* os_memset into a 64B buffer, guard permits 128. */
-long pos_os_memset_cap64(unsigned int n)
+E2E_CASE long pos_os_memset_cap64(unsigned int n)
 {
     char *p = malloc(64);
     if (n <= 128)
@@ -31,7 +31,7 @@ long pos_os_memset_cap64(unsigned int n)
 }
 
 /* zmemcpy into a 64B buffer, guard permits 128. */
-long pos_zmemcpy_cap64(unsigned int n, const void *src)
+E2E_CASE long pos_zmemcpy_cap64(unsigned int n, const void *src)
 {
     char *p = malloc(64);
     if (n <= 128)

@@ -17,7 +17,7 @@
  * this toolchain: Ghidra folds/De-Morgans negation into branch polarity in every
  * source form tried, so that path is pinned at unit level only, in
  * tests/test_guards.py::TestConditionCompares::test_bool_negate_flips_sense.) */
-__attribute__((optimize("O0")))
+E2E_CASE __attribute__((optimize("O0")))
 long pos_compound_and_guard_cap16(unsigned int n, int flag, const char *src)
 {
     char *p = malloc(16);
@@ -32,7 +32,7 @@ long pos_compound_and_guard_cap16(unsigned int n, int flag, const char *src)
  * (n <= 64) and overflows the 16-byte buffer — a real overflow, even though the
  * OR could also be satisfied by the flag disjunct alone. Capacity 16, guard
  * permits 64. Exercises solver's OR-condition handling end to end. */
-__attribute__((optimize("O0")))
+E2E_CASE __attribute__((optimize("O0")))
 long pos_or_guard_cap16(unsigned int n, int flag, const char *src)
 {
     char *p = malloc(16);

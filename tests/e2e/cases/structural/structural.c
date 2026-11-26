@@ -2,7 +2,7 @@
 
 /* --- Multi-sink: two sinks in one function --- */
 
-long pos_multi_sink_second_cap32(long n) {
+E2E_CASE long pos_multi_sink_second_cap32(long n) {
     char *big = malloc(64);
     char *small = malloc(32);
     char src[128];
@@ -13,7 +13,7 @@ long pos_multi_sink_second_cap32(long n) {
     return (long)big + (long)small;
 }
 
-long pos_multi_sink_mixed_cap16(long n) {
+E2E_CASE long pos_multi_sink_mixed_cap16(long n) {
     char *buf = malloc(16);
     char src[128];
     if (n <= 32) {
@@ -23,7 +23,7 @@ long pos_multi_sink_mixed_cap16(long n) {
     return (long)buf;
 }
 
-long neg_multi_sink_both_safe(unsigned long n, unsigned long m) {
+E2E_CASE long neg_multi_sink_both_safe(unsigned long n, unsigned long m) {
     char *a = malloc(64);
     char *b = malloc(32);
     char src[128];
@@ -36,7 +36,7 @@ long neg_multi_sink_both_safe(unsigned long n, unsigned long m) {
 
 /* --- Multi-alloc: two allocations, different sizes --- */
 
-long pos_multi_alloc_wrong_buf_cap16(long n) {
+E2E_CASE long pos_multi_alloc_wrong_buf_cap16(long n) {
     char *small = malloc(16);
     char *big = malloc(64);
     char src[128];
@@ -46,7 +46,7 @@ long pos_multi_alloc_wrong_buf_cap16(long n) {
     return (long)small + (long)big;
 }
 
-long neg_multi_alloc_correct(unsigned long n) {
+E2E_CASE long neg_multi_alloc_correct(unsigned long n) {
     char *small = malloc(16);
     char *big = malloc(64);
     char src[128];
@@ -57,7 +57,7 @@ long neg_multi_alloc_correct(unsigned long n) {
 
 /* --- Nested control flow --- */
 
-long pos_nested_if_cap32(long n, int flag) {
+E2E_CASE long pos_nested_if_cap32(long n, int flag) {
     char *buf = malloc(32);
     char src[128];
     if (flag) {
@@ -68,7 +68,7 @@ long pos_nested_if_cap32(long n, int flag) {
     return (long)buf;
 }
 
-long pos_switch_sink_cap32(long n, int cmd) {
+E2E_CASE long pos_switch_sink_cap32(long n, int cmd) {
     char *buf = malloc(32);
     char src[128];
     switch (cmd) {
@@ -82,7 +82,7 @@ long pos_switch_sink_cap32(long n, int cmd) {
     return (long)buf;
 }
 
-long neg_nested_guard(unsigned long n, int flag) {
+E2E_CASE long neg_nested_guard(unsigned long n, int flag) {
     char *buf = malloc(32);
     char src[128];
     if (flag) {

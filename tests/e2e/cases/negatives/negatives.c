@@ -6,7 +6,7 @@
 /* Copy into a caller-provided buffer with an unrelated scratch local present.
  * The scratch array's size must NOT be borrowed as the (unknown) capacity of
  * the parameter buffer `buf`. */
-long neg_scratch_local_caller_buf(char *buf, unsigned int n, const char *src)
+E2E_CASE long neg_scratch_local_caller_buf(char *buf, unsigned int n, const char *src)
 {
     char tmp[64];
     tmp[n & 63] = src[0];
@@ -20,7 +20,7 @@ long neg_scratch_local_caller_buf(char *buf, unsigned int n, const char *src)
  * buffer is n bytes and the copy fits — the flag must never be read as the
  * capacity. The detector sees the length derive from the wrapper's variable arg
  * and declines to trust the constant, so nothing fires. */
-long neg_unknown_wrapper_flag(unsigned int n, const char *src)
+E2E_CASE long neg_unknown_wrapper_flag(unsigned int n, const char *src)
 {
     char *p = acme_alloc2(n, 0x20);
     if (n <= 128)
@@ -29,7 +29,7 @@ long neg_unknown_wrapper_flag(unsigned int n, const char *src)
 }
 
 /* Guard equals capacity. */
-long neg_exact_guard(unsigned int n, const char *src)
+E2E_CASE long neg_exact_guard(unsigned int n, const char *src)
 {
     char *p = malloc(128);
     if (n <= 128)
@@ -38,7 +38,7 @@ long neg_exact_guard(unsigned int n, const char *src)
 }
 
 /* Exclusive bound of capacity+1 admits at most capacity. */
-long neg_exclusive_boundary(unsigned int n, const char *src)
+E2E_CASE long neg_exclusive_boundary(unsigned int n, const char *src)
 {
     char *p = malloc(128);
     if (n < 129)
@@ -49,7 +49,7 @@ long neg_exclusive_boundary(unsigned int n, const char *src)
 /* Correctly guarded variable-length copy: the guard is tight (n <= 64 into a
  * 64B buffer). Neither checker should fire: the solver sees the guard is correct
  * (unsat), and the unguarded checker sees the branch mentions n (guarded). */
-long neg_guarded_variable_len(unsigned int n, const char *src)
+E2E_CASE long neg_guarded_variable_len(unsigned int n, const char *src)
 {
     char *p = malloc(64);
     if (n <= 64)
@@ -59,14 +59,14 @@ long neg_guarded_variable_len(unsigned int n, const char *src)
 
 /* Copy into a parameter buffer with no allocation anywhere. No capacity can be
  * recovered, so neither checker fires — no finding, not even unguarded. */
-long neg_unguarded_no_alloc(char *buf, unsigned int n, const char *src)
+E2E_CASE long neg_unguarded_no_alloc(char *buf, unsigned int n, const char *src)
 {
     memcpy(buf, src, n);
     return buf[0];
 }
 
 /* recv with exact guard: guard == capacity, no overflow. */
-long neg_recv_exact(unsigned int n, int fd)
+E2E_CASE long neg_recv_exact(unsigned int n, int fd)
 {
     char *p = malloc(64);
     if (n <= 64)
@@ -75,7 +75,7 @@ long neg_recv_exact(unsigned int n, int fd)
 }
 
 /* read with no allocation: no capacity recoverable, no finding. */
-long neg_read_no_alloc(char *buf, unsigned int n, int fd)
+E2E_CASE long neg_read_no_alloc(char *buf, unsigned int n, int fd)
 {
     read(fd, buf, n);
     return buf[0];
@@ -83,7 +83,7 @@ long neg_read_no_alloc(char *buf, unsigned int n, int fd)
 
 /* kmalloc(n << 5, 0x20): size is variable; the flags constant 0x20 must never
  * be read as the capacity (the regression that started this work). */
-long neg_kmalloc_flags(unsigned int n, const char *src)
+E2E_CASE long neg_kmalloc_flags(unsigned int n, const char *src)
 {
     char *p = kmalloc(n << 5, 0x20);
     if (n <= 0x4b)
@@ -92,7 +92,7 @@ long neg_kmalloc_flags(unsigned int n, const char *src)
 }
 
 /* Correct guard into a stack buffer. */
-long neg_stack_ok(unsigned int n, const char *src)
+E2E_CASE long neg_stack_ok(unsigned int n, const char *src)
 {
     char buf[128];
     if (n <= 128)
@@ -103,7 +103,7 @@ long neg_stack_ok(unsigned int n, const char *src)
 /* False link: the guard on `other` must NOT be linked to `n`. A separate tight
  * guard on `n` keeps this a true negative (no overflow). Tests that the
  * shared-varnode link does not over-fire on the unrelated `other` guard. */
-long neg_false_link(const char *src, unsigned int n, unsigned int other)
+E2E_CASE long neg_false_link(const char *src, unsigned int n, unsigned int other)
 {
     char buf[64];
     if (n <= 64 && other <= 0x1000)
@@ -113,7 +113,7 @@ long neg_false_link(const char *src, unsigned int n, unsigned int other)
 
 /* kcalloc(8, 16) = 128, guard equals capacity: max admitted length == 128 is a
  * safe fit (exercises count*size feeding the exclusive-bound gate). */
-long neg_kcalloc_exact(unsigned int n, const char *src)
+E2E_CASE long neg_kcalloc_exact(unsigned int n, const char *src)
 {
     char *p = kcalloc(8, 16, 0);
     if (n <= 128)
@@ -123,7 +123,7 @@ long neg_kcalloc_exact(unsigned int n, const char *src)
 
 /* kcalloc with a variable count: the count is not constant, so no capacity is
  * recovered (both count and size must be constant) and nothing is flagged. */
-long neg_kcalloc_var(unsigned int n, const char *src)
+E2E_CASE long neg_kcalloc_var(unsigned int n, const char *src)
 {
     char *p = kcalloc(n, 16, 0);
     if (n <= 256)
@@ -134,7 +134,7 @@ long neg_kcalloc_var(unsigned int n, const char *src)
 /* Wide-char with exact guard — n < 17 admits at most 16, which fits the 16B
  * buffer. The exclusive compare means max == capacity, so the solver returns
  * unsat. No overflow. */
-long neg_wmemcpy_exact(unsigned int n, const void *src)
+E2E_CASE long neg_wmemcpy_exact(unsigned int n, const void *src)
 {
     char *p = malloc(16);
     if (n < 17)
@@ -144,7 +144,7 @@ long neg_wmemcpy_exact(unsigned int n, const void *src)
 
 /* fread: elem_size=4, count guarded at 4, buffer=16B. Max bytes = 4 * 4 = 16
  * == capacity. Exact fit, no overflow. */
-long neg_fread_exact(unsigned int count, void *fp)
+E2E_CASE long neg_fread_exact(unsigned int count, void *fp)
 {
     char *p = malloc(16);
     if (count < 5)
@@ -154,7 +154,7 @@ long neg_fread_exact(unsigned int count, void *fp)
 
 /* fread: both size and count are variable — the detector cannot reason about
  * the product without at least one constant factor. No finding. */
-long neg_fread_both_variable(unsigned int size, unsigned int count, void *fp)
+E2E_CASE long neg_fread_both_variable(unsigned int size, unsigned int count, void *fp)
 {
     char *p = malloc(16);
     if (count <= 64)
@@ -164,7 +164,7 @@ long neg_fread_both_variable(unsigned int size, unsigned int count, void *fp)
 
 /* fwrite: elem_size=1, count guarded at 16, buffer=16B. Max bytes = 16 * 1 = 16
  * == capacity. No OOB read. */
-long neg_fwrite_exact(unsigned int count, void *fp)
+E2E_CASE long neg_fwrite_exact(unsigned int count, void *fp)
 {
     char *p = malloc(16);
     if (count < 17)
@@ -177,7 +177,7 @@ long neg_fwrite_exact(unsigned int count, void *fp)
  * AND, not signed guards. O0 keeps both conditions in a single BOOL_AND
  * CBRANCH; at -O1 the compiler splits the && into two branches, and the
  * solver sees the upper bound alone (which is tight → no overflow). */
-__attribute__((optimize("O0")))
+E2E_CASE __attribute__((optimize("O0")))
 long neg_compound_and_both_bound(unsigned long n, char *src)
 {
     char *p = malloc(128);
@@ -188,7 +188,7 @@ long neg_compound_and_both_bound(unsigned long n, char *src)
 
 /* copy_to_user with correct guard matching the kernel source buffer capacity.
  * SINK_DEST maps copy_to_user dest to arg 1 (kernel buffer). */
-long neg_copy_to_user_ok(unsigned long n, void *user, char *src)
+E2E_CASE long neg_copy_to_user_ok(unsigned long n, void *user, char *src)
 {
     char *kbuf = malloc(16);
     memcpy(kbuf, src, 16);
@@ -199,7 +199,7 @@ long neg_copy_to_user_ok(unsigned long n, void *user, char *src)
 
 /* devm_kcalloc exact fit: device at arg0, count=arg1, size=arg2.
  * 8 * 16 = 128 bytes. Guard matches capacity. */
-long neg_devm_kcalloc_exact(unsigned long n, char *src, void *dev)
+E2E_CASE long neg_devm_kcalloc_exact(unsigned long n, char *src, void *dev)
 {
     char *p = devm_kcalloc(dev, 8, 16, 0);
     if (n <= 128)
@@ -208,7 +208,7 @@ long neg_devm_kcalloc_exact(unsigned long n, char *src, void *dev)
 }
 
 /* strscpy with correct guard matching capacity. */
-long neg_strscpy_exact(unsigned long n, char *src)
+E2E_CASE long neg_strscpy_exact(unsigned long n, char *src)
 {
     char *p = malloc(64);
     if (n <= 64)
@@ -217,7 +217,7 @@ long neg_strscpy_exact(unsigned long n, char *src)
 }
 
 /* strlcpy with correct guard matching capacity. */
-long neg_strlcpy_ok(unsigned long n, char *src)
+E2E_CASE long neg_strlcpy_ok(unsigned long n, char *src)
 {
     char *p = malloc(64);
     if (n <= 64)
@@ -227,7 +227,7 @@ long neg_strlcpy_ok(unsigned long n, char *src)
 
 /* NUL-terminated sink: strcpy has no length argument, so find_sinks skips it.
  * No candidate should be emitted for this function at all. */
-long neg_strcpy_no_finding(char *src)
+E2E_CASE long neg_strcpy_no_finding(char *src)
 {
     char *p = malloc(64);
     strcpy(p, src);
@@ -236,7 +236,7 @@ long neg_strcpy_no_finding(char *src)
 
 /* Correct signed guard: signed int n with tight upper bound matching capacity.
  * Must NOT fire — guard is correct even though the type is signed. */
-long neg_signed_guard_correct(int n)
+E2E_CASE long neg_signed_guard_correct(int n)
 {
     char *buf = (char *)malloc(64);
     if (n > 0 && n <= 64)
@@ -246,7 +246,7 @@ long neg_signed_guard_correct(int n)
 
 /* NUL-terminated sink: sprintf has no length argument, so find_sinks skips it.
  * Same as strcpy — no candidate should be emitted. */
-long neg_sprintf_no_finding(char *src)
+E2E_CASE long neg_sprintf_no_finding(char *src)
 {
     char *p = malloc(64);
     sprintf(p, "%s", src);

@@ -4,13 +4,15 @@ Guidance for working in this repo.
 
 ## What this is
 
-`binprobe` finds overflow vulnerabilities in binary drivers via three detection strategies:
+`binprobe` finds overflow vulnerabilities in binary drivers via four detection strategies:
 (1) allocation/guard mismatches — a bounds check exists but compares against the wrong
 constant, so the guard permits more bytes than the destination buffer holds;
 (2) unguarded copies — a copy sink with a runtime-variable length into a fixed-size buffer
-and no dominating branch constraining the length at all; and
+and no dominating branch constraining the length at all;
 (3) store-extent overflows — constant-length writes through a function parameter exceed the
-guarantee of a dominating guard on a sibling size parameter. Target domain is
+guarantee of a dominating guard on a sibling size parameter; and
+(4) unguarded store groups — gcc-inlined memcpy (direct STORE ops, no CALL sink) where
+the write extent exceeds the struct field capacity from struct_map or field gap. Target domain is
 Ghidra-decompiled kernel modules (`.ko`). The sample binary is kept OUTSIDE the repo (never
 copied in); run the tool against its path directly. There is no `data/` dir.
 
@@ -56,9 +58,11 @@ Sequence lives in `cli/scan.py:run_scan()`:
 CLI candidate filters `--confidence {high,medium,low}` / `--min-gap N` / `--function REGEX`
 run between detect and verify (shrinking both the written file and the Z3 workload);
 `sarif.py:to_sarif` renders the `verify_all` result as SARIF 2.1.0 (confirmed candidates →
-`error` results). Three rule IDs: `guard-capacity-mismatch` (wrong-bound, CWE-787),
-`unguarded-copy` (no bounds check, CWE-120), and `store-extent-overflow` (constant-length
-writes exceed guard guarantee, CWE-787), routed by `z3.model`. CWE taxonomy included.
+`error` results). Four rule IDs: `guard-capacity-mismatch` (wrong-bound, CWE-787),
+`unguarded-copy` (no bounds check, CWE-120), `store-extent-overflow` (constant-length
+writes exceed guard guarantee, CWE-787), and `read-oob` (comparison or I/O send reads
+past buffer, CWE-125). Write rules routed by `z3.model`; read-OOB routed by sink name
+via `READ_OOB_SINKS`. CWE taxonomy included.
 
 **Subcommands** beyond `scan`: `binprobe cache list|clear|info` (inspect/manage the
 decompilation cache) and `binprobe results list|show|clear` (inspect/manage cached scan
@@ -91,10 +95,12 @@ orchestrator:
   buffer is its kernel source, not the user destination; also includes I/O sinks: `recv`,
   `read`, `write`, `send`, `sendto`, `pread`, `pread64`, `recvfrom`). Wide-char sinks
   (`wmemcpy`, `wmemmove`, `wmemset`, `wcsncpy`, `wcsncat`) and NUL-terminated variants
-  (`wcscpy`, `wcscat`, `gets`, `realpath`, `getwd`) are also tracked. Project-specific
-  wrappers with identical arg layout: `os_memcpy`/`os_memmove`/`os_memset`
-  (wpa_supplicant), `zmemcpy` (zlib). `gets_s` has length at arg 1;
-  `SINK_DEST["realpath"] = 1`.
+  (`wcscpy`, `wcscat`, `gets`, `realpath`, `getwd`) are also tracked. Comparison sinks
+  (`memcmp`, `strncmp`, `strncasecmp`, `bcmp`) detect read-OOB (CWE-125) using the same
+  guard-proof engine. Project-specific wrappers with identical arg layout:
+  `os_memcpy`/`os_memmove`/`os_memset` (wpa_supplicant), `zmemcpy` (zlib). `gets_s` has
+  length at arg 1; `SINK_DEST["realpath"] = 1`. `READ_OOB_SINKS` set marks sinks where
+  overflow is a read (comparison + I/O send), used by SARIF for CWE-125 routing.
 - `pointers.py` — `resolve_pointer(vn)` → `(base_key, offset)` folding add/sub offsets;
   `dest_fields(dest_vn)` → the set of struct fields a destination buffer may be loaded from.
 - `allocs.py` — allocator discovery + constant sizing only (`"alloc" in name` +
@@ -125,6 +131,10 @@ orchestrator:
   including `solver_found_upper_bound` flag set by the solver checker), and
   `run_checkers()` which runs registered checkers in order — first one that returns
   candidates wins (more specific checkers listed first to avoid double-reporting).
+- `struct_map.py` — loads `struct_map.json` from ghidra-decomp `--struct-map`. Indexes
+  struct types by field offset for STORE-based capacity recovery. `StructMap.load(path)`
+  returns the map (or empty on missing file). Used by `check_unguarded_stores` to look up
+  field capacities from DWARF-derived struct layouts.
 
 **`pcode/solving/` — overflow proof strategies**
 
@@ -156,6 +166,12 @@ orchestrator:
   sibling size parameters via Z3 `Optimize.minimize`. Returns candidate dicts with
   `guard_type == "store_extent"`. Self-contained (builds own Dominators, branches,
   compare ops). V1 handles param-based destinations only (not struct-field pointers).
+- `unguarded_stores.py` — `check_unguarded_stores(func, struct_map, global_field_caps)`:
+  STORE-based unguarded copy detection for functions where gcc inlines memcpy into direct
+  STORE ops (zero CALL sinks). Groups STOREs by base pointer, computes write extent per
+  group, recovers capacity from struct_map or struct_field_gap. Returns candidates with
+  `guard_type == "unguarded_store"`. This is how CVE-2020-24490 (BleedingTooth) is detected:
+  37 STOREs on `hdev` base, extent exceeds `HCI_MAX_AD_LENGTH` (31 bytes).
 - `path_verify.py` — `verify_path(func, sink, capacity, width_bits)`: post-detection
   feasibility check. Encodes ALL dominating branch conditions between function entry and
   the sink as a single Z3 `Optimize` query with symbolic bounds (variable guard operands
@@ -175,7 +191,10 @@ orchestrator:
   dominance and runs the checkers. After a checker fires, `verify_path` runs a
   simultaneous multi-guard Z3 check; UNSAT candidates (false positives) are dropped.
 - After the per-sink loop, `check_store_extent(func)` runs a function-level pass detecting
-  constant-length write overflows (see `pcode/solving/store_extent.py`).
+  constant-length write overflows (see `pcode/solving/store_extent.py`), and
+  `check_unguarded_stores(func, struct_map, global_field_caps)` detects inlined-memcpy
+  overflows via STORE grouping (see `pcode/solving/unguarded_stores.py`). Both also run in
+  the no-sinks early return path (when `find_sinks()` returns empty).
 - `_detect_file` is the per-file isolation boundary. Catches known errors
   (`ValueError, KeyError, OSError, SliceTooLarge`) at DEBUG + a broad `Exception`
   catch at WARNING for unexpected types. A single malformed function never crashes
@@ -356,6 +375,7 @@ make help           # list available targets
   `pcode/test_pcode_dedup.py` (dedup_sort deduplication and sort order),
   `pcode/test_pcode_failures.py` (detector failure paths: empty dir, all-fail,
   SliceTooLarge, unexpected exceptions, log levels),
+  `pcode/test_struct_map.py` (StructMap loading, field lookup, missing file),
   `solving/test_solver.py` (Z3 guard reasoning),
   `solving/test_solver_edges.py` (64-bit bitvectors, nested compound guards,
   multiple compares, bound arithmetic, signed exact-fit),
@@ -363,6 +383,7 @@ make help           # list available targets
   `solving/test_solver_multiplier.py` (product sink length_multiplier),
   `solving/test_store_extent.py` (store-extent overflow detection),
   `solving/test_unguarded.py` (unguarded-copy detection),
+  `solving/test_unguarded_stores.py` (STORE-based unguarded copy detection),
   `solving/test_path_verify.py` (Z3 path feasibility verification),
   `verifier/test_verifier.py` (including unguarded-copy witness format). The shared builders (`vn`/`const`/`op`/`blk`/`mkfunc`/
   `func_dict`/`calls`, `FIELD`, `A0`) live in `tests/unit/_pcode_builders.py` — a

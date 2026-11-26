@@ -37,15 +37,33 @@ bitcode.
 
 ### Their advantages (gaps to close)
 
-| Capability | Best competitor | Our gap |
-|---|---|---|
-| Multi-CWE coverage | cwe_checker: ~15 CWEs | CWE-787 only |
-| Multi-arch/compiler testing | cwe_checker: 12 arch x 2 compilers | 2 arch x 1 compiler x 1 opt level |
-| Multi-binary analysis | Karonte: cross-binary taint via border-binary + BDG | Single binary only |
-| Forward whole-program analysis | BinAbsInspector: checks every LOAD/STORE | Named copy sinks only (misses `buf[i] = x`) |
-| Interprocedural dataflow | cwe_checker: forward+backward fixpoint | 3-frame caller walk + alloc map (partial); no general interprocedural slice |
-| Loop-based overflow detection | BOIL (research) | Deferred |
-| Read-OOB sinks | cwe_checker: memcmp, strncmp, strncasecmp | Not tracked (different bug class) |
+| Capability | Best competitor | Our gap | Effort | Priority |
+|---|---|---|---|---|
+| Read-OOB sinks | cwe_checker: memcmp, strncmp, strncasecmp | **CLOSED** (P-1) | Done | Done |
+| Multi-CWE coverage | cwe_checker: ~15 CWEs | CWE-787 only | ~2 days per CWE | **P-2 easy win** (CWE-190 first) |
+| Multi-arch testing | cwe_checker: 12 arch x 2 compilers | 2 arch x 1 compiler | ~half day for x86-64 | **P-3 easy win** |
+| Multi-compiler testing | cwe_checker: 2+ compilers | gcc -O2 only | ~1 day per compiler | Medium |
+| Multi-binary analysis | Karonte: cross-binary taint via border-binary + BDG | Single binary only | Weeks | Won't close |
+| Forward whole-program analysis | BinAbsInspector: checks every LOAD/STORE | Named copy sinks only (misses `buf[i] = x`) | Week+ | Won't close |
+| Interprocedural dataflow | cwe_checker: forward+backward fixpoint | 3-frame caller walk + alloc map (partial) | Big | Won't close |
+| Loop-based overflow detection | BOIL (research) | Deferred | Week+ | Deferred |
+
+**Parity strategy:** close gaps that reuse existing machinery (same backward-slice +
+Z3 engine, new sink specs or CWE rules). Multi-binary and full interprocedural are
+different paradigms — competing there means building a different tool. Our moat is
+proof depth, not CWE breadth.
+
+**Three easy parity wins (P-1 through P-3):**
+
+- **P-1: Read-OOB sinks — DONE.** `memcmp`/`strncmp`/`strncasecmp`/`bcmp` in
+  `SINK_SPECS`. SARIF rule `read-oob` (CWE-125). Also reclassified `write`/`send`/
+  `sendto`/`fwrite` from CWE-787 to CWE-125.
+- **P-2: CWE-190 integer overflow** — new `Checker` subclass under `pcode/solving/`. Z3
+  proves `count * elem_size` wraps past allocation. Same bitvector surface. Closes the
+  biggest competitive talking point ("only CWE-787"). ~2 days.
+- **P-3: x86-64 e2e testing** — cross-compile existing test cases to x86-64. CVE binaries
+  are already x86-64, so this mostly validates what works. Proves "arch-agnostic" claim
+  with the most common target arch. ~half day.
 
 ### Key observations from analysis
 
@@ -316,11 +334,17 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - cwe_checker's CWE-789 would benefit from Z3 — another natural fit
 - Effort: ~2 days
 
-### 6.5 Read-OOB sinks
-- `memcmp`, `strncmp`, `strncasecmp` — cwe_checker tracks these
-- Different bug class (read OOB, not write OOB) but same sink-anchored machinery
-- Needs `SINK_DEST` awareness: the read source, not the destination
-- Effort: ~1 day
+### 6.5 Read-OOB sinks — DONE (P-1)
+- `memcmp`, `strncmp`, `strncasecmp`, `bcmp` added to `SINK_SPECS` (length at arg 2)
+- New SARIF rule `read-oob` (CWE-125), routed by sink name via `READ_OOB_SINKS` set
+- Also reclassifies existing read-from-buffer sinks (`write`, `send`, `sendto`, `fwrite`)
+  from CWE-787 to CWE-125 — corrects a misclassification
+- 3 e2e positives (memcmp, strncmp, bcmp) + 1 negative (tight guard)
+- CVE ground truth: no strong variable-length memcmp CVE found (most real-world cases use
+  constant lengths or custom wrappers). U-Boot CVE-2026-74225 is a follow-up candidate.
+- **Files:** `sinks.py` (4 entries + `READ_OOB_SINKS`), `sarif.py` (new rule + routing),
+  `sink_compare.c` (new), `sink.h`, `stubs.c`, `test_e2e.py`, `test_pcode_allocs.py`,
+  `test_cli_sarif.py`
 
 ### 6.6 Store-extent checker (parameter-bounded buffer writes) — DONE (V1)
 - Detect overflows where constant-sized writes through a function parameter exceed the
@@ -399,9 +423,10 @@ Each is 1+ day effort. Ordered by value/effort ratio.
   - CVE-2020-12653 **skipped** — gcc x86-64 inlines memcpy, store-extent V1 handles param
     dests only (needs struct-field dest support, 6.6a). Scan skipped to save ~15s.
   - CVE-2020-12654 **skipped** — same blocker. Re-enable when 6.6a ships.
-  - CVE-2020-24490 **skipped** — BleedingTooth. gcc x86-64 inlines memcpy,
-    `store_pending_adv_report` inlined into `process_adv_report`. Same blocker
-    as mwifiex: needs 6.6a for struct-field destinations.
+  - CVE-2020-24490 **PASS** — BleedingTooth. gcc x86-64 inlines memcpy and
+    `store_pending_adv_report` into `process_adv_report` (zero CALL sinks).
+    `check_unguarded_stores` detects STORE group on `hdev/RDI:8` base (37 stores,
+    offsets 2718-2767). Capacity 31 from struct_map `hci_dev` field lookup. Session 9.
 - Effort: ~1 day infrastructure (done) + ongoing per-CVE work
 
 **Candidate CVEs (10 total, source-verified against upstream patches).**
@@ -803,10 +828,11 @@ Carried forward from sessions 2–3. Priority order.
 - **Test split:** `TestDedupSort` extracted from `test_pcode_detect.py` to
   `test_pcode_dedup.py` (400-line limit). New `TestNoSinksUnguardedStores` added.
 
-**Test status:** 381 unit, 185 e2e, 6 CVE PASS + 2 CVE skipped.
+**Test status:** 388 unit, 185 e2e, 6 CVE PASS + 2 CVE skipped.
 
 **Commits:**
 - `4676b43` fix: run check_unguarded_stores when no CALL sinks exist (CVE-2020-24490 PASS)
+- `4493938` feat: recursive constant folding in guard bound extraction (O-5 DONE)
 
 ### Session 8 — --gdt/--struct-map passthrough, CVE DWARF rebuild, Phase 4.4
 
