@@ -101,6 +101,9 @@ EXPECT = {
     "pos_memcmp_cap16": {"source": "heap", "confidence": "high"},
     "pos_strncmp_cap16": {"source": "heap", "confidence": "high"},
     "pos_bcmp_cap16": {"source": "heap", "confidence": "high"},
+    "pos_system_param": {},
+    "pos_system_recv": {},
+    "pos_popen_deep_chain": {},
 }
 
 # Per-arch skip list for known arch-specific failures (e.g. Ghidra pcode

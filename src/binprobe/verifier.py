@@ -35,6 +35,19 @@ def _z3_result(candidate):
             "gap": None,
         }
 
+    # Command injection provenance: variable origin reaches command sink.
+    if status == "sat" and candidate.get("guard_type") == "cmd_injection":
+        return {
+            "status": "sat",
+            "model": "cmd_injection",
+            "data_size": 0,
+            "data_size_hex": "0x0",
+            "overflow_bytes": 0,
+            "width_bits": width,
+            "signed_guard": False,
+            "gap": None,
+        }
+
     # Store-extent overflow: aggregate writes exceed guard guarantee.
     if status == "sat" and candidate.get("guard_type") == "store_extent":
         extent = candidate.get("max_extent", 0)

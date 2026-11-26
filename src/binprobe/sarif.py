@@ -19,6 +19,7 @@ RULE_ID = "guard-capacity-mismatch"
 RULE_ID_UNGUARDED = "unguarded-copy"
 RULE_ID_STORE_EXTENT = "store-extent-overflow"
 RULE_ID_READ_OOB = "read-oob"
+RULE_ID_CMD_INJECTION = "cmd-injection-provenance"
 
 _RULE = {
     "id": RULE_ID,
@@ -101,6 +102,26 @@ _RULE_READ_OOB = {
     ],
 }
 
+_RULE_CMD_INJECTION = {
+    "id": RULE_ID_CMD_INJECTION,
+    "name": "CmdInjectionProvenance",
+    "shortDescription": {"text": "Command sink arg derives from non-constant source"},
+    "fullDescription": {
+        "text": (
+            "A command execution sink receives an argument with a "
+            "runtime-variable component. The data-flow origins are "
+            "reported for manual review."
+        )
+    },
+    "defaultConfiguration": {"level": "note"},
+    "relationships": [
+        {
+            "target": {"id": "78", "toolComponent": {"name": "CWE"}},
+            "kinds": ["superset"],
+        }
+    ],
+}
+
 _CWE_TAXONOMY = {
     "name": "CWE",
     "version": "4.15",
@@ -111,6 +132,7 @@ _CWE_TAXONOMY = {
         {"id": "787", "name": "Out-of-bounds Write"},
         {"id": "120", "name": "Buffer Copy without Checking Size of Input"},
         {"id": "125", "name": "Out-of-bounds Read"},
+        {"id": "78", "name": "Improper Neutralization of Special Elements used in an OS Command"},
     ],
 }
 
@@ -140,6 +162,8 @@ def _rule_id(c):
     if c.get("sink") in READ_OOB_SINKS:
         return RULE_ID_READ_OOB
     model = c.get("z3", {}).get("model")
+    if model == "cmd_injection":
+        return RULE_ID_CMD_INJECTION
     if model == "unguarded_copy":
         return RULE_ID_UNGUARDED
     if model == "store_extent":
@@ -153,7 +177,7 @@ def _result(c, artifact_uri=None):
     uri = artifact_uri or c.get("file", "")
     return {
         "ruleId": _rule_id(c),
-        "level": "error",
+        "level": "note" if c.get("guard_type") == "cmd_injection" else "error",
         "message": {"text": _message(c)},
         "locations": [
             {
@@ -220,7 +244,13 @@ def to_sarif(results, artifact_uri=None):
                         "name": "binprobe",
                         "version": __version__,
                         "informationUri": "https://github.com/totekuh/binprobe",
-                        "rules": [_RULE, _RULE_UNGUARDED, _RULE_STORE_EXTENT, _RULE_READ_OOB],
+                        "rules": [
+                            _RULE,
+                            _RULE_UNGUARDED,
+                            _RULE_STORE_EXTENT,
+                            _RULE_READ_OOB,
+                            _RULE_CMD_INJECTION,
+                        ],
                     }
                 },
                 "taxonomies": [_CWE_TAXONOMY],

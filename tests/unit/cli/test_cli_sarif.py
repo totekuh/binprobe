@@ -5,7 +5,13 @@ builder both operate on plain dicts, so they are exercised directly.
 """
 
 from binprobe.cli.scan import _apply_filters
-from binprobe.sarif import RULE_ID, RULE_ID_READ_OOB, RULE_ID_UNGUARDED, to_sarif
+from binprobe.sarif import (
+    RULE_ID,
+    RULE_ID_CMD_INJECTION,
+    RULE_ID_READ_OOB,
+    RULE_ID_UNGUARDED,
+    to_sarif,
+)
 
 
 def _cand(function="f", confidence="high", gap=10):
@@ -151,7 +157,13 @@ class TestToSarif:
         rule_ids = {r["id"] for r in s["runs"][0]["tool"]["driver"]["rules"]}
         from binprobe.sarif import RULE_ID_STORE_EXTENT
 
-        assert rule_ids == {RULE_ID, RULE_ID_UNGUARDED, RULE_ID_STORE_EXTENT, RULE_ID_READ_OOB}
+        assert rule_ids == {
+            RULE_ID,
+            RULE_ID_UNGUARDED,
+            RULE_ID_STORE_EXTENT,
+            RULE_ID_READ_OOB,
+            RULE_ID_CMD_INJECTION,
+        }
 
     def test_cwe_taxonomy_present(self):
         s = to_sarif(self._results())
@@ -162,6 +174,7 @@ class TestToSarif:
         assert "787" in taxa_ids
         assert "120" in taxa_ids
         assert "125" in taxa_ids
+        assert "78" in taxa_ids
 
     def _read_oob_results(self):
         c = _cand("vuln_memcmp")

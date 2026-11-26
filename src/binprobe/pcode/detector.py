@@ -29,6 +29,7 @@ from .analysis.dataflow import SliceTooLarge, backward_slice
 from .analysis.sinks import find_sinks
 from .ir.cfg import Dominators
 from .ir.model import Func, input_vn
+from .solving.cmd_injection import check_cmd_injection
 from .solving.path_verify import verify_path
 from .solving.solver import SolverGuardChecker, compare_ops
 from .solving.store_extent import check_store_extent
@@ -168,6 +169,8 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None, st
     for c in ug_store_cands:
         c["path_verified"] = True
     out.extend(ug_store_cands)
+
+    out.extend(check_cmd_injection(func))
 
     return out
 

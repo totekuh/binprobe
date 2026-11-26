@@ -67,6 +67,11 @@ int strncmp(const char *s1, const char *s2, size_t n);
 int strncasecmp(const char *s1, const char *s2, size_t n);
 int bcmp(const void *s1, const void *s2, size_t n);
 
+/* Command execution sinks (CWE-78 provenance) */
+int system(const char *cmd);
+void *popen(const char *cmd, const char *mode);
+int execve(const char *path, char *const argv[], char *const envp[]);
+
 /* Buffered I/O sinks (length = size * count) */
 size_t fread(void *buf, size_t size, size_t count, void *stream);
 size_t fwrite(const void *buf, size_t size, size_t count, void *stream);
