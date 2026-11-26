@@ -57,7 +57,7 @@ class TestDetectAllFilesFail:
     def test_all_bad_schema_returns_failures(self, tmp_path):
         for i in range(3):
             (tmp_path / f"bad_{i}.pcode.json").write_text(
-                json.dumps({"schema_version": 8, "ops": []})
+                json.dumps({"schema_version": 99, "ops": []})
             )
         cands, n_funcs, n_sinks, failures = detect(tmp_path)
         assert cands == []
@@ -69,7 +69,7 @@ class TestDetectAllFilesFail:
     def test_mixed_good_and_bad_preserves_good(self, tmp_path):
         for i in range(2):
             (tmp_path / f"0_bad_{i}.pcode.json").write_text(
-                json.dumps({"schema_version": 8, "ops": []})
+                json.dumps({"schema_version": 99, "ops": []})
             )
         (tmp_path / "1_good.pcode.json").write_text(json.dumps(_firing_dict()))
         cands, n_funcs, _n_sinks, failures = detect(tmp_path)
@@ -118,7 +118,7 @@ class TestDetectFileUnexpectedException:
 
     def test_known_exception_logs_debug_not_warning(self, tmp_path, caplog):
         pf = tmp_path / "func.pcode.json"
-        pf.write_text(json.dumps({"schema_version": 8, "ops": []}))
+        pf.write_text(json.dumps({"schema_version": 99, "ops": []}))
         with caplog.at_level(logging.DEBUG, logger="binprobe.pcode.detector"):
             _detect_file(pf)
         warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]

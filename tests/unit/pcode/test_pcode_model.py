@@ -29,7 +29,7 @@ class TestModel:
 
     def test_rejects_unsupported_schema_version(self):
         with pytest.raises(ValueError, match="schema_version"):
-            Func.from_dict({"schema_version": 8, "ops": []})
+            Func.from_dict({"schema_version": 99, "ops": []})
 
     def test_rejects_missing_ops_key(self):
         with pytest.raises(ValueError, match="ops"):

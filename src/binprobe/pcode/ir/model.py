@@ -56,6 +56,7 @@ class Func:
         return cls.from_dict(d, path=str(path))
 
     SCHEMA_VERSION = 7
+    _SUPPORTED_SCHEMAS = {7, 8}
 
     @classmethod
     def from_dict(cls, d, path=""):
@@ -63,10 +64,10 @@ class Func:
         # wrong-but-plausible Func (empty ops, mis-numbered seqs, a future schema
         # read with v7 shapes) is worse than a hard failure the caller surfaces.
         schema = d.get("schema_version", 0)
-        if schema != cls.SCHEMA_VERSION:
+        if schema not in cls._SUPPORTED_SCHEMAS:
             raise ValueError(
                 f"unsupported schema_version {schema!r} "
-                f"(this loader is v{cls.SCHEMA_VERSION}); path={path}"
+                f"(supported: {cls._SUPPORTED_SCHEMAS}); path={path}"
             )
         if "ops" not in d:
             raise ValueError(f"pcode JSON missing required 'ops' key; path={path}")

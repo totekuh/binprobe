@@ -395,6 +395,19 @@ Each is 1+ day effort. Ordered by value/effort ratio.
   `last_adv_data` offset. Remaining blocker: struct_map type inference picks wrong structs
   for LOAD-based pointer bases, and struct_field_gap gives minimal gaps in large mixed
   STORE groups.
+- **Status update (session 10):** Deep investigation. Three approaches exhausted:
+  (1) Varnode type annotations: Ghidra exports `varnodes[].type` but dest pointer is
+  `u8 *` (the C source declares `u8 **buffer`, cast happens inside function body).
+  (2) DWARF param types: ghidra-decomp 1.5.5 propagates DWARF param types, but DWARF
+  says `u8 **` — that's the actual C signature, not the struct pointer.
+  (3) DWARF local vars: Ghidra sees `mwifiex_ie_types_vendor_param_set *vs_param_set`
+  in DWARF but can't resolve it to a varnode ("Unresolved local var" — optimized out).
+  `infer_type` offset matching picks `cfg80211_wowlan_wakeup` (5/5 offset match) over
+  `ieee_types_vendor_specific` (1/5) because byte STOREs at [0,1,2,4] look like
+  individual fields, not writes within a single 6-byte header.
+  **Blocked on:** Ghidra upstream improving local variable resolution, or caller-site
+  type propagation (caller passes typed pointer). Neither ghidra-decomp nor Z3 nor
+  binprobe can recover the type from current pcode.
 - Effort: ~2-3 days binprobe side + ghidra-decomp GDT builder
 
 ### 6.7 General forward indexing analysis
@@ -809,10 +822,12 @@ Carried forward from sessions 2–3. Priority order.
   `solver.py` (362, extracted constants + plausible_guard + bound_operand_const),
   `tests/unit/solving/test_solver_folding.py` (new, 7 tests)
 
-### O-6 Solver optimization: cache cond_expr per branch
-- `_build_condition` is called per compare for the same branch condition varnode.
-- Cache the Z3 expression per `(cond_vn, sink_on_true)` within a branch iteration.
-- Small speedup — Z3 solve time dominates.
+### O-6 Solver optimization: cache cond_expr per branch — NOT VALID
+- Investigated session 10. `len_idx_map` grows each iteration — later calls encode
+  more length operands than earlier ones. The Z3 expression is legitimately different
+  each call. Caching per `(cond_vn, sink_on_true)` would use a stale expression.
+  A cache keyed on the full map state has a unique key per call, defeating the purpose.
+- Removed from actionable items.
 
 ---
 

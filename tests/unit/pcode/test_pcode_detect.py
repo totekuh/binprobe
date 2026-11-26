@@ -246,7 +246,8 @@ class TestParallelDetect:
         (tmp_path / "0001_good.pcode.json").write_text(json.dumps(self._firing("good", 64, 128)))
         # A file the loader rejects (future schema) must be surfaced, not treated
         # as a clean "no findings".
-        (tmp_path / "0002_bad.pcode.json").write_text(json.dumps({"schema_version": 8, "ops": []}))
+        bad = json.dumps({"schema_version": 99, "ops": []})
+        (tmp_path / "0002_bad.pcode.json").write_text(bad)
         cands, n_funcs, _n_sinks, failures = detect(tmp_path, jobs=1)
         assert len(cands) == 1  # the good function is still analysed
         assert n_funcs == 1
