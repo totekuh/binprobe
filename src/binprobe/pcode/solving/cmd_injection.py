@@ -29,9 +29,123 @@ CMD_SINKS = {
 }
 
 _RUNTIME_OPS = {"LOAD", "CALL", "CALLIND"}
+_FRAME_REGS = {"sp", "SP", "fp", "FP", "RSP", "RBP", "ESP", "EBP", "r13"}
+_FMT_CALLS = {"sprintf", "snprintf", "vsnprintf", "vsprintf"}
 
 
-def _classify_origins(func, vns):
+def _find_buffer_writers(func, sink_seq, buf_vn):
+    """Find calls that write into the same buffer before the sink.
+
+    For stack buffers passed to system(), the interesting data flows through
+    sprintf/snprintf writing into the buffer, not through the pointer itself.
+    Returns origins from the format-call arguments.
+    """
+    origins = []
+    seen = set()
+    for call in func.calls:
+        if call["seq"] >= sink_seq:
+            continue
+        callee = call.get("callee") or ""
+        if callee not in _FMT_CALLS:
+            continue
+        args = call.get("args", [])
+        if not args:
+            continue
+        dest = input_vn(args[0])
+        if dest != buf_vn:
+            continue
+        for arg in args[2:]:
+            av = input_vn(arg)
+            if av is None:
+                continue
+            dop = func.def_op(av)
+            if dop is None:
+                vn_info = func.varnodes.get(av, {})
+                reg = (vn_info.get("storage") or {}).get("register", "")
+                if reg in _FRAME_REGS:
+                    continue
+                source = vn_info.get("highvar", av)
+                if source not in seen:
+                    seen.add(source)
+                    origins.append(
+                        {
+                            "type": "param",
+                            "vn": av,
+                            "source": source,
+                            "addr": None,
+                            "via": callee,
+                        }
+                    )
+            elif dop.get("op") in _RUNTIME_OPS:
+                addr = dop.get("addr")
+                if dop.get("op") in ("CALL", "CALLIND"):
+                    inner_callee = None
+                    for c2 in func.calls:
+                        if c2["seq"] == dop["seq"]:
+                            inner_callee = c2.get("callee", "unknown")
+                            break
+                    source = inner_callee or f"CALL@{addr}"
+                else:
+                    source = f"LOAD@{addr}"
+                if source not in seen:
+                    seen.add(source)
+                    otype = "call_return" if dop.get("op") in ("CALL", "CALLIND") else "load"
+                    origins.append(
+                        {
+                            "type": otype,
+                            "vn": av,
+                            "source": source,
+                            "addr": addr,
+                            "via": callee,
+                        }
+                    )
+    return origins
+
+
+def _find_fmt_calls(func, sink_seq, buf_vn):
+    """Report sprintf/snprintf calls that write into the buffer before the sink.
+
+    When the fmt-call args are themselves stack buffers (not directly traceable
+    to external input), report the fmt call itself as the origin so the analyst
+    knows where the command string is built.
+    """
+    origins = []
+    seen = set()
+    for call in func.calls:
+        if call["seq"] >= sink_seq:
+            continue
+        callee = call.get("callee") or ""
+        if callee not in _FMT_CALLS:
+            continue
+        args = call.get("args", [])
+        if not args:
+            continue
+        dest = input_vn(args[0])
+        if dest != buf_vn:
+            continue
+        source = f"{callee}@{call.get('callee_addr', call['seq'])}"
+        if source in seen:
+            continue
+        seen.add(source)
+        arg_details = []
+        for arg in args[2:]:
+            av = input_vn(arg)
+            if av:
+                vi = func.varnodes.get(av, {})
+                arg_details.append(vi.get("highvar", av))
+        origins.append(
+            {
+                "type": "fmt_call",
+                "vn": dest,
+                "source": source,
+                "addr": call.get("callee_addr"),
+                "args": arg_details,
+            }
+        )
+    return origins
+
+
+def _classify_origins(func, vns, sink_seq=0, cmd_vn=None):
     """Walk slice varnodes and classify non-constant origins.
 
     Returns a list of origin dicts and a boolean indicating whether any
@@ -40,12 +154,17 @@ def _classify_origins(func, vns):
     origins = []
     seen_sources = set()
     has_variable = False
+    is_stack_buf = False
 
     for vn_id in vns:
         dop = func.def_op(vn_id)
         if dop is None:
             vn_info = func.varnodes.get(vn_id, {})
             storage = vn_info.get("storage") or {}
+            reg = storage.get("register", "")
+            if reg in _FRAME_REGS:
+                is_stack_buf = True
+                continue
             if storage.get("kind") == "register":
                 highvar = vn_info.get("highvar", vn_id)
                 source = highvar
@@ -86,6 +205,17 @@ def _classify_origins(func, vns):
                         "addr": addr,
                     }
                 )
+
+    if is_stack_buf and not has_variable and cmd_vn and sink_seq:
+        buf_writers = _find_buffer_writers(func, sink_seq, cmd_vn)
+        if buf_writers:
+            origins.extend(buf_writers)
+            has_variable = True
+        elif cmd_vn and sink_seq:
+            fmt_calls = _find_fmt_calls(func, sink_seq, cmd_vn)
+            if fmt_calls:
+                origins.extend(fmt_calls)
+                has_variable = True
 
     return origins, has_variable
 
@@ -156,7 +286,7 @@ def check_cmd_injection(func):
         except SliceTooLarge:
             log.debug("cmd_injection: slice too large for %s in %s", callee, func.name)
             continue
-        origins, has_variable = _classify_origins(func, vns)
+        origins, has_variable = _classify_origins(func, vns, sink_seq=call["seq"], cmd_vn=cmd_vn)
         if not has_variable:
             log.debug("cmd_injection: %s in %s is constant-only", callee, func.name)
             continue
