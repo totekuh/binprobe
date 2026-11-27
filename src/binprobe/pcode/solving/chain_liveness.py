@@ -56,14 +56,19 @@ def _call_write_size(callee, args):
 def _matches_buffer(func, dest_vn, buf_base, buf_vn):
     """True when *dest_vn* writes to the same buffer as *buf_vn*.
 
-    Checks resolve_pointer base match first, then falls back to varnode
-    identity. The fallback handles arches where different SSA varnodes
-    for the same stack local resolve to different pointer bases.
+    Three matching strategies, in order:
+    1. Varnode identity (same SSA name).
+    2. resolve_pointer base match (same pointer base + plausible offset).
+    3. Highvar identity (same C-level local variable).
     """
     if dest_vn == buf_vn:
         return True
     base, offset = resolve_pointer(func, dest_vn)
     if base == buf_base and isinstance(offset, int) and offset >= 0:
+        return True
+    hv_dest = func.varnodes.get(dest_vn, {}).get("highvar")
+    hv_buf = func.varnodes.get(buf_vn, {}).get("highvar")
+    if hv_dest and hv_buf and hv_dest == hv_buf and hv_dest != "UNNAMED":
         return True
     return False
 
