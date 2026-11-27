@@ -117,9 +117,7 @@ EXPECT = {
 # Per-arch skip list for known arch-specific failures (e.g. Ghidra pcode
 # quirks on a specific target). Add entries as (cc, function_name).
 # test → arches where detection fails due to pcode shape differences.
-_ARCH_SKIP_MAP: dict[str, list[str]] = {
-    "pos_lower_bound_guard_cap8": ["arm-linux-gnueabihf-gcc"],
-}
+_ARCH_SKIP_MAP: dict[str, list[str]] = {}
 ARCH_SKIP = {(cc, fn) for fn, ccs in _ARCH_SKIP_MAP.items() for cc in ccs}
 
 
