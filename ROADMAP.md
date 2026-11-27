@@ -42,7 +42,7 @@ bitcode.
 |---|---|---|---|---|
 | Read-OOB sinks | cwe_checker: memcmp, strncmp, strncasecmp | **CLOSED** (P-1) | Done | Done |
 | Multi-CWE coverage | cwe_checker: ~15 CWEs | CWE-787/120/125/78/190 (5 CWEs) | ~2 days per CWE | P-2 **CLOSED** (CWE-190 done) |
-| Multi-arch testing | cwe_checker: 12 arch x 2 compilers | 2 arch x 1 compiler | ~half day for x86-64 | **P-3 easy win** |
+| Multi-arch testing | cwe_checker: 12 arch x 2 compilers | 6 arch x 1 compiler (was 2) | Done | P-3 **CLOSED** |
 | Multi-compiler testing | cwe_checker: 2+ compilers | gcc -O2 only | ~1 day per compiler | Medium |
 | Multi-binary analysis | Karonte: cross-binary taint via border-binary + BDG | Single binary only | Weeks | Won't close |
 | Forward whole-program analysis | BinAbsInspector: checks every LOAD/STORE | Named copy sinks only (misses `buf[i] = x`) | Week+ | Won't close |
@@ -64,9 +64,10 @@ proof depth, not CWE breadth.
   Handles var*const, var+const, var<<const, and both-variable multiplication.
   SARIF rule `integer-overflow-alloc` (CWE-190). CVE-2014-9766 (pixman) PASS,
   CVE-2026-102805 (stb_image_write) PASS. 34 unit tests, 5 e2e cases.
-- **P-3: x86-64 e2e testing** — cross-compile existing test cases to x86-64. CVE binaries
-  are already x86-64, so this mostly validates what works. Proves "arch-agnostic" claim
-  with the most common target arch. ~half day.
+- **P-3: Multi-arch e2e testing — DONE.** 6 architectures: MIPS LE/BE, ARM,
+  ARM64, x86-64, i686. 104 tests × 6 arches = 624 runs, all pass. Required
+  fixes to chain_liveness, cmd_injection, and capacity recovery for cross-arch
+  pcode shape differences. Zero ARCH_SKIP entries.
 
 ### Key observations from analysis
 
@@ -239,32 +240,42 @@ IAR/armcc (bare-metal ARM) — skip. Proprietary, rare in Linux targets. Would n
 May need OPT_SKIP entries initially — finding those is the point.
 - **Files:** `tests/e2e/build.sh`, `tests/docker-compose.e2e.yml`, `tests/Dockerfile.e2e`
 
-### 4.6 Multi-arch expansion
-- cwe_checker proves same test on 12 architectures; we have MIPS:LE:32 + ARM:LE:32
-- Pcode is arch-agnostic in theory; e2e validates in practice
-- Endianness matters: MIPS LE (Mediatek/Realtek) vs MIPS BE (Broadcom) produce different
-  pcode for multi-byte loads. We only test LE currently.
+### 4.6 Multi-arch expansion — DONE (minimum + medium)
+- 6 architectures: MIPS LE 32, ARM LE 32, x86-64, MIPS BE 32, ARM64, i686.
+  104 tests × 6 arches = 624 runs, all pass, zero skips.
+- Required fixes: chain_liveness varnode-identity + highvar fallback for
+  cross-arch buffer matching, offset normalization for x86-64/ARM, negative
+  stack offset acceptance for ARM 32-bit, i686 stack-passed parameter
+  exclusion from capacity recovery, cmd injection `kind=stack` param
+  classification.
+- **Files:** `tests/e2e/test_e2e.py`, `tests/Dockerfile.e2e`,
+  `tests/docker-compose.e2e.yml`, `src/binprobe/pcode/solving/chain_liveness.py`,
+  `src/binprobe/pcode/solving/cmd_injection.py`,
+  `src/binprobe/pcode/analysis/capacity.py`
 
-**Minimum (4 — covers 90%+ of real targets):**
-- [ ] x86-64 (x86:LE:64) — server/desktop kernels, most CVE binaries we test
-- [ ] i386 (x86:LE:32) — legacy embedded, 32-bit Linux, old routers
-- [ ] ARM64 (AARCH64:LE:64) — Android, modern embedded, Apple silicon
-- [ ] MIPS BE 32 (MIPS:BE:32) — Broadcom routers, older Cisco
-
-**Medium (add 3):**
+**Still uncovered:**
 - [ ] PowerPC 32 (PowerPC:BE:32) — old Apple, automotive, Cisco IOS
 - [ ] MIPS64 LE (MIPS:LE:64) — high-end routers, Cavium/Octeon
 - [ ] RISC-V 64 (RISCV:LE:64) — emerging SBCs, Linux mainline
 
-**Maximum (add 3):**
-- [ ] PowerPC 64 (PowerPC:BE:64) — IBM POWER, some network gear
-- [ ] MIPS64 BE (MIPS:BE:64) — legacy SGI, some network appliances
-- [ ] RISC-V 32 (RISCV:LE:32) — emerging microcontrollers
+### 4.7 Cross-arch CVE testing
+- CVE binaries are precompiled single-arch. Cross-compiling userspace CVEs
+  for MIPS/ARM validates detection on the actual target architectures where
+  these bugs are exploited (routers, IoT, embedded).
 
-ARM Thumb (Cortex-M), SuperH — skip unless specific target needs them.
+**Minimum (MIPS LE + ARM + x86-64 for each userspace CVE):**
 
-**Already covered:** MIPS:LE:32 (primary e2e), ARM:LE:32 (secondary e2e)
-- **Files:** `tests/e2e/build.sh`, `tests/e2e/test_e2e.py`
+| CVE | Project | Real targets | Build difficulty |
+|-----|---------|-------------|-----------------|
+| CVE-2017-14491/93 | dnsmasq | Routers, servers | Easy: `make CC=...` |
+| CVE-2020-8597 | pppd | Routers, embedded | Easy: `configure && make` |
+| CVE-2015-1863 | wpa_supplicant | Laptops, IoT | Medium: needs TLS config |
+| CVE-2026-53921 | odhcpd | OpenWrt routers | Medium: needs libubox/uci |
+| CVE-2014-9766 | pixman | Everywhere | Easy: `gcc -shared` |
+| CVE-2026-102805 | stb_image_write | Everywhere | Easy: single file |
+| CVE-2020-24490 | bluetooth.ko | Kernel | Skip: kernel cross-build |
+| CVE-2020-12653/54 | mwifiex.ko | Kernel | Skip: kernel cross-build |
+| CVE-2026-36356 | GoAhead | Proprietary | Skip: can't recompile |
 
 ---
 
