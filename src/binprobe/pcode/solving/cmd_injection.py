@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 
 from ..analysis.dataflow import SliceTooLarge, backward_slice
-from ..ir.model import input_vn
+from ..ir.model import input_const, input_vn
 
 log = logging.getLogger(__name__)
 
@@ -38,10 +38,13 @@ def _find_buffer_writers(func, sink_seq, buf_vn):
 
     For stack buffers passed to system(), the interesting data flows through
     sprintf/snprintf writing into the buffer, not through the pointer itself.
-    Returns origins from the format-call arguments.
+    Returns ``(origins, writer_info)`` where writer_info is
+    ``(writer_seq, taint_capacity, buf_vn)`` or None.
     """
     origins = []
     seen = set()
+    latest_writer_seq = None
+    taint_cap = 256
     for call in func.calls:
         if call["seq"] >= sink_seq:
             continue
@@ -54,6 +57,11 @@ def _find_buffer_writers(func, sink_seq, buf_vn):
         dest = input_vn(args[0])
         if dest != buf_vn:
             continue
+        latest_writer_seq = call["seq"]
+        if callee == "snprintf" and len(args) > 1:
+            cap = input_const(args[1])
+            if cap is not None and cap > 0:
+                taint_cap = cap
         for arg in args[2:]:
             av = input_vn(arg)
             if av is None:
@@ -99,7 +107,8 @@ def _find_buffer_writers(func, sink_seq, buf_vn):
                             "via": callee,
                         }
                     )
-    return origins
+    writer_info = (latest_writer_seq, taint_cap, buf_vn) if latest_writer_seq is not None else None
+    return origins, writer_info
 
 
 def _find_fmt_calls(func, sink_seq, buf_vn):
@@ -108,9 +117,12 @@ def _find_fmt_calls(func, sink_seq, buf_vn):
     When the fmt-call args are themselves stack buffers (not directly traceable
     to external input), report the fmt call itself as the origin so the analyst
     knows where the command string is built.
+    Returns ``(origins, writer_info)`` or ``(origins, None)``.
     """
     origins = []
     seen = set()
+    latest_writer_seq = None
+    taint_cap = 256
     for call in func.calls:
         if call["seq"] >= sink_seq:
             continue
@@ -123,6 +135,11 @@ def _find_fmt_calls(func, sink_seq, buf_vn):
         dest = input_vn(args[0])
         if dest != buf_vn:
             continue
+        latest_writer_seq = call["seq"]
+        if callee == "snprintf" and len(args) > 1:
+            cap = input_const(args[1])
+            if cap is not None and cap > 0:
+                taint_cap = cap
         source = f"{callee}@{call.get('callee_addr', call['seq'])}"
         if source in seen:
             continue
@@ -142,7 +159,8 @@ def _find_fmt_calls(func, sink_seq, buf_vn):
                 "args": arg_details,
             }
         )
-    return origins
+    writer_info = (latest_writer_seq, taint_cap, buf_vn) if latest_writer_seq is not None else None
+    return origins, writer_info
 
 
 def _classify_origins(func, vns, sink_seq=0, cmd_vn=None):
@@ -206,18 +224,21 @@ def _classify_origins(func, vns, sink_seq=0, cmd_vn=None):
                     }
                 )
 
+    writer_info = None
     if is_stack_buf and not has_variable and cmd_vn and sink_seq:
-        buf_writers = _find_buffer_writers(func, sink_seq, cmd_vn)
+        buf_writers, w_info = _find_buffer_writers(func, sink_seq, cmd_vn)
         if buf_writers:
             origins.extend(buf_writers)
             has_variable = True
+            writer_info = w_info
         elif cmd_vn and sink_seq:
-            fmt_calls = _find_fmt_calls(func, sink_seq, cmd_vn)
+            fmt_calls, f_info = _find_fmt_calls(func, sink_seq, cmd_vn)
             if fmt_calls:
                 origins.extend(fmt_calls)
                 has_variable = True
+                writer_info = f_info
 
-    return origins, has_variable
+    return origins, has_variable, writer_info
 
 
 def _addr_int(hexstr):
@@ -286,9 +307,18 @@ def check_cmd_injection(func):
         except SliceTooLarge:
             log.debug("cmd_injection: slice too large for %s in %s", callee, func.name)
             continue
-        origins, has_variable = _classify_origins(func, vns, sink_seq=call["seq"], cmd_vn=cmd_vn)
+        origins, has_variable, writer_info = _classify_origins(
+            func, vns, sink_seq=call["seq"], cmd_vn=cmd_vn
+        )
         if not has_variable:
             log.debug("cmd_injection: %s in %s is constant-only", callee, func.name)
             continue
+        if writer_info is not None:
+            from .chain_liveness import check_chain_liveness
+
+            w_seq, t_cap, w_vn = writer_info
+            if not check_chain_liveness(func, w_seq, call["seq"], w_vn, t_cap):
+                log.debug("cmd_injection: chain dead for %s in %s", callee, func.name)
+                continue
         out.append(_build_candidate(func, call, callee, cmd_arg_idx, origins))
     return out

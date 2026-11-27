@@ -1,0 +1,164 @@
+"""Z3 chain liveness validation for command injection.
+
+Verifies that tainted data written by a buffer-writer call (sprintf/snprintf)
+actually survives to the reader call (system/popen/execve).  Intermediate
+STORE ops or buffer-writing CALLs (memset, memcpy) to the same buffer can
+overwrite the tainted bytes, killing the chain.
+
+Pure QF_BV: free ``BitVec`` offset, range constraints, no Array sort.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from z3 import ULE, And, BitVec, BitVecVal, Not, Or, Solver, sat
+
+from ..analysis.pointers import resolve_pointer
+from ..ir.model import input_const, input_vn
+
+log = logging.getLogger(__name__)
+
+_BUF_OVERWRITERS = {
+    "memset",
+    "memcpy",
+    "memmove",
+    "strcpy",
+    "strncpy",
+    "sprintf",
+    "snprintf",
+    "vsnprintf",
+    "vsprintf",
+    "strscpy",
+    "strlcpy",
+}
+
+_CALL_SIZE_ARG: dict[str, int] = {
+    "memset": 2,
+    "memcpy": 2,
+    "memmove": 2,
+    "strncpy": 2,
+    "snprintf": 1,
+    "vsnprintf": 1,
+    "strscpy": 2,
+    "strlcpy": 2,
+}
+
+
+def _call_write_size(callee, args):
+    """Extract constant write size from a buffer-overwriting call, or None."""
+    idx = _CALL_SIZE_ARG.get(callee)
+    if idx is None or idx >= len(args):
+        return None
+    return input_const(args[idx])
+
+
+def _collect_intervening_writes(func, writer_seq, sink_seq, buf_base):
+    """Collect (offset, size) for writes to buf_base between writer and sink."""
+    writes = []
+    for seq in range(writer_seq + 1, sink_seq):
+        if seq >= len(func.ops):
+            break
+        o = func.ops[seq]
+        opc = o.get("op")
+
+        if opc == "STORE":
+            inputs = o.get("inputs", [])
+            if len(inputs) >= 3:
+                dest = input_vn(inputs[1])
+                if dest is not None:
+                    base, offset = resolve_pointer(func, dest)
+                    if base == buf_base and isinstance(offset, int) and offset >= 0:
+                        store_size = inputs[2].get("size") or 0
+                        if store_size > 0:
+                            writes.append((offset, store_size))
+
+        elif opc in ("CALL", "CALLIND"):
+            for call_info in func.calls:
+                if call_info["seq"] != seq:
+                    continue
+                callee = call_info.get("callee") or ""
+                if callee not in _BUF_OVERWRITERS:
+                    break
+                args = call_info.get("args", [])
+                if not args:
+                    break
+                dest = input_vn(args[0])
+                if dest is None:
+                    break
+                base, offset = resolve_pointer(func, dest)
+                if base != buf_base:
+                    break
+                if not isinstance(offset, int) or offset < 0:
+                    break
+                size = _call_write_size(callee, args)
+                if size is not None and size > 0:
+                    writes.append((offset, size))
+                break
+
+    return writes
+
+
+def check_chain_liveness(func, writer_seq, sink_seq, buf_vn, taint_capacity):
+    """Return True if tainted data survives from writer to reader.
+
+    True  — chain live (SAT), or no intervening writes, or timeout.
+    False — chain dead: Z3 proves ALL tainted bytes overwritten (UNSAT).
+    """
+    if taint_capacity <= 0:
+        return True
+
+    buf_base, _ = resolve_pointer(func, buf_vn)
+    if buf_base is None:
+        return True
+
+    writes = _collect_intervening_writes(func, writer_seq, sink_seq, buf_base)
+    if not writes:
+        return True
+
+    total_killed = sum(s for _, s in writes)
+    if total_killed >= taint_capacity:
+        covers_all = _ranges_cover(writes, taint_capacity)
+        if covers_all:
+            return False
+
+    off = BitVec("off", 32)
+    solver = Solver()
+    solver.set("timeout", 2000)
+    solver.add(ULE(off, BitVecVal(taint_capacity - 1, 32)))
+
+    killed = []
+    for o, s in writes:
+        if o + s > taint_capacity:
+            s = taint_capacity - o
+        if s <= 0:
+            continue
+        killed.append(And(ULE(BitVecVal(o, 32), off), ULE(off, BitVecVal(o + s - 1, 32))))
+
+    if not killed:
+        return True
+
+    solver.add(Not(Or(*killed)))
+    result = solver.check()
+
+    if result == sat:
+        return True
+    if result != sat:
+        if str(result) == "unsat":
+            return False
+    return True
+
+
+def _ranges_cover(writes, capacity):
+    """Fast check: do merged write ranges cover [0, capacity)?"""
+    sorted_w = sorted(writes)
+    covered_to = 0
+    for o, s in sorted_w:
+        if o > covered_to:
+            return False
+        end = o + s
+        if end > covered_to:
+            covered_to = end
+        if covered_to >= capacity:
+            return True
+    return covered_to >= capacity

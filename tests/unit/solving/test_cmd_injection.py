@@ -183,6 +183,78 @@ class TestCmdInjectionNegative:
         assert cands[0]["sink"] == "system"
 
 
+def _stack_vn(name, offset=-128):
+    return {
+        "vn": name,
+        "highvar": name,
+        "size": 4,
+        "type": "char *",
+        "storage": {
+            "kind": "register",
+            "description": "sp:4",
+            "register": "sp",
+            "stack_offset": offset,
+        },
+    }
+
+
+class TestChainLivenessIntegration:
+    def test_chain_killed_no_finding(self):
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vsnp", addr="1000"),
+                op(1, "CALL", addr="3000"),
+                op(2, "CALL", addr="2000"),
+            ],
+            calls=_calls(
+                [
+                    (0, "snprintf", [vn("vbuf"), const(128), vn("vfmt"), vn("vtaint")]),
+                    (1, "memset", [vn("vbuf"), const(0), const(128)]),
+                    (2, "system", [vn("vbuf")]),
+                ]
+            ),
+            varnodes=[_stack_vn("vbuf"), _param_vn("vtaint", "a1:4")],
+        )
+        cands = check_cmd_injection(f)
+        assert len(cands) == 0
+
+    def test_chain_live_finding_kept(self):
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vsnp", addr="1000"),
+                op(1, "CALL", addr="2000"),
+            ],
+            calls=_calls(
+                [
+                    (0, "snprintf", [vn("vbuf"), const(128), vn("vfmt"), vn("vtaint")]),
+                    (1, "system", [vn("vbuf")]),
+                ]
+            ),
+            varnodes=[_stack_vn("vbuf"), _param_vn("vtaint", "a1:4")],
+        )
+        cands = check_cmd_injection(f)
+        assert len(cands) == 1
+        assert cands[0]["sink"] == "system"
+
+    def test_chain_partial_overwrite_kept(self):
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vsnp", addr="1000"),
+                op(1, "STORE", ins=[const(0), vn("vbuf"), const(0x2F, 1)]),
+                op(2, "CALL", addr="2000"),
+            ],
+            calls=_calls(
+                [
+                    (0, "snprintf", [vn("vbuf"), const(128), vn("vfmt"), vn("vtaint")]),
+                    (2, "system", [vn("vbuf")]),
+                ]
+            ),
+            varnodes=[_stack_vn("vbuf"), _param_vn("vtaint", "a1:4")],
+        )
+        cands = check_cmd_injection(f)
+        assert len(cands) == 1
+
+
 class TestCmdInjectionSarif:
     def test_candidate_has_required_fields(self):
         f = mkfunc(

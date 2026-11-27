@@ -32,7 +32,8 @@ bitcode.
 | False guard bypass (solver signals "no upper bound" to unguarded checker) | Nobody distinguishes protocol checks from real bounds |
 | Cross-function capacity via alloc map + 3-frame caller walk with deref-local | Nobody tracks allocations across call boundaries |
 | RSP-relative stack local capacity (precise offset matching) | Nobody links stack locals to copy destinations |
-| CVE ground-truth testing (6 PASS: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490) | Nobody tests against known CVEs |
+| CVE ground-truth testing (7 PASS: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356) | Nobody tests against known CVEs |
+| Command injection provenance with Z3 chain liveness (CWE-78) | cwe_checker: backward taint only, no chain validation |
 | Standalone CLI on stripped .ko, no Ghidra GUI | BinAbsInspector/GhiHorn: Ghidra plugins only |
 
 ### Their advantages (gaps to close)
@@ -40,7 +41,7 @@ bitcode.
 | Capability | Best competitor | Our gap | Effort | Priority |
 |---|---|---|---|---|
 | Read-OOB sinks | cwe_checker: memcmp, strncmp, strncasecmp | **CLOSED** (P-1) | Done | Done |
-| Multi-CWE coverage | cwe_checker: ~15 CWEs | CWE-787 only | ~2 days per CWE | **P-2 easy win** (CWE-190 first) |
+| Multi-CWE coverage | cwe_checker: ~15 CWEs | CWE-787/120/125/78 (4 CWEs) | ~2 days per CWE | **P-2 easy win** (CWE-190 next) |
 | Multi-arch testing | cwe_checker: 12 arch x 2 compilers | 2 arch x 1 compiler | ~half day for x86-64 | **P-3 easy win** |
 | Multi-compiler testing | cwe_checker: 2+ compilers | gcc -O2 only | ~1 day per compiler | Medium |
 | Multi-binary analysis | Karonte: cross-binary taint via border-binary + BDG | Single binary only | Weeks | Won't close |
@@ -423,17 +424,26 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Needs confirmed positive case first. Most copy loops have variable bounds (nothing to flag)
 - Effort: ~1 week
 
-### 6.9 CWE-78 checker (command injection)
-- cwe_checker does this with backward taint; our sink-anchored + Z3 approach could prove
-  unsanitized flow to `system()`, `popen()`, `execve()` etc.
-- Effort: ~3 days
+### 6.9 CWE-78 checker (command injection) — DONE
+- Backward-slices command arg of `system`/`popen`/`execve` etc., reports non-constant origins.
+- `CMD_SINKS`: system, popen, execve, execvp, execl, execlp, dlopen, wordexp.
+- Origin classification: param, call_return, load, fmt_call. Stack buffer fallback traces
+  through sprintf/snprintf args.
+- Z3 chain liveness validation (`chain_liveness.py`): verifies tainted data survives from
+  buffer writer to command sink. Pure QF_BV offset-range constraints. UNSAT = chain dead,
+  finding dropped. Always-on (not behind a flag).
+- SARIF rule `cmd-injection-provenance` (CWE-78, level `note`).
+- CVE-2026-36356 (MeiG GoAhead router) confirmed: `system() ← sprintf@00014338`.
+- **Files:** `solving/cmd_injection.py`, `solving/chain_liveness.py`,
+  `checkers/cmd_injection.py`, `sarif.py`, `verifier.py`, `cli/scan.py`,
+  `sink_cmd.c` (e2e), `test_cmd_injection.py`, `test_chain_liveness.py`
 
 ### 6.10 CVE ground truth testing — IN PROGRESS
 - Nobody in the field tests against known CVEs — first to do it systematically
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 8 CVEs integrated, 6 PASS + 2 skipped. Runs under `make e2e`.
+- **Status:** 9 CVEs integrated, 7 PASS (6 overflow + 1 cmd injection) + 2 skipped. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
@@ -859,10 +869,58 @@ Carried forward from sessions 2–3. Priority order.
   unguarded_stores.py, test index, SARIF rules. ROADMAP.md updated: P-1 DONE,
   CWE-190 CVE candidates, competitive table.
 
-**Test status:** 391 unit, 195 e2e (3 skipped), 6 CVE PASS + 2 CVE skipped.
+Also completed (late session 10):
+- **CWE-78 command injection provenance checker.** Backward-slices command arg of
+  system/popen/execve, classifies non-constant origins. Stack buffer fallback traces through
+  sprintf/snprintf args. SARIF rule `cmd-injection-provenance` (CWE-78, level `note`).
+  CVE-2026-36356 (MeiG GoAhead router) confirmed: `system() ← sprintf@00014338`.
+- **Checker architecture refactor.** All 5 detection strategies as `Checker` subclasses in
+  `pcode/checkers/` subpackage. `CheckContext` dataclass replaces `SinkContext`. Two scopes:
+  sink (guard-mismatch, unguarded) and function (store-extent, unguarded-store, cmd).
+  `--checker` CLI flag. `SolverGuardChecker` renamed to `GuardCapacityMismatchChecker`.
+- **O-4: Removed GUARD_MIN.** `plausible_guard` now `0 < g ≤ GUARD_MAX`.
+- **ghidra-decomp version bump** to `>=1.5.3`.
+
+**Test status:** 405 unit, 195 e2e (3 skipped), 7 CVE PASS + 2 CVE skipped.
 
 **Commits:**
 - `f0314ff` feat: read-OOB sinks (memcmp, strncmp, strncasecmp, bcmp) + E2E_CASE macro
+- `ae84ff0` feat: CWE-78 command injection provenance checker
+- `f536566` fix: improve cmd injection origin tracing for sprintf→system pattern
+- `0cdba68` fix: wire cmd injection findings into CLI output and no-sinks path
+- `d115255` test: CVE-2026-36356 MeiG GoAhead command injection ground truth
+- `56b2715` refactor: checker architecture — pcode/checkers/ subpackage + --checker CLI flag
+
+### Session 11 — Z3 chain liveness validation for command injection
+
+**Completed:**
+- **Z3 chain liveness validation.** New `solving/chain_liveness.py` verifies tainted data
+  survives from buffer writer (sprintf/snprintf) to command sink (system/popen). Models
+  taint as QF_BV offset-range constraints. Collects intervening STORE ops and
+  buffer-writing CALLs (memset, memcpy) between writer and reader. UNSAT = chain dead,
+  finding dropped. Always-on (not behind a flag). Conservative on timeout.
+- **Integration into cmd injection checker.** `_find_buffer_writers` and `_find_fmt_calls`
+  now return `(origins, writer_info)` with writer sequence number and taint capacity.
+  `check_cmd_injection` calls `check_chain_liveness` before building candidate. Dead chains
+  silently dropped.
+- **Unit tests.** 6 direct tests in `test_chain_liveness.py` (no writes, full memset kill,
+  partial store survives, second sprintf kills, different buffer ignored, store outside range).
+  3 integration tests in `test_cmd_injection.py` (chain killed no finding, chain live kept,
+  partial overwrite kept).
+- **E2E cases.** `neg_cmd_chain_killed` (memset overwrites buffer) and
+  `pos_cmd_chain_partial` (single byte overwrite, chain survives).
+
+**Test status:** 414 unit (was 405), all pass. E2E pending `make e2e`.
+
+**Files created:**
+- `src/binprobe/pcode/solving/chain_liveness.py` (164 lines)
+- `tests/unit/solving/test_chain_liveness.py` (127 lines)
+
+**Files modified:**
+- `src/binprobe/pcode/solving/cmd_injection.py` (294→324 lines)
+- `tests/unit/solving/test_cmd_injection.py` (199→271 lines)
+- `tests/e2e/cases/sinks/sink_cmd.c` (34→55 lines)
+- `tests/e2e/test_e2e.py` (+1 EXPECT entry)
 
 ### Session 9 — CVE pcode investigation, detect_in_func bug fix, CVE-2020-24490 PASS
 

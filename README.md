@@ -32,14 +32,15 @@ binprobe scan firmware.ko
 - **Capacity linking** — ties the destination buffer to its allocation across function boundaries (7-tier: direct, out-param, field-matched, struct field gap, cross-function alloc map, interprocedural caller walk, stack locals)
 - **Unguarded copy detection** — catches missing bounds checks, not just wrong ones; sees through false guards (protocol checks, lower bounds, unevaluable comparisons)
 - **Path verification** — simultaneous multi-guard Z3 feasibility check eliminates false positives where individual guards look insufficient but collectively constrain the length
-- **CVE-tested** — validated against 5 real CVEs: CVE-2017-14491 (dnsmasq heap overflow), CVE-2017-14493 (dnsmasq DHCPv6 stack overflow), CVE-2020-8597 (pppd EAP signed guard mismatch), CVE-2026-53921 (odhcpd store-extent overflow), CVE-2015-1863 (wpa_supplicant P2P heap overflow)
+- **Command injection provenance** — backward-slices `system`/`popen`/`execve` args, reports non-constant origins with Z3-verified chain liveness (tainted data must survive from writer to sink)
+- **CVE-tested** — validated against 7 real CVEs: CVE-2017-14491 (dnsmasq heap overflow), CVE-2017-14493 (dnsmasq DHCPv6 stack overflow), CVE-2020-8597 (pppd EAP signed guard mismatch), CVE-2026-53921 (odhcpd store-extent overflow), CVE-2015-1863 (wpa_supplicant P2P heap overflow), CVE-2020-24490 (BleedingTooth inlined memcpy), CVE-2026-36356 (GoAhead command injection)
 - **SARIF output** — findings drop into code-scanning dashboards and IDEs
 - **Caching** — decompilation results are cached by SHA-256; re-runs are instant
 
 ## Prerequisites
 
 - Python 3.10+
-- `ghidra-decomp` v1.3.0+ (with `--pcode` and `--alloc-map` support) for the decompilation
+- `ghidra-decomp` v1.5.3+ (with `--pcode` and `--alloc-map` support) for the decompilation
   step. Not needed when passing a directory of pre-generated `*.pcode.json`.
 
 ## Installation
@@ -67,6 +68,7 @@ binprobe scan TARGET         Full pipeline: decompile + detect + verify
   --confidence [high|low]    Filter by capacity confidence
   --min-gap N                Filter by minimum gap (bytes)
   --function REGEX           Filter by function name
+  --checker NAME             Run only named checkers (repeatable)
   --jobs N                   Parallel workers (0 = per CPU, 1 = serial)
   -v, --verbose              Enable debug logging
   --force-decomp             Force re-decompilation

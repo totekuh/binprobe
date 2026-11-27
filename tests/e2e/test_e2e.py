@@ -104,6 +104,7 @@ EXPECT = {
     "pos_system_param": {},
     "pos_system_recv": {},
     "pos_popen_deep_chain": {},
+    "pos_cmd_chain_partial": {},
 }
 
 # Per-arch skip list for known arch-specific failures (e.g. Ghidra pcode

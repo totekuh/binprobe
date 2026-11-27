@@ -4,17 +4,23 @@ Guidance for working in this repo.
 
 ## What this is
 
-`binprobe` finds overflow vulnerabilities in binary drivers via four detection strategies:
+`binprobe` finds overflow vulnerabilities in binary drivers via five detection strategies:
 (1) allocation/guard mismatches — a bounds check exists but compares against the wrong
 constant, so the guard permits more bytes than the destination buffer holds;
 (2) unguarded copies — a copy sink with a runtime-variable length into a fixed-size buffer
 and no dominating branch constraining the length at all;
 (3) store-extent overflows — constant-length writes through a function parameter exceed the
-guarantee of a dominating guard on a sibling size parameter; and
+guarantee of a dominating guard on a sibling size parameter;
 (4) unguarded store groups — gcc-inlined memcpy (direct STORE ops, no CALL sink) where
-the write extent exceeds the struct field capacity from struct_map or field gap. Target domain is
-Ghidra-decompiled kernel modules (`.ko`). The sample binary is kept OUTSIDE the repo (never
-copied in); run the tool against its path directly. There is no `data/` dir.
+the write extent exceeds the struct field capacity from struct_map or field gap; and
+(5) command injection provenance (CWE-78) — backward-slices the command argument of
+`system`/`popen`/`execve` and reports when the arg has non-constant origins (function
+parameter, CALL return, LOAD from memory). Z3 chain liveness validation verifies that
+tainted data written by sprintf/snprintf survives to the sink (intermediate writes that
+overwrite the buffer kill the chain). Target domain is
+Ghidra-decompiled kernel modules (`.ko`) and userspace binaries. The sample binary is
+kept OUTSIDE the repo (never copied in); run the tool against its path directly. There
+is no `data/` dir.
 
 Python package, `src/` layout, `typer` CLI, installed via `pipx`. Entry point:
 `binprobe` → `binprobe.cli:app`.
@@ -56,13 +62,16 @@ Sequence lives in `cli/scan.py:run_scan()`:
    auto-cached in `~/.cache/binprobe/results/<hash>/` via `results_cache.py`.
 
 CLI candidate filters `--confidence {high,medium,low}` / `--min-gap N` / `--function REGEX`
-run between detect and verify (shrinking both the written file and the Z3 workload);
+run between detect and verify (shrinking both the written file and the Z3 workload).
+`--checker NAME` (repeatable) runs only named checkers: `guard-mismatch`, `unguarded`,
+`store-extent`, `unguarded-store`, `cmd`. Default: all.
 `sarif.py:to_sarif` renders the `verify_all` result as SARIF 2.1.0 (confirmed candidates →
-`error` results). Four rule IDs: `guard-capacity-mismatch` (wrong-bound, CWE-787),
+`error` results). Five rule IDs: `guard-capacity-mismatch` (wrong-bound, CWE-787),
 `unguarded-copy` (no bounds check, CWE-120), `store-extent-overflow` (constant-length
-writes exceed guard guarantee, CWE-787), and `read-oob` (comparison or I/O send reads
-past buffer, CWE-125). Write rules routed by `z3.model`; read-OOB routed by sink name
-via `READ_OOB_SINKS`. CWE taxonomy included.
+writes exceed guard guarantee, CWE-787), `read-oob` (comparison or I/O send reads
+past buffer, CWE-125), and `cmd-injection-provenance` (non-constant command arg, CWE-78,
+level `note`). Write rules routed by `z3.model`; read-OOB routed by sink name via
+`READ_OOB_SINKS`. CWE taxonomy included.
 
 **Subcommands** beyond `scan`: `binprobe cache list|clear|info` (inspect/manage the
 decompilation cache) and `binprobe results list|show|clear` (inspect/manage cached scan
@@ -126,11 +135,8 @@ orchestrator:
   cycle-safe). `_resolve_deref_local` bridges `&tracking_ptr` → pointed-to value for
   double-pointer patterns (`func(buf, ..., &pos)`). `base_varnode` follows transparent
   ops to the root varnode, with early-out for param vns (avoids SSA phi/indirect cycles).
-- `checkers.py` — pluggable detection architecture. Defines `Checker` base class,
-  `SinkContext` dataclass (the shared per-sink state computed once by the detector loop,
-  including `solver_found_upper_bound` flag set by the solver checker), and
-  `run_checkers()` which runs registered checkers in order — first one that returns
-  candidates wins (more specific checkers listed first to avoid double-reporting).
+- `checkers.py` — backward-compat re-export stub. Real checker base moved to
+  `pcode/checkers/` subpackage (see below).
 - `struct_map.py` — loads `struct_map.json` from ghidra-decomp `--struct-map`. Indexes
   struct types by field offset for STORE-based capacity recovery. `StructMap.load(path)`
   returns the map (or empty on missing file). Used by `check_unguarded_stores` to look up
@@ -142,8 +148,8 @@ orchestrator:
   SSA def-chain through arithmetic ops (ADD/SUB/MULT/shift) to accumulate a constant
   that may be spread across multiple pcode ops. `plausible_guard` checks the result.
   `_fold_const` is the recursive walker; stops at LOAD/STORE/CALL/params/phi.
-- `solver.py` — `SolverGuardChecker(Checker)`: Z3-based guard reasoning for the
-  wrong-bound bug class. For each dominating branch, encodes the compare as a Z3 bitvector
+- `solver.py` — Z3-based guard reasoning utilities for the wrong-bound bug class
+  (`check_guard_overflow`, `compare_ops`). For each dominating branch, encodes the compare as a Z3 bitvector
   expression and asks: does a length exist that passes the guard AND exceeds capacity? The
   solver natively handles direction, polarity, `BOOL_NEGATE`, AND/OR — no manual truth
   table. Uses `Optimize().maximize()` to find the true admitted max. Lower-bound guards (no
@@ -172,6 +178,22 @@ orchestrator:
   group, recovers capacity from struct_map or struct_field_gap. Returns candidates with
   `guard_type == "unguarded_store"`. This is how CVE-2020-24490 (BleedingTooth) is detected:
   37 STOREs on `hdev` base, extent exceeds `HCI_MAX_AD_LENGTH` (31 bytes).
+- `cmd_injection.py` — `check_cmd_injection(func)`: command injection provenance checker
+  (CWE-78). Backward-slices the command argument of `system`/`popen`/`execve`/etc. and
+  classifies non-constant origins (param, call_return, load). For stack buffers written by
+  sprintf/snprintf, `_find_buffer_writers` traces format-call arguments for variable origins.
+  `_find_fmt_calls` is a fallback when deep arg tracing fails. Z3 chain liveness validation
+  (`chain_liveness.py`) verifies that tainted data survives from the buffer writer to the
+  command sink. `CMD_SINKS` dict: system, popen, execve, execvp, execl, execlp, dlopen,
+  wordexp. Returns candidates with `guard_type == "cmd_injection"`, `z3_status == "sat"`.
+- `chain_liveness.py` — `check_chain_liveness(func, writer_seq, sink_seq, buf_vn,
+  taint_capacity)`: Z3-based verification that tainted data written by sprintf/snprintf
+  survives to the reader (system/popen). Collects intervening STORE ops and buffer-writing
+  CALLs (memset, memcpy, etc.) between writer and reader. Models taint as QF_BV offset
+  ranges: a free `BitVec` offset must be (a) in the taint range [0, capacity) and (b) NOT
+  in any killed range. SAT = tainted byte survives (chain live). UNSAT = all bytes
+  overwritten (chain dead, finding dropped). Returns True on timeout (conservative).
+  Uses `resolve_pointer` for buffer base identity.
 - `path_verify.py` — `verify_path(func, sink, capacity, width_bits)`: post-detection
   feasibility check. Encodes ALL dominating branch conditions between function entry and
   the sink as a single Z3 `Optimize` query with symbolic bounds (variable guard operands
@@ -180,21 +202,38 @@ orchestrator:
   or `None` (no encodable constraints — trivially unguarded). Each candidate carries a
   `path_verified` field.
 
+**`pcode/checkers/` — checker subpackage**
+
+- `__init__.py` — `CheckContext` dataclass (single flat context with optional sink-level
+  fields), `Checker` base class with `name`/`scope`/`check()`, registry functions
+  (`sink_checkers`, `function_checkers`, `all_checkers`, `checker_names`). Lazy init avoids
+  circular imports.
+- `guard_capacity_mismatch.py` — `GuardCapacityMismatchChecker` (name="guard-mismatch",
+  scope="sink"). Z3 guard proof. Moved from solver.py.
+- `unguarded.py` — `UnguardedCopyChecker` (name="unguarded", scope="sink"). Missing
+  bounds check detection. Moved from solving/unguarded.py.
+- `store_extent.py` — `StoreExtentChecker` (name="store-extent", scope="function"). Thin
+  wrapper around solving/store_extent.py.
+- `unguarded_stores.py` — `UnguardedStoreChecker` (name="unguarded-store",
+  scope="function"). Thin wrapper around solving/unguarded_stores.py.
+- `cmd_injection.py` — `CmdInjectionChecker` (name="cmd", scope="function"). Thin wrapper
+  around solving/cmd_injection.py.
+
+Sink checkers run per-sink (need capacity). Function checkers run once per function (before
+the sink loop). `--checker` CLI flag filters by checker name.
+
 **`pcode/detector.py` — orchestrator**
 
-- For each function: finds sinks, recovers capacity, backward-slices the length, builds a
-  `SinkContext`, and dispatches through `CHECKERS = [SolverGuardChecker(),
-  UnguardedCopyChecker()]` via `run_checkers()`. `SolverGuardChecker` is listed first (more
-  specific: wrong bound) so it takes priority over `UnguardedCopyChecker` (no bound at all).
+- For each function: builds `CheckContext`, runs function-level checkers FIRST (cmd injection,
+  store-extent, unguarded-stores), then per-sink loop with sink-level checkers
+  (guard-mismatch, unguarded). `GuardCapacityMismatchChecker` is listed first among sink
+  checkers (more specific: wrong bound) so it takes priority over `UnguardedCopyChecker`.
   `find_allocations`, `find_sinks`, the compare-op list, dominators and per-varnode
   `backward_slice` are each computed once per function; the per-sink loop only re-tests
   dominance and runs the checkers. After a checker fires, `verify_path` runs a
   simultaneous multi-guard Z3 check; UNSAT candidates (false positives) are dropped.
-- After the per-sink loop, `check_store_extent(func)` runs a function-level pass detecting
-  constant-length write overflows (see `pcode/solving/store_extent.py`), and
-  `check_unguarded_stores(func, struct_map, global_field_caps)` detects inlined-memcpy
-  overflows via STORE grouping (see `pcode/solving/unguarded_stores.py`). Both also run in
-  the no-sinks early return path (when `find_sinks()` returns empty).
+  Function-level checkers (cmd injection, store-extent, unguarded-stores) run even when
+  no copy sinks exist — no duplicate dispatch in the no-sinks path.
 - `_detect_file` is the per-file isolation boundary. Catches known errors
   (`ValueError, KeyError, OSError, SliceTooLarge`) at DEBUG + a broad `Exception`
   catch at WARNING for unexpected types. A single malformed function never crashes
@@ -253,10 +292,11 @@ orchestrator:
   the length but `solver_found_upper_bound` is False. Case 2 handles false guards. No Z3
   needed in either case; case 1 is a pure set-intersection check, case 2 reads the flag
   the solver already set. Returns `z3_status == "not_applicable"` with a trivial witness.
-- **Checker dispatch** (`pcode/analysis/checkers.py`). `CHECKERS` in `detector.py` lists
-  `SolverGuardChecker` before `UnguardedCopyChecker`. First match wins. This prevents
-  double-reporting: a sink with a wrong-bound guard is flagged as wrong-bound (more
-  specific), not as unguarded.
+- **Checker dispatch** (`pcode/checkers/`). Two scopes: sink checkers
+  (`GuardCapacityMismatchChecker`, `UnguardedCopyChecker`) run per-sink with capacity;
+  function checkers (`StoreExtentChecker`, `UnguardedStoreChecker`, `CmdInjectionChecker`)
+  run once per function. Among sink checkers, guard-mismatch is listed first — first match
+  wins, preventing double-reporting. `--checker` CLI flag filters by checker name.
 - **Capacity linking** (`pcode/analysis/capacity.py:recover_capacity`) — buffer →
   allocation, high confidence only when actually linked:
   1. *direct* — the destination derives (def-use) from an allocation's return (`p = alloc(n);
@@ -384,6 +424,8 @@ make help           # list available targets
   `solving/test_store_extent.py` (store-extent overflow detection),
   `solving/test_unguarded.py` (unguarded-copy detection),
   `solving/test_unguarded_stores.py` (STORE-based unguarded copy detection),
+  `solving/test_cmd_injection.py` (command injection provenance checker),
+  `solving/test_chain_liveness.py` (Z3 chain liveness validation),
   `solving/test_path_verify.py` (Z3 path feasibility verification),
   `verifier/test_verifier.py` (including unguarded-copy witness format). The shared builders (`vn`/`const`/`op`/`blk`/`mkfunc`/
   `func_dict`/`calls`, `FIELD`, `A0`) live in `tests/unit/_pcode_builders.py` — a
@@ -396,7 +438,7 @@ make help           # list available targets
   `allocs/alloc_variants.c`, `guards/guard_basic.c`, `guards/guard_compound.c`,
   `negatives/negatives.c`, `sinks/sink_io.c`, `sinks/sink_string.c`,
   `sinks/sink_wchar.c`, `sinks/sink_buffered_io.c`, `sinks/sink_wrappers.c`,
-  `sinks/sink_compare.c`,
+  `sinks/sink_compare.c`, `sinks/sink_cmd.c`,
   `structural/structural.c`, `unguarded/unguarded.c` — with
   shared `stubs.c` (local sink/allocator stubs so each call
   stays a named direct call; a PIC `.so` otherwise collapses imports into `_MIPS_STUBS_`)
@@ -419,6 +461,7 @@ make help           # list available targets
   CVE-2020-8597 (pppd `eap_request` unguarded + `eap_response` signed guard mismatch) PASS,
   CVE-2015-1863 (wpa_supplicant `p2p_add_device` unguarded memcpy into heap struct field) PASS,
   CVE-2020-24490 (BleedingTooth `process_adv_report` inlined memcpy, STORE-based detection) PASS,
+  CVE-2026-36356 (MeiG GoAhead router `FUN_0003c6d8` command injection, `system() ← sprintf`) PASS,
   CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (inlined memcpy detected but capacity=1 from wrong struct_map match),
   CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) skipped (inlined memcpy detected but capacity=1 from struct_field_gap on adjacent offsets).
   Runs under `make e2e` with `BINPROBE_CVE=1`.

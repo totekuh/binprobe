@@ -26,6 +26,28 @@ E2E_CASE long pos_popen_deep_chain(int fd)
     return (long)popen(cmd, "r");
 }
 
+/* Chain killed: memset overwrites buffer between snprintf and system. */
+E2E_CASE long neg_cmd_chain_killed(int fd)
+{
+    char cmd[128];
+    char *path = malloc(128);
+    read(fd, path, 128);
+    snprintf(cmd, 128, "cat %s", path);
+    memset(cmd, 0, 128);
+    return system(cmd);
+}
+
+/* Partial overwrite: single byte does not kill chain. Finding expected. */
+E2E_CASE long pos_cmd_chain_partial(int fd)
+{
+    char cmd[128];
+    char *path = malloc(128);
+    read(fd, path, 128);
+    snprintf(cmd, 128, "cat %s", path);
+    cmd[0] = '/';
+    return system(cmd);
+}
+
 /* Constant string command. No finding expected. */
 E2E_CASE long neg_system_constant(void)
 {
