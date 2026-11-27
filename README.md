@@ -33,7 +33,8 @@ binprobe scan firmware.ko
 - **Unguarded copy detection** — catches missing bounds checks, not just wrong ones; sees through false guards (protocol checks, lower bounds, unevaluable comparisons)
 - **Path verification** — simultaneous multi-guard Z3 feasibility check eliminates false positives where individual guards look insufficient but collectively constrain the length
 - **Command injection provenance** — backward-slices `system`/`popen`/`execve` args, reports non-constant origins with Z3-verified chain liveness (tainted data must survive from writer to sink)
-- **CVE-tested** — validated against 7 real CVEs: CVE-2017-14491 (dnsmasq heap overflow), CVE-2017-14493 (dnsmasq DHCPv6 stack overflow), CVE-2020-8597 (pppd EAP signed guard mismatch), CVE-2026-53921 (odhcpd store-extent overflow), CVE-2015-1863 (wpa_supplicant P2P heap overflow), CVE-2020-24490 (BleedingTooth inlined memcpy), CVE-2026-36356 (GoAhead command injection)
+- **Integer overflow detection** — proves multiplication/addition in allocator size arguments can wrap the bitvector width (CWE-190), producing undersized buffers
+- **CVE-tested** — validated against 9 real CVEs: CVE-2017-14491 (dnsmasq heap overflow), CVE-2017-14493 (dnsmasq DHCPv6 stack overflow), CVE-2020-8597 (pppd EAP signed guard mismatch), CVE-2026-53921 (odhcpd store-extent overflow), CVE-2015-1863 (wpa_supplicant P2P heap overflow), CVE-2020-24490 (BleedingTooth inlined memcpy), CVE-2026-36356 (GoAhead command injection), CVE-2014-9766 (pixman integer overflow), CVE-2026-102805 (stb_image_write allocation wrap)
 - **SARIF output** — findings drop into code-scanning dashboards and IDEs
 - **Caching** — decompilation results are cached by SHA-256; re-runs are instant
 

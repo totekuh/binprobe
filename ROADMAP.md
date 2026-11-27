@@ -32,7 +32,7 @@ bitcode.
 | False guard bypass (solver signals "no upper bound" to unguarded checker) | Nobody distinguishes protocol checks from real bounds |
 | Cross-function capacity via alloc map + 3-frame caller walk with deref-local | Nobody tracks allocations across call boundaries |
 | RSP-relative stack local capacity (precise offset matching) | Nobody links stack locals to copy destinations |
-| CVE ground-truth testing (7 PASS: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356) | Nobody tests against known CVEs |
+| CVE ground-truth testing (9 PASS: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356, CVE-2014-9766, CVE-2026-102805) | Nobody tests against known CVEs |
 | Command injection provenance with Z3 chain liveness (CWE-78) | cwe_checker: backward taint only, no chain validation |
 | Standalone CLI on stripped .ko, no Ghidra GUI | BinAbsInspector/GhiHorn: Ghidra plugins only |
 
@@ -41,7 +41,7 @@ bitcode.
 | Capability | Best competitor | Our gap | Effort | Priority |
 |---|---|---|---|---|
 | Read-OOB sinks | cwe_checker: memcmp, strncmp, strncasecmp | **CLOSED** (P-1) | Done | Done |
-| Multi-CWE coverage | cwe_checker: ~15 CWEs | CWE-787/120/125/78 (4 CWEs) | ~2 days per CWE | **P-2 easy win** (CWE-190 next) |
+| Multi-CWE coverage | cwe_checker: ~15 CWEs | CWE-787/120/125/78/190 (5 CWEs) | ~2 days per CWE | P-2 **CLOSED** (CWE-190 done) |
 | Multi-arch testing | cwe_checker: 12 arch x 2 compilers | 2 arch x 1 compiler | ~half day for x86-64 | **P-3 easy win** |
 | Multi-compiler testing | cwe_checker: 2+ compilers | gcc -O2 only | ~1 day per compiler | Medium |
 | Multi-binary analysis | Karonte: cross-binary taint via border-binary + BDG | Single binary only | Weeks | Won't close |
@@ -59,9 +59,11 @@ proof depth, not CWE breadth.
 - **P-1: Read-OOB sinks — DONE.** `memcmp`/`strncmp`/`strncasecmp`/`bcmp` in
   `SINK_SPECS`. SARIF rule `read-oob` (CWE-125). Also reclassified `write`/`send`/
   `sendto`/`fwrite` from CWE-787 to CWE-125.
-- **P-2: CWE-190 integer overflow** — new `Checker` subclass under `pcode/solving/`. Z3
-  proves `count * elem_size` wraps past allocation. Same bitvector surface. Closes the
-  biggest competitive talking point ("only CWE-787"). ~2 days.
+- **P-2: CWE-190 integer overflow — DONE.** `IntOverflowChecker` in `pcode/solving/
+  int_overflow.py`. Z3 proves multiplication/addition in allocator size args wraps.
+  Handles var*const, var+const, var<<const, and both-variable multiplication.
+  SARIF rule `integer-overflow-alloc` (CWE-190). CVE-2014-9766 (pixman) PASS,
+  CVE-2026-102805 (stb_image_write) PASS. 34 unit tests, 5 e2e cases.
 - **P-3: x86-64 e2e testing** — cross-compile existing test cases to x86-64. CVE binaries
   are already x86-64, so this mostly validates what works. Proves "arch-agnostic" claim
   with the most common target arch. ~half day.
@@ -307,24 +309,24 @@ ARM Thumb (Cortex-M), SuperH — skip unless specific target needs them.
 
 Each is 1+ day effort. Ordered by value/effort ratio.
 
-### 6.1 CWE-190 checker (integer overflow) — P-2
-- Z3 proves `count * elem_size` wraps past allocation
-- Same bitvector arithmetic, new `Checker` subclass under `pcode/solving/`
-- cwe_checker's CWE-190 would benefit from Z3 — natural fit for us
-- Effort: ~2 days
-- **CVE ground truth (ranked by build simplicity):**
-  1. **CVE-2014-9766 (pixman)** — `height * stride` wraps `int`, feeds `malloc`, pixel
-     writes overflow. Textbook `count * elem_size` wrap. `meson build && ninja`. Cleanest
-     first target. Companion: CVE-2015-5297 same project.
-  2. **CVE-2022-25315 (libexpat)** — `nameLen + rawNameLength` wraps `int`, feeds
-     `realloc`, raw name write overflows. Already in roadmap (CVE-9). Validates addition
-     wrap + realloc. `./configure && make`.
-  3. **CVE-2012-1173 / CVE-2022-3970 (libtiff)** — tile/strip size multiplication wraps
-     `tsize_t`, feeds `malloc`. Stress-tests interprocedural capacity. `./configure && make`.
-  4. **CVE-2016-8622 (curl)** — accumulator wraps signed 32-bit. Lower priority (needs
-     ~2GB input to trigger).
-  - **Dropped:** CVE-2021-43527 (NSS) — not integer overflow, just fixed-buffer overrun.
-    CVE-2016-2108 (OpenSSL) — buffer underflow, not CWE-190.
+### 6.1 CWE-190 checker (integer overflow) — DONE
+- `IntOverflowChecker` in `pcode/solving/int_overflow.py` (399 lines) + `helpers.py` (52).
+  Thin wrapper in `pcode/checkers/int_overflow.py`. SARIF rule `integer-overflow-alloc`
+  (CWE-190, level `error`).
+- Handles var*const, var+const, var<<const (treated as var*2^shift), and both-variable
+  multiplication. Z3 `Optimize` proves wrapping; guard checking suppresses safe cases.
+  Both-variable findings at medium confidence; single-variable at high.
+- 34 unit tests in `test_int_overflow.py` + `test_int_overflow_parts.py`. 5 e2e cases
+  in `allocs/int_overflow.c` (3 pos + 2 neg).
+- **CVE ground truth:**
+  - CVE-2014-9766 (pixman) **PASS** — `_pixman_bits_image_init`: both-variable
+    `height * stride` 32-bit wrap, sign-extended to 64-bit for malloc. Guard
+    `_pixman_multiply_overflows_size` checks at size_t width (64-bit), ineffective
+    against 32-bit int wrap.
+  - CVE-2026-102805 (stb_image_write) **PASS** — `stbi_write_png_to_mem`:
+    `STBIW_MALLOC((x*n+1) * y)` wraps 32-bit, subsequent memmove overflows.
+  - CVE-2015-5297 (pixman) **xfail** — pointer arithmetic wrap in
+    `general_composite_rect`, not CWE-190. 32-bit only; x86-64 binary not vulnerable.
 
 ### 6.2 Limited interprocedural backward slice
 - Follow CALL return values one level deep when callee is small leaf with constant return
@@ -443,7 +445,7 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 9 CVEs integrated, 7 PASS (6 overflow + 1 cmd injection) + 2 skipped. Runs under `make e2e`.
+- **Status:** 12 CVEs integrated, 9 PASS (6 overflow + 1 cmd injection + 2 int overflow) + 1 xfail + 2 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via

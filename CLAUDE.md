@@ -4,7 +4,7 @@ Guidance for working in this repo.
 
 ## What this is
 
-`binprobe` finds overflow vulnerabilities in binary drivers via five detection strategies:
+`binprobe` finds overflow vulnerabilities in binary drivers via six detection strategies:
 (1) allocation/guard mismatches — a bounds check exists but compares against the wrong
 constant, so the guard permits more bytes than the destination buffer holds;
 (2) unguarded copies — a copy sink with a runtime-variable length into a fixed-size buffer
@@ -12,12 +12,17 @@ and no dominating branch constraining the length at all;
 (3) store-extent overflows — constant-length writes through a function parameter exceed the
 guarantee of a dominating guard on a sibling size parameter;
 (4) unguarded store groups — gcc-inlined memcpy (direct STORE ops, no CALL sink) where
-the write extent exceeds the struct field capacity from struct_map or field gap; and
+the write extent exceeds the struct field capacity from struct_map or field gap;
 (5) command injection provenance (CWE-78) — backward-slices the command argument of
 `system`/`popen`/`execve` and reports when the arg has non-constant origins (function
 parameter, CALL return, LOAD from memory). Z3 chain liveness validation verifies that
 tainted data written by sprintf/snprintf survives to the sink (intermediate writes that
-overwrite the buffer kill the chain). Target domain is
+overwrite the buffer kill the chain); and
+(6) integer overflow in allocation size (CWE-190) — proves multiplication or addition in an
+allocator's size argument can wrap the bitvector width, producing an undersized buffer.
+Handles var*const, var+const, var<<const, and both-variable multiplication. Z3 proves
+wrapping feasibility; guard checking suppresses when dominating branches prevent wrap.
+Target domain is
 Ghidra-decompiled kernel modules (`.ko`) and userspace binaries. The sample binary is
 kept OUTSIDE the repo (never copied in); run the tool against its path directly. There
 is no `data/` dir.
@@ -64,14 +69,15 @@ Sequence lives in `cli/scan.py:run_scan()`:
 CLI candidate filters `--confidence {high,medium,low}` / `--min-gap N` / `--function REGEX`
 run between detect and verify (shrinking both the written file and the Z3 workload).
 `--checker NAME` (repeatable) runs only named checkers: `guard-mismatch`, `unguarded`,
-`store-extent`, `unguarded-store`, `cmd`. Default: all.
+`store-extent`, `unguarded-store`, `cmd`, `int-overflow`. Default: all.
 `sarif.py:to_sarif` renders the `verify_all` result as SARIF 2.1.0 (confirmed candidates →
-`error` results). Five rule IDs: `guard-capacity-mismatch` (wrong-bound, CWE-787),
+`error` results). Six rule IDs: `guard-capacity-mismatch` (wrong-bound, CWE-787),
 `unguarded-copy` (no bounds check, CWE-120), `store-extent-overflow` (constant-length
 writes exceed guard guarantee, CWE-787), `read-oob` (comparison or I/O send reads
-past buffer, CWE-125), and `cmd-injection-provenance` (non-constant command arg, CWE-78,
-level `note`). Write rules routed by `z3.model`; read-OOB routed by sink name via
-`READ_OOB_SINKS`. CWE taxonomy included.
+past buffer, CWE-125), `cmd-injection-provenance` (non-constant command arg, CWE-78,
+level `note`), and `integer-overflow-alloc` (allocation size wraps, CWE-190). Write rules
+routed by `z3.model`; read-OOB routed by sink name via `READ_OOB_SINKS`. CWE taxonomy
+included.
 
 **Subcommands** beyond `scan`: `binprobe cache list|clear|info` (inspect/manage the
 decompilation cache) and `binprobe results list|show|clear` (inspect/manage cached scan
@@ -194,6 +200,18 @@ orchestrator:
   in any killed range. SAT = tainted byte survives (chain live). UNSAT = all bytes
   overwritten (chain dead, finding dropped). Returns True on timeout (conservative).
   Uses `resolve_pointer` for buffer base identity.
+- `int_overflow.py` — `check_int_overflow(func)`: integer overflow in allocation size
+  (CWE-190). Finds allocator calls where the size argument contains unchecked
+  multiplication or addition that can wrap. Handles var*const (single-variable),
+  var+const, var<<const (treated as var*2^shift), and both-variable multiplication
+  (the pixman `height*stride` pattern). Z3 `Optimize` proves wrapping feasibility;
+  guard checking via `_check_guard_on_var` suppresses when dominating branches prevent
+  wrap. For both-variable, guards must bound at least one operand below sqrt(2^w).
+  Returns candidates with `guard_type == "int_overflow"`, `z3_status == "sat"`.
+  Both-variable findings at medium confidence; single-variable at high.
+- `helpers.py` — shared utilities for function-scope checkers: `build_branches(func)`,
+  `make_slice_cache(func)`, `addr_int(hex_str)`. Extracted from store_extent.py and
+  int_overflow.py to avoid duplication.
 - `path_verify.py` — `verify_path(func, sink, capacity, width_bits)`: post-detection
   feasibility check. Encodes ALL dominating branch conditions between function entry and
   the sink as a single Z3 `Optimize` query with symbolic bounds (variable guard operands
@@ -218,6 +236,8 @@ orchestrator:
   scope="function"). Thin wrapper around solving/unguarded_stores.py.
 - `cmd_injection.py` — `CmdInjectionChecker` (name="cmd", scope="function"). Thin wrapper
   around solving/cmd_injection.py.
+- `int_overflow.py` — `IntOverflowChecker` (name="int-overflow", scope="function"). Thin
+  wrapper around solving/int_overflow.py.
 
 Sink checkers run per-sink (need capacity). Function checkers run once per function (before
 the sink loop). `--checker` CLI flag filters by checker name.
@@ -225,7 +245,7 @@ the sink loop). `--checker` CLI flag filters by checker name.
 **`pcode/detector.py` — orchestrator**
 
 - For each function: builds `CheckContext`, runs function-level checkers FIRST (cmd injection,
-  store-extent, unguarded-stores), then per-sink loop with sink-level checkers
+  store-extent, unguarded-stores, int-overflow), then per-sink loop with sink-level checkers
   (guard-mismatch, unguarded). `GuardCapacityMismatchChecker` is listed first among sink
   checkers (more specific: wrong bound) so it takes priority over `UnguardedCopyChecker`.
   `find_allocations`, `find_sinks`, the compare-op list, dominators and per-varnode
@@ -427,6 +447,8 @@ make help           # list available targets
   `solving/test_cmd_injection.py` (command injection provenance checker),
   `solving/test_chain_liveness.py` (Z3 chain liveness validation),
   `solving/test_path_verify.py` (Z3 path feasibility verification),
+  `solving/test_int_overflow.py` (CWE-190 int overflow checker integration),
+  `solving/test_int_overflow_parts.py` (int overflow building blocks: trace/extract/prove),
   `verifier/test_verifier.py` (including unguarded-copy witness format). The shared builders (`vn`/`const`/`op`/`blk`/`mkfunc`/
   `func_dict`/`calls`, `FIELD`, `A0`) live in `tests/unit/_pcode_builders.py` — a
   non-collected helper (leading underscore) imported as a sibling module. Run with
@@ -438,7 +460,7 @@ make help           # list available targets
   `allocs/alloc_variants.c`, `guards/guard_basic.c`, `guards/guard_compound.c`,
   `negatives/negatives.c`, `sinks/sink_io.c`, `sinks/sink_string.c`,
   `sinks/sink_wchar.c`, `sinks/sink_buffered_io.c`, `sinks/sink_wrappers.c`,
-  `sinks/sink_compare.c`, `sinks/sink_cmd.c`,
+  `sinks/sink_compare.c`, `sinks/sink_cmd.c`, `allocs/int_overflow.c`,
   `structural/structural.c`, `unguarded/unguarded.c` — with
   shared `stubs.c` (local sink/allocator stubs so each call
   stays a named direct call; a PIC `.so` otherwise collapses imports into `_MIPS_STUBS_`)
@@ -455,6 +477,8 @@ make help           # list available targets
 
 - **CVE ground truth** (`tests/e2e/cve/`) — precompiled real-world binaries with `cve.toml`
   metadata. `test_cve.py` calls `run_scan()` and checks results against expected findings.
+  SHA-256 hash verification on each binary before decomp (catches corrupt/overwritten
+  test binaries). 12 CVEs: 9 PASS + 1 xfail + 2 skipped.
   CVE-2017-14491 (dnsmasq `add_resource_record` heap overflow) PASS,
   CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) PASS,
   CVE-2026-53921 (odhcpd `build_ia` store-extent overflow) PASS,
@@ -462,6 +486,9 @@ make help           # list available targets
   CVE-2015-1863 (wpa_supplicant `p2p_add_device` unguarded memcpy into heap struct field) PASS,
   CVE-2020-24490 (BleedingTooth `process_adv_report` inlined memcpy, STORE-based detection) PASS,
   CVE-2026-36356 (MeiG GoAhead router `FUN_0003c6d8` command injection, `system() ← sprintf`) PASS,
+  CVE-2014-9766 (pixman `_pixman_bits_image_init` both-variable int overflow in malloc size) PASS,
+  CVE-2026-102805 (stb_image_write `stbi_write_png_to_mem` allocation size wrap) PASS,
+  CVE-2015-5297 (pixman `general_composite_rect` pointer arithmetic wrap) xfail (not CWE-190, 32-bit only),
   CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (inlined memcpy detected but capacity=1 from wrong struct_map match),
   CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) skipped (inlined memcpy detected but capacity=1 from struct_field_gap on adjacent offsets).
   Runs under `make e2e` with `BINPROBE_CVE=1`.
