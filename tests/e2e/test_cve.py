@@ -13,6 +13,7 @@ Skipped unless ``BINPROBE_CVE=1`` and ``ghidra-decomp`` are on PATH.
 Runs inside the e2e Docker container via ``make e2e``.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -44,6 +45,7 @@ BUG_CLASS_TO_MODEL = {
     "guard_mismatch": "single_write",
     "store_extent": "store_extent",
     "cmd_injection": "cmd_injection",
+    "int_overflow": "int_overflow",
 }
 
 
@@ -85,6 +87,15 @@ def cve_pipelines(tmp_path_factory):
         binary = meta["_dir"] / meta["cve"]["binary"]
         if not binary.exists():
             raise FileNotFoundError(f"Binary not found: {binary}")
+        expected_hash = meta["cve"].get("sha256")
+        if expected_hash:
+            actual_hash = hashlib.sha256(binary.read_bytes()).hexdigest()
+            if actual_hash != expected_hash:
+                raise ValueError(
+                    f"{cve_id}: binary hash mismatch\n"
+                    f"  expected: {expected_hash}\n"
+                    f"  actual:   {actual_hash}"
+                )
 
         out_dir = tmp_path_factory.mktemp(f"cve_{cve_id}")
         run_scan(

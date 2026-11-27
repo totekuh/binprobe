@@ -105,6 +105,9 @@ EXPECT = {
     "pos_system_recv": {},
     "pos_popen_deep_chain": {},
     "pos_cmd_chain_partial": {},
+    "pos_int_overflow_mult": {},
+    "pos_int_overflow_add": {},
+    "pos_int_overflow_kcalloc": {},
 }
 
 # Per-arch skip list for known arch-specific failures (e.g. Ghidra pcode

@@ -155,7 +155,7 @@ class TestToSarif:
     def test_all_rules_in_driver(self):
         s = to_sarif(self._results())
         rule_ids = {r["id"] for r in s["runs"][0]["tool"]["driver"]["rules"]}
-        from binprobe.sarif import RULE_ID_STORE_EXTENT
+        from binprobe.sarif import RULE_ID_INT_OVERFLOW, RULE_ID_STORE_EXTENT
 
         assert rule_ids == {
             RULE_ID,
@@ -163,6 +163,7 @@ class TestToSarif:
             RULE_ID_STORE_EXTENT,
             RULE_ID_READ_OOB,
             RULE_ID_CMD_INJECTION,
+            RULE_ID_INT_OVERFLOW,
         }
 
     def test_cwe_taxonomy_present(self):

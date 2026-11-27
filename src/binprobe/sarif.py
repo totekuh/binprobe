@@ -20,6 +20,7 @@ RULE_ID_UNGUARDED = "unguarded-copy"
 RULE_ID_STORE_EXTENT = "store-extent-overflow"
 RULE_ID_READ_OOB = "read-oob"
 RULE_ID_CMD_INJECTION = "cmd-injection-provenance"
+RULE_ID_INT_OVERFLOW = "integer-overflow-alloc"
 
 _RULE = {
     "id": RULE_ID,
@@ -122,6 +123,27 @@ _RULE_CMD_INJECTION = {
     ],
 }
 
+_RULE_INT_OVERFLOW = {
+    "id": RULE_ID_INT_OVERFLOW,
+    "name": "IntegerOverflowAlloc",
+    "shortDescription": {"text": "Allocation size wraps due to unchecked integer arithmetic"},
+    "fullDescription": {
+        "text": (
+            "An allocator receives a size computed by multiplication or addition "
+            "of a runtime-variable operand. The arithmetic can wrap past the "
+            "bitvector width, producing a small allocation that subsequent "
+            "writes overflow."
+        )
+    },
+    "defaultConfiguration": {"level": "error"},
+    "relationships": [
+        {
+            "target": {"id": "190", "toolComponent": {"name": "CWE"}},
+            "kinds": ["superset"],
+        }
+    ],
+}
+
 _CWE_TAXONOMY = {
     "name": "CWE",
     "version": "4.15",
@@ -133,6 +155,7 @@ _CWE_TAXONOMY = {
         {"id": "120", "name": "Buffer Copy without Checking Size of Input"},
         {"id": "125", "name": "Out-of-bounds Read"},
         {"id": "78", "name": "Improper Neutralization of Special Elements used in an OS Command"},
+        {"id": "190", "name": "Integer Overflow or Wraparound"},
     ],
 }
 
@@ -164,6 +187,8 @@ def _rule_id(c):
     model = c.get("z3", {}).get("model")
     if model == "cmd_injection":
         return RULE_ID_CMD_INJECTION
+    if model == "int_overflow":
+        return RULE_ID_INT_OVERFLOW
     if model == "unguarded_copy":
         return RULE_ID_UNGUARDED
     if model == "store_extent":
@@ -250,6 +275,7 @@ def to_sarif(results, artifact_uri=None):
                             _RULE_STORE_EXTENT,
                             _RULE_READ_OOB,
                             _RULE_CMD_INJECTION,
+                            _RULE_INT_OVERFLOW,
                         ],
                     }
                 },

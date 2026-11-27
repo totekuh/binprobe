@@ -48,6 +48,19 @@ def _z3_result(candidate):
             "gap": None,
         }
 
+    # Integer overflow in allocation size: wrapping arithmetic.
+    if status == "sat" and candidate.get("guard_type") == "int_overflow":
+        return {
+            "status": "sat",
+            "model": "int_overflow",
+            "data_size": witness or 0,
+            "data_size_hex": hex(witness) if witness else "0x0",
+            "overflow_bytes": 0,
+            "width_bits": width,
+            "signed_guard": False,
+            "gap": None,
+        }
+
     # Store-extent overflow: aggregate writes exceed guard guarantee.
     if status == "sat" and candidate.get("guard_type") == "store_extent":
         extent = candidate.get("max_extent", 0)

@@ -79,6 +79,7 @@ def _init_checkers():
         return
     from .cmd_injection import CmdInjectionChecker
     from .guard_capacity_mismatch import GuardCapacityMismatchChecker
+    from .int_overflow import IntOverflowChecker
     from .store_extent import StoreExtentChecker
     from .unguarded import UnguardedCopyChecker
     from .unguarded_stores import UnguardedStoreChecker
@@ -88,6 +89,7 @@ def _init_checkers():
         StoreExtentChecker(),
         UnguardedStoreChecker(),
         CmdInjectionChecker(),
+        IntOverflowChecker(),
     ]
 
 
