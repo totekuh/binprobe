@@ -90,6 +90,7 @@ def run_scan(
     function,
     jobs,
     gdt=None,
+    enabled_checkers=None,
 ):
     target = Path(target).resolve()
 
@@ -141,7 +142,9 @@ def run_scan(
 
     # Step 2: Sink-anchored data-flow detection over high-pcode
     log.info("detecting overflow candidates (pcode data-flow)...")
-    candidates, n_funcs, n_sinks, failures = detect(decomp, jobs=jobs)
+    candidates, n_funcs, n_sinks, failures = detect(
+        decomp, jobs=jobs, enabled_checkers=enabled_checkers
+    )
     log.info("%d functions, %d write sinks, %d candidates", n_funcs, n_sinks, len(candidates))
 
     if failures:

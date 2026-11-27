@@ -10,10 +10,10 @@ from unittest.mock import MagicMock
 from _pcode_builders import blk, const, func_dict, mkfunc, op, vn
 from _pcode_builders import calls as _calls
 
-from binprobe.pcode.analysis.checkers import Checker, SinkContext, run_checkers
 from binprobe.pcode.analysis.sinks import find_sinks
 from binprobe.pcode.analysis.struct_map import StructMap
-from binprobe.pcode.detector import CHECKERS, detect, detect_in_func
+from binprobe.pcode.checkers import CheckContext, Checker, run_sink_checkers, sink_checkers
+from binprobe.pcode.detector import detect, detect_in_func
 
 
 class TestGuardConst:
@@ -263,9 +263,9 @@ class TestCheckerOrdering:
         first.check.return_value = [{"guard_type": "wrong_bound"}]
         second = MagicMock(spec=Checker)
         second.check.return_value = [{"guard_type": "none"}]
-        ctx = MagicMock(spec=SinkContext)
+        ctx = MagicMock(spec=CheckContext)
 
-        results = run_checkers([first, second], ctx)
+        results = run_sink_checkers([first, second], ctx)
         assert results == [{"guard_type": "wrong_bound"}]
         second.check.assert_not_called()
 
@@ -274,9 +274,9 @@ class TestCheckerOrdering:
         first.check.return_value = []
         second = MagicMock(spec=Checker)
         second.check.return_value = [{"guard_type": "none"}]
-        ctx = MagicMock(spec=SinkContext)
+        ctx = MagicMock(spec=CheckContext)
 
-        results = run_checkers([first, second], ctx)
+        results = run_sink_checkers([first, second], ctx)
         assert results == [{"guard_type": "none"}]
 
     def test_no_checkers_fire(self):
@@ -284,9 +284,9 @@ class TestCheckerOrdering:
         first.check.return_value = []
         second = MagicMock(spec=Checker)
         second.check.return_value = []
-        ctx = MagicMock(spec=SinkContext)
+        ctx = MagicMock(spec=CheckContext)
 
-        assert run_checkers([first, second], ctx) == []
+        assert run_sink_checkers([first, second], ctx) == []
 
 
 class TestSolverBeatsUnguarded:
@@ -321,10 +321,9 @@ class TestSolverBeatsUnguarded:
         assert cands[0]["z3_status"] == "sat"
 
     def test_production_checkers_list_order(self):
-        # Structural: SolverGuardChecker is first in CHECKERS.
-        from binprobe.pcode.solving.solver import SolverGuardChecker
+        from binprobe.pcode.checkers.guard_capacity_mismatch import GuardCapacityMismatchChecker
 
-        assert isinstance(CHECKERS[0], SolverGuardChecker)
+        assert isinstance(sink_checkers()[0], GuardCapacityMismatchChecker)
 
 
 class TestNoSinksUnguardedStores:

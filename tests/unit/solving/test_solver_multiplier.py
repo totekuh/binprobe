@@ -10,17 +10,18 @@ from _pcode_builders import calls as _calls
 
 from binprobe.pcode.analysis.allocs import find_allocations
 from binprobe.pcode.analysis.capacity import recover_capacity
-from binprobe.pcode.analysis.checkers import SinkContext
 from binprobe.pcode.analysis.dataflow import backward_slice
 from binprobe.pcode.analysis.sinks import find_sinks
+from binprobe.pcode.checkers import CheckContext
+from binprobe.pcode.checkers.guard_capacity_mismatch import GuardCapacityMismatchChecker
 from binprobe.pcode.ir.cfg import Dominators
-from binprobe.pcode.solving.solver import SolverGuardChecker, compare_ops
+from binprobe.pcode.solving.solver import compare_ops
 
-checker = SolverGuardChecker()
+checker = GuardCapacityMismatchChecker()
 
 
 def _make_ctx(ops, blocks, calls, length_multiplier=1):
-    """Build a SinkContext, optionally overriding length_multiplier."""
+    """Build a CheckContext, optionally overriding length_multiplier."""
     f = mkfunc(ops=ops, blocks=blocks, calls=calls)
     sinks = find_sinks(f)
     assert sinks, "no sink found in fixture"
@@ -66,7 +67,7 @@ def _make_ctx(ops, blocks, calls, length_multiplier=1):
             continue
         branches.append((cbr_block, succ[0], succ[1], cond_vn))
 
-    return SinkContext(
+    return CheckContext(
         func=f,
         sink=sink,
         capacity=capacity,

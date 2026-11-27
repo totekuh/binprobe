@@ -8,15 +8,16 @@ For each function:
    that fires wins (more specific checkers go first);
 4. collect and deduplicate candidates.
 
-Checkers are pluggable: ``SolverGuardChecker`` (Z3-based, proves wrong-bound
-guards) and ``UnguardedCopyChecker`` (no branch constrains the length at all).
-Adding a new detection strategy = write a Checker subclass, append to CHECKERS.
+Checkers are pluggable subclasses of :class:`checkers.Checker` registered in
+``SINK_CHECKERS`` (per-sink, first-wins) and ``FUNCTION_CHECKERS`` (per-function).
+Adding a new detection strategy = write a Checker subclass in ``pcode/checkers/``.
 
 Nothing here is target-specific: sinks and allocators are matched by generic
 libc/kernel names and the ``alloc`` substring, never by any one driver's symbols.
 """
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 
 from ..confidence import Confidence
@@ -24,24 +25,20 @@ from .analysis.alloc_map import load_field_caps
 from .analysis.allocs import find_allocations
 from .analysis.callers import load_callgraph
 from .analysis.capacity import recover_capacity
-from .analysis.checkers import SinkContext, run_checkers
 from .analysis.dataflow import SliceTooLarge, backward_slice
 from .analysis.sinks import find_sinks
+from .checkers import (
+    CheckContext,
+    function_checkers,
+    run_sink_checkers,
+    sink_checkers,
+)
 from .ir.cfg import Dominators
 from .ir.model import Func, input_vn
-from .solving.cmd_injection import check_cmd_injection
 from .solving.path_verify import verify_path
-from .solving.solver import SolverGuardChecker, compare_ops
-from .solving.store_extent import check_store_extent
-from .solving.unguarded import UnguardedCopyChecker
-from .solving.unguarded_stores import check_unguarded_stores
+from .solving.solver import compare_ops
 
 log = logging.getLogger(__name__)
-
-# Checkers run in order; first one that returns candidates wins.
-# SolverGuardChecker is more specific (wrong bound) than UnguardedCopyChecker
-# (no bound at all), so it goes first.
-CHECKERS = [SolverGuardChecker(), UnguardedCopyChecker()]
 
 
 def _addr_int(hexstr):
@@ -51,51 +48,7 @@ def _addr_int(hexstr):
         return 0
 
 
-def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None, struct_map=None):
-    """Return overflow candidates (candidate dicts) for one function.
-
-    ``sinks`` may be passed in to avoid recomputing :func:`find_sinks`.
-    ``global_field_caps`` is the cross-function field→capacity map from
-    ``alloc_map.json`` (None when unavailable).
-    ``caller_ctx`` carries callgraph + decomp_dir for interprocedural capacity.
-    """
-    if sinks is None:
-        sinks = find_sinks(func)
-
-    out = []
-
-    if not sinks:
-        out = []
-        extent_cands = check_store_extent(func)
-        for c in extent_cands:
-            c["path_verified"] = True
-        out.extend(extent_cands)
-        ug_store_cands = check_unguarded_stores(func, struct_map, global_field_caps)
-        for c in ug_store_cands:
-            c["path_verified"] = True
-        out.extend(ug_store_cands)
-        out.extend(check_cmd_injection(func))
-        return out
-
-    # Computed once per function and reused across every sink.
-    allocs = find_allocations(func)
-    alloc_line = _addr_int(func.op(allocs[0]["seq"]).get("addr")) if allocs else 0
-
-    dom = Dominators(func)
-    cmp_list = compare_ops(func)
-
-    # Per-function backward-slice cache.
-    slice_cache = {}
-
-    def sliced(start):
-        key = start if isinstance(start, str) else tuple(start)
-        cached = slice_cache.get(key)
-        if cached is None:
-            cached, _ = backward_slice(func, start)
-            slice_cache[key] = cached
-        return cached
-
-    # Precompute CBRANCH info once per function.
+def _collect_branches(func):
     branches = []
     for fop in func.ops:
         if fop.get("op") != "CBRANCH":
@@ -114,7 +67,60 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None, st
             continue
         false_block, true_block = succ[0], succ[1]
         branches.append((cbr_block, false_block, true_block, cond_vn))
+    return branches
 
+
+def detect_in_func(
+    func,
+    sinks=None,
+    global_field_caps=None,
+    caller_ctx=None,
+    struct_map=None,
+    enabled_checkers=None,
+):
+    """Return overflow candidates (candidate dicts) for one function."""
+    if sinks is None:
+        sinks = find_sinks(func)
+
+    allocs = find_allocations(func) if sinks else []
+    alloc_line = _addr_int(func.op(allocs[0]["seq"]).get("addr")) if allocs else 0
+    dom = Dominators(func)
+    cmp_list = compare_ops(func)
+
+    slice_cache = {}
+
+    def sliced(start):
+        key = start if isinstance(start, str) else tuple(start)
+        cached = slice_cache.get(key)
+        if cached is None:
+            cached, _ = backward_slice(func, start)
+            slice_cache[key] = cached
+        return cached
+
+    branches = _collect_branches(func)
+
+    base_ctx = CheckContext(
+        func=func,
+        branches=branches,
+        dom=dom,
+        sliced=sliced,
+        compare_list=cmp_list,
+        struct_map=struct_map,
+        global_field_caps=global_field_caps,
+    )
+
+    out = []
+
+    # Function-level checkers (run once per function, no capacity needed)
+    for checker in function_checkers():
+        if enabled_checkers and checker.name not in enabled_checkers:
+            continue
+        cands = checker.check(base_ctx)
+        for c in cands:
+            c.setdefault("path_verified", True)
+        out.extend(cands)
+
+    # Per-sink checkers (need capacity recovery)
     for sink in sinks:
         capacity, cap_source, cap_conf, cap_detail = recover_capacity(
             func,
@@ -135,8 +141,8 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None, st
         if not width_bytes:
             continue
 
-        ctx = SinkContext(
-            func=func,
+        ctx = replace(
+            base_ctx,
             sink=sink,
             capacity=capacity,
             cap_source=cap_source,
@@ -145,14 +151,13 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None, st
             len_vns=len_vns,
             sink_block=sink_block,
             width_bytes=width_bytes,
-            branches=branches,
-            dom=dom,
-            sliced=sliced,
-            compare_list=cmp_list,
             alloc_line=alloc_line,
             length_multiplier=sink.length_multiplier,
+            solver_found_upper_bound=False,
         )
-        candidates = run_checkers(CHECKERS, ctx)
+
+        active = [c for c in sink_checkers() if not enabled_checkers or c.name in enabled_checkers]
+        candidates = run_sink_checkers(active, ctx)
         for cand in candidates:
             pv = verify_path(func, sink, capacity, width_bytes * 8)
             if pv is False:
@@ -160,18 +165,6 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None, st
                 continue
             cand["path_verified"] = pv is True
             out.append(cand)
-
-    extent_cands = check_store_extent(func)
-    for c in extent_cands:
-        c["path_verified"] = True
-    out.extend(extent_cands)
-
-    ug_store_cands = check_unguarded_stores(func, struct_map, global_field_caps)
-    for c in ug_store_cands:
-        c["path_verified"] = True
-    out.extend(ug_store_cands)
-
-    out.extend(check_cmd_injection(func))
 
     return out
 
@@ -196,7 +189,6 @@ def _dedup_sort(candidates):
     def sort_key(c):
         conf = -Confidence.rank(c.get("capacity_confidence", ""))
         gap = c.get("gap")
-        # Unguarded findings have gap=None; sort them after wrong-bound.
         return (conf, 0 if gap is None else 1, -(gap or 0))
 
     out.sort(key=sort_key)
@@ -206,6 +198,7 @@ def _dedup_sort(candidates):
 _global_field_caps = None
 _global_caller_ctx = None
 _global_struct_map = None
+_global_enabled_checkers = None
 
 
 def _detect_file(pf):
@@ -222,6 +215,7 @@ def _detect_file(pf):
             global_field_caps=_global_field_caps,
             caller_ctx=ctx,
             struct_map=_global_struct_map,
+            enabled_checkers=_global_enabled_checkers,
         )
     except (ValueError, KeyError, OSError, SliceTooLarge) as e:
         log.debug("failed to analyse %s: %s: %s", pf, type(e).__name__, e)
@@ -233,18 +227,20 @@ def _detect_file(pf):
     return (True, len(sinks), cands, None)
 
 
-def detect(decomp_dir, jobs=1):
+def detect(decomp_dir, jobs=1, enabled_checkers=None):
     """Scan every ``*.pcode.json`` under ``decomp_dir``.
 
     Returns ``(candidates, n_funcs, n_sinks, failures)``.
     """
     global _global_field_caps, _global_caller_ctx, _global_struct_map  # noqa: PLW0603
+    global _global_enabled_checkers  # noqa: PLW0603
 
     decomp_dir = Path(decomp_dir)
     _global_field_caps = load_field_caps(decomp_dir)
     from .analysis.struct_map import StructMap
 
     _global_struct_map = StructMap.load(decomp_dir / "struct_map.json")
+    _global_enabled_checkers = enabled_checkers
     callgraph = load_callgraph(decomp_dir)
     _global_caller_ctx = (
         {"callgraph": callgraph, "decomp_dir": str(decomp_dir)} if callgraph else None

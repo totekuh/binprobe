@@ -115,8 +115,31 @@ def scan(
         help="Path to a Ghidra .gdt type archive (from --build-kernel-gdt).",
         rich_help_panel="Decompilation",
     ),
+    checker: list[str] | None = typer.Option(
+        None,
+        "--checker",
+        help=(
+            "Run only these checkers. Available: guard-mismatch, unguarded, "
+            "store-extent, unguarded-store, cmd. Repeatable. Default: all."
+        ),
+        rich_help_panel="Filtering",
+    ),
 ):
     """Run the full scan pipeline: decompile, detect, verify."""
+    enabled_checkers = None
+    if checker:
+        from binprobe.pcode.checkers import checker_names
+
+        valid = checker_names()
+        for name in checker:
+            if name not in valid:
+                log.error(
+                    "unknown checker: %s (available: %s)",
+                    name,
+                    ", ".join(sorted(valid)),
+                )
+                raise typer.Exit(code=1)
+        enabled_checkers = set(checker)
     run_scan(
         target=target,
         output=output,
@@ -128,4 +151,5 @@ def scan(
         function=function,
         jobs=jobs,
         gdt=gdt,
+        enabled_checkers=enabled_checkers,
     )

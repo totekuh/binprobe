@@ -1,6 +1,6 @@
 """Unit tests for the UnguardedCopyChecker.
 
-Each test builds a Func with a sink and known capacity, constructs a SinkContext,
+Each test builds a Func with a sink and known capacity, constructs a CheckContext,
 and runs the checker directly. No Ghidra, Docker or binary needed.
 """
 
@@ -9,18 +9,18 @@ from _pcode_builders import calls as _calls
 
 from binprobe.pcode.analysis.allocs import find_allocations
 from binprobe.pcode.analysis.capacity import recover_capacity
-from binprobe.pcode.analysis.checkers import SinkContext
 from binprobe.pcode.analysis.dataflow import backward_slice
 from binprobe.pcode.analysis.sinks import find_sinks
+from binprobe.pcode.checkers import CheckContext
+from binprobe.pcode.checkers.unguarded import UnguardedCopyChecker
 from binprobe.pcode.ir.cfg import Dominators
 from binprobe.pcode.solving.solver import compare_ops
-from binprobe.pcode.solving.unguarded import UnguardedCopyChecker
 
 checker = UnguardedCopyChecker()
 
 
 def _make_ctx(ops, blocks, calls, varnodes=()):
-    """Build a SinkContext from raw pcode components."""
+    """Build a CheckContext from raw pcode components."""
     f = mkfunc(ops=ops, blocks=blocks, calls=calls, varnodes=varnodes)
     sinks = find_sinks(f)
     assert sinks, "no sink found in fixture"
@@ -66,7 +66,7 @@ def _make_ctx(ops, blocks, calls, varnodes=()):
             continue
         branches.append((cbr_block, succ[0], succ[1], cond_vn))
 
-    return SinkContext(
+    return CheckContext(
         func=f,
         sink=sink,
         capacity=capacity,

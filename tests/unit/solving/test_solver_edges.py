@@ -13,13 +13,13 @@ from _pcode_builders import calls as _calls
 
 from binprobe.pcode.analysis.allocs import find_allocations
 from binprobe.pcode.analysis.capacity import recover_capacity
-from binprobe.pcode.analysis.checkers import SinkContext
 from binprobe.pcode.analysis.dataflow import backward_slice
 from binprobe.pcode.analysis.sinks import find_sinks
+from binprobe.pcode.checkers import CheckContext
+from binprobe.pcode.checkers.guard_capacity_mismatch import GuardCapacityMismatchChecker
 from binprobe.pcode.ir.cfg import Dominators
 from binprobe.pcode.ir.model import input_vn
 from binprobe.pcode.solving.solver import (
-    SolverGuardChecker,
     check_guard_overflow,
     compare_ops,
 )
@@ -52,7 +52,7 @@ def _check(
 
 
 def _make_multi_ctx(ops, blocks, calls_list):
-    """Full pipeline → SinkContext. For tests that need SolverGuardChecker.check()."""
+    """Full pipeline → CheckContext. For tests that need GuardCapacityMismatchChecker.check()."""
     f = mkfunc(ops=ops, blocks=blocks, calls=calls_list)
     sinks = find_sinks(f)
     assert sinks, "no sink found in fixture"
@@ -95,7 +95,7 @@ def _make_multi_ctx(ops, blocks, calls_list):
             continue
         branches.append((cbr_block, succ[0], succ[1], cv))
 
-    return SinkContext(
+    return CheckContext(
         func=f,
         sink=sink,
         capacity=capacity,
@@ -139,7 +139,7 @@ def _or_fixture(guard1, guard2, cap):
     )
 
 
-checker = SolverGuardChecker()
+checker = GuardCapacityMismatchChecker()
 
 
 # ---------------------------------------------------------------------------
