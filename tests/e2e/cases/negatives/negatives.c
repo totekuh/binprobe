@@ -85,9 +85,10 @@ E2E_CASE long neg_read_no_alloc(char *buf, unsigned int n, int fd)
  * be read as the capacity (the regression that started this work). */
 E2E_CASE long neg_kmalloc_flags(unsigned int n, const char *src)
 {
+    if (n > 0x4b)
+        return -1;
     char *p = kmalloc(n << 5, 0x20);
-    if (n <= 0x4b)
-        memset(p, 0, n << 5);
+    memset(p, 0, n << 5);
     return p[0];
 }
 
@@ -125,9 +126,10 @@ E2E_CASE long neg_kcalloc_exact(unsigned int n, const char *src)
  * recovered (both count and size must be constant) and nothing is flagged. */
 E2E_CASE long neg_kcalloc_var(unsigned int n, const char *src)
 {
+    if (n > 256)
+        return -1;
     char *p = kcalloc(n, 16, 0);
-    if (n <= 256)
-        memcpy(p, src, n);
+    memcpy(p, src, n);
     return p[0];
 }
 

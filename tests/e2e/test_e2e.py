@@ -119,12 +119,6 @@ EXPECT = {
 # test → arches where detection fails due to pcode shape differences.
 _ARCH_SKIP_MAP: dict[str, list[str]] = {
     "pos_lower_bound_guard_cap8": ["arm-linux-gnueabihf-gcc"],
-    # x86-64 pcode puts kcalloc/kmalloc in same block as the guard CBRANCH,
-    # so the alloc executes unconditionally. The int_overflow checker correctly
-    # reports the unguarded allocation size wrap. True positive for CWE-190,
-    # but the test is a copy-overflow negative.
-    "neg_kmalloc_flags": ["x86_64-linux-gnu-gcc", "gcc"],
-    "neg_kcalloc_var": ["x86_64-linux-gnu-gcc", "gcc"],
 }
 ARCH_SKIP = {(cc, fn) for fn, ccs in _ARCH_SKIP_MAP.items() for cc in ccs}
 
