@@ -207,7 +207,7 @@ def _classify_origins(func, vns, sink_seq=0, cmd_vn=None):
             if reg in _FRAME_REGS:
                 is_stack_buf = True
                 continue
-            if storage.get("kind") == "register":
+            if storage.get("kind") in ("register", "stack"):
                 highvar = vn_info.get("highvar", vn_id)
                 source = highvar
                 if source not in seen_sources:
