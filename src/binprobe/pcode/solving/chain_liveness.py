@@ -64,7 +64,7 @@ def _matches_buffer(func, dest_vn, buf_base, buf_vn):
     if dest_vn == buf_vn:
         return True
     base, offset = resolve_pointer(func, dest_vn)
-    if base == buf_base and isinstance(offset, int) and offset >= 0:
+    if base == buf_base and isinstance(offset, int):
         return True
     hv_dest = func.varnodes.get(dest_vn, {}).get("highvar")
     hv_buf = func.varnodes.get(buf_vn, {}).get("highvar")
