@@ -453,9 +453,11 @@ make help           # list available targets
   `func_dict`/`calls`, `FIELD`, `A0`) live in `tests/unit/_pcode_builders.py` — a
   non-collected helper (leading underscore) imported as a sibling module. Run with
   `uv run pytest tests/unit/ -v`.
-- **End-to-end** (`tests/e2e/`) — `make e2e` cross-compiles authored C cases to a
-  MIPS:LE:32 shared object in Docker, runs the real `ghidra-decomp --pcode --alloc-map` → `detect` →
-  Z3 pipeline, and asserts every `pos_*` is a confirmed overflow and every `neg_*` is not.
+- **End-to-end** (`tests/e2e/`) — `make e2e` cross-compiles authored C cases to 6
+  architectures (MIPS LE/BE 32, ARM LE 32, ARM64, x86-64, i686) in Docker,
+  runs the real `ghidra-decomp --pcode --alloc-map` → `detect` → Z3 pipeline,
+  and asserts every `pos_*` is a confirmed overflow and every `neg_*` is not.
+  104 tests × 6 arches = 624 runs, zero ARCH_SKIP entries.
   Cases are split into category subdirectories under `tests/e2e/cases/`:
   `allocs/alloc_variants.c`, `guards/guard_basic.c`, `guards/guard_compound.c`,
   `negatives/negatives.c`, `sinks/sink_io.c`, `sinks/sink_string.c`,
@@ -499,12 +501,14 @@ against the external `.ko` and confirm the known highs still surface.
 ## Conventions
 
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
-  crossing it. Current largest is `test_pcode_allocs.py` (~394), `test_pcode_alloc_map.py` (~383),
-  `test_pcode_detect.py` (~375), `test_pcode_capacity.py` (~372), `test_cache.py` (~364),
-  `test_solver_edges.py` (~357), `store_extent.py` (~356), `callers.py` (~338),
-  `capacity.py` (~335). The `cli.py` → `cli/` package split, the `pcode/` →
+  crossing it. Current largest is `int_overflow.py` (~399), `test_pcode_allocs.py` (~394),
+  `test_pcode_alloc_map.py` (~383), `test_pcode_detect.py` (~375),
+  `test_pcode_capacity.py` (~372), `test_cache.py` (~364),
+  `store_extent.py` (~356), `callers.py` (~338), `capacity.py` (~335).
+  The `cli.py` -> `cli/` package split, the `pcode/` ->
   `pcode/{ir,analysis,solving}/` subpackage splits, the `test_solver_multiplier.py`
-  split, and the `test_cache_gdt.py` split were driven by this rule.
+  split, the `test_cache_gdt.py` split, and the `test_int_overflow_parts.py`
+  split were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).
 - Add new sinks in `pcode/analysis/sinks.py:SINK_SPECS` (callee → arg index for simple
   sinks, or `{"count": N, "size": M}` dict for product sinks) and allocators in

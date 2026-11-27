@@ -53,8 +53,38 @@ def _call_write_size(callee, args):
     return input_const(args[idx])
 
 
-def _collect_intervening_writes(func, writer_seq, sink_seq, buf_base):
-    """Collect (offset, size) for writes to buf_base between writer and sink."""
+def _matches_buffer(func, dest_vn, buf_base, buf_vn):
+    """True when *dest_vn* writes to the same buffer as *buf_vn*.
+
+    Three matching strategies, in order:
+    1. Varnode identity (same SSA name).
+    2. resolve_pointer base match (same pointer base + plausible offset).
+    3. Highvar identity (same C-level local variable).
+    """
+    if dest_vn == buf_vn:
+        return True
+    base, offset = resolve_pointer(func, dest_vn)
+    if base == buf_base and isinstance(offset, int):
+        return True
+    hv_dest = func.varnodes.get(dest_vn, {}).get("highvar")
+    hv_buf = func.varnodes.get(buf_vn, {}).get("highvar")
+    if hv_dest and hv_buf and hv_dest == hv_buf and hv_dest != "UNNAMED":
+        return True
+    return False
+
+
+def _write_offset(func, dest_vn, buf_base, buf_off):
+    """Return buffer-relative offset for *dest_vn*, or None."""
+    if dest_vn is None:
+        return None
+    base, offset = resolve_pointer(func, dest_vn)
+    if base == buf_base and isinstance(offset, int) and offset >= 0:
+        return offset - buf_off
+    return 0
+
+
+def _collect_intervening_writes(func, writer_seq, sink_seq, buf_base, buf_vn, buf_off):
+    """Collect (offset, size) for writes to the buffer between writer and sink."""
     writes = []
     for seq in range(writer_seq + 1, sink_seq):
         if seq >= len(func.ops):
@@ -66,12 +96,12 @@ def _collect_intervening_writes(func, writer_seq, sink_seq, buf_base):
             inputs = o.get("inputs", [])
             if len(inputs) >= 3:
                 dest = input_vn(inputs[1])
-                if dest is not None:
-                    base, offset = resolve_pointer(func, dest)
-                    if base == buf_base and isinstance(offset, int) and offset >= 0:
+                if dest is not None and _matches_buffer(func, dest, buf_base, buf_vn):
+                    off = _write_offset(func, dest, buf_base, buf_off)
+                    if off is not None and off >= 0:
                         store_size = inputs[2].get("size") or 0
                         if store_size > 0:
-                            writes.append((offset, store_size))
+                            writes.append((off, store_size))
 
         elif opc in ("CALL", "CALLIND"):
             for call_info in func.calls:
@@ -86,14 +116,14 @@ def _collect_intervening_writes(func, writer_seq, sink_seq, buf_base):
                 dest = input_vn(args[0])
                 if dest is None:
                     break
-                base, offset = resolve_pointer(func, dest)
-                if base != buf_base:
+                if not _matches_buffer(func, dest, buf_base, buf_vn):
                     break
-                if not isinstance(offset, int) or offset < 0:
-                    break
+                off = _write_offset(func, dest, buf_base, buf_off)
+                if off is None or off < 0:
+                    off = 0
                 size = _call_write_size(callee, args)
                 if size is not None and size > 0:
-                    writes.append((offset, size))
+                    writes.append((off, size))
                 break
 
     return writes
@@ -108,11 +138,13 @@ def check_chain_liveness(func, writer_seq, sink_seq, buf_vn, taint_capacity):
     if taint_capacity <= 0:
         return True
 
-    buf_base, _ = resolve_pointer(func, buf_vn)
+    buf_base, buf_off = resolve_pointer(func, buf_vn)
     if buf_base is None:
-        return True
+        buf_base = ""
+    if not isinstance(buf_off, int):
+        buf_off = 0
 
-    writes = _collect_intervening_writes(func, writer_seq, sink_seq, buf_base)
+    writes = _collect_intervening_writes(func, writer_seq, sink_seq, buf_base, buf_vn, buf_off)
     if not writes:
         return True
 
@@ -143,9 +175,8 @@ def check_chain_liveness(func, writer_seq, sink_seq, buf_vn, taint_capacity):
 
     if result == sat:
         return True
-    if result != sat:
-        if str(result) == "unsat":
-            return False
+    if str(result) == "unsat":
+        return False
     return True
 
 

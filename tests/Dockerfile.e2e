@@ -6,10 +6,18 @@
 FROM debian:trixie-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc \
+        libc6-dev \
         gcc-mipsel-linux-gnu \
         libc6-dev-mipsel-cross \
+        gcc-mips-linux-gnu \
+        libc6-dev-mips-cross \
         gcc-arm-linux-gnueabihf \
         libc6-dev-armhf-cross \
+        gcc-aarch64-linux-gnu \
+        libc6-dev-arm64-cross \
+        gcc-i686-linux-gnu \
+        libc6-dev-i386-cross \
         openjdk-25-jdk-headless \
         python3 \
         python3-pip \
@@ -28,7 +36,7 @@ RUN pip3 install --no-cache-dir --break-system-packages \
 
 ENV GHIDRA_INSTALL_DIR=/opt/ghidra \
     BINPROBE_E2E=1 \
-    BINPROBE_E2E_ARCHS=mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc \
+    BINPROBE_E2E_ARCHS=mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc,x86_64-linux-gnu-gcc,mips-linux-gnu-gcc,aarch64-linux-gnu-gcc,i686-linux-gnu-gcc \
     PYTHONPATH=/app/src
 
 WORKDIR /app

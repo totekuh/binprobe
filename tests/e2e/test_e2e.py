@@ -36,7 +36,11 @@ BUILD_SH = HERE / "build.sh"
 CASES_DIR = HERE / "cases"
 
 # Discover available cross-compilers from the environment.
-_ARCHS_ENV = os.environ.get("BINPROBE_E2E_ARCHS", "mipsel-linux-gnu-gcc,x86_64-linux-gnu-gcc")
+_ARCHS_ENV = os.environ.get(
+    "BINPROBE_E2E_ARCHS",
+    "mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc,x86_64-linux-gnu-gcc,"
+    "mips-linux-gnu-gcc,aarch64-linux-gnu-gcc,i686-linux-gnu-gcc",
+)
 _ALL_CCS = [cc.strip() for cc in _ARCHS_ENV.split(",") if cc.strip()]
 _HAS_GHIDRA_DECOMP = shutil.which("ghidra-decomp") is not None
 _ENABLED = os.environ.get("BINPROBE_E2E") == "1" and _HAS_GHIDRA_DECOMP
@@ -113,18 +117,7 @@ EXPECT = {
 # Per-arch skip list for known arch-specific failures (e.g. Ghidra pcode
 # quirks on a specific target). Add entries as (cc, function_name).
 # test → arches where detection fails due to pcode shape differences.
-_ARCH_SKIP_MAP: dict[str, list[str]] = {
-    "pos_lower_bound_guard_cap8": ["arm-linux-gnueabihf-gcc"],
-    # x86-64 pcode puts kcalloc/kmalloc in same block as the guard CBRANCH,
-    # so the alloc executes unconditionally. The int_overflow checker correctly
-    # reports the unguarded allocation size wrap. True positive for CWE-190,
-    # but the test is a copy-overflow negative.
-    "neg_kmalloc_flags": ["x86_64-linux-gnu-gcc", "gcc"],
-    "neg_kcalloc_var": ["x86_64-linux-gnu-gcc", "gcc"],
-    # x86-64 pcode shape for sprintf→system chain differs; partial overwrite
-    # chain liveness check fails.
-    "pos_cmd_chain_partial": ["x86_64-linux-gnu-gcc", "gcc"],
-}
+_ARCH_SKIP_MAP: dict[str, list[str]] = {}
 ARCH_SKIP = {(cc, fn) for fn, ccs in _ARCH_SKIP_MAP.items() for cc in ccs}
 
 

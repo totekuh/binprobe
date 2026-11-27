@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 
 from ..analysis.dataflow import SliceTooLarge, backward_slice
+from ..analysis.pointers import resolve_pointer
 from ..ir.model import input_const, input_vn
 
 log = logging.getLogger(__name__)
@@ -30,7 +31,30 @@ CMD_SINKS = {
 
 _RUNTIME_OPS = {"LOAD", "CALL", "CALLIND"}
 _FRAME_REGS = {"sp", "SP", "fp", "FP", "RSP", "RBP", "ESP", "EBP", "r13"}
+_STACK_REGS = {"RSP", "RSP:8", "ESP", "ESP:4", "SP", "sp", "sp:4", "r29", "r29:4"}
 _FMT_CALLS = {"sprintf", "snprintf", "vsnprintf", "vsprintf"}
+
+
+def _same_buffer(func, vn_a, vn_b):
+    """True when two varnodes point to the same buffer.
+
+    Uses varnode identity first (fast, works on all arches). Falls back to
+    resolve_pointer for stack-local buffers where the same location is
+    referenced through different SSA varnodes (x86-64 PTRSUB pattern).
+    """
+    if vn_a == vn_b:
+        return True
+    if vn_a is None or vn_b is None:
+        return False
+    base_a, off_a = resolve_pointer(func, vn_a)
+    base_b, off_b = resolve_pointer(func, vn_b)
+    if base_a is None or base_a != base_b or off_a != off_b:
+        return False
+    storage_a = func.varnodes.get(vn_a, {}).get("storage") or {}
+    if storage_a.get("kind") == "stack":
+        return True
+    reg = (base_a or "").split("/")[-1]
+    return reg in _STACK_REGS
 
 
 def _find_buffer_writers(func, sink_seq, buf_vn):
@@ -55,7 +79,7 @@ def _find_buffer_writers(func, sink_seq, buf_vn):
         if not args:
             continue
         dest = input_vn(args[0])
-        if dest != buf_vn:
+        if not _same_buffer(func, dest, buf_vn):
             continue
         latest_writer_seq = call["seq"]
         if callee == "snprintf" and len(args) > 1:
@@ -133,7 +157,7 @@ def _find_fmt_calls(func, sink_seq, buf_vn):
         if not args:
             continue
         dest = input_vn(args[0])
-        if dest != buf_vn:
+        if not _same_buffer(func, dest, buf_vn):
             continue
         latest_writer_seq = call["seq"]
         if callee == "snprintf" and len(args) > 1:
@@ -183,7 +207,7 @@ def _classify_origins(func, vns, sink_seq=0, cmd_vn=None):
             if reg in _FRAME_REGS:
                 is_stack_buf = True
                 continue
-            if storage.get("kind") == "register":
+            if storage.get("kind") in ("register", "stack"):
                 highvar = vn_info.get("highvar", vn_id)
                 source = highvar
                 if source not in seen_sources:

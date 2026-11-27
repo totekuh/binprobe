@@ -99,14 +99,20 @@ _SP_REGISTERS = frozenset({"RSP", "ESP", "SP", "sp"})
 
 
 def _is_stack_dest(func, dest_vn):
-    """True only if the destination buffer is based on a stack slot."""
+    """True only if the destination buffer is based on a stack slot.
+
+    Excludes function parameters that happen to have ``storage.kind == "stack"``
+    on i686 (stack-passed args have positive stack offsets; locals have negative).
+    """
     base = _base_varnode(func, dest_vn)
     if base is None:
         return False
     storage = (func.varnodes.get(base, {}).get("storage")) or {}
     if storage.get("kind") == "stack":
+        so = storage.get("stack_offset")
+        if isinstance(so, int) and so > 0:
+            return False
         return True
-    # x86-64 / x86 / generic: RSP-relative computed pointers are stack buffers.
     if storage.get("register") in _SP_REGISTERS:
         return True
     return False
