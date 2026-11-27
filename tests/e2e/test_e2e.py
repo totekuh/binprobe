@@ -36,7 +36,11 @@ BUILD_SH = HERE / "build.sh"
 CASES_DIR = HERE / "cases"
 
 # Discover available cross-compilers from the environment.
-_ARCHS_ENV = os.environ.get("BINPROBE_E2E_ARCHS", "mipsel-linux-gnu-gcc,x86_64-linux-gnu-gcc")
+_ARCHS_ENV = os.environ.get(
+    "BINPROBE_E2E_ARCHS",
+    "mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc,x86_64-linux-gnu-gcc,"
+    "mips-linux-gnu-gcc,aarch64-linux-gnu-gcc,i686-linux-gnu-gcc",
+)
 _ALL_CCS = [cc.strip() for cc in _ARCHS_ENV.split(",") if cc.strip()]
 _HAS_GHIDRA_DECOMP = shutil.which("ghidra-decomp") is not None
 _ENABLED = os.environ.get("BINPROBE_E2E") == "1" and _HAS_GHIDRA_DECOMP
