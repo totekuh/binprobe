@@ -115,8 +115,7 @@ def check_chain_liveness(func, writer_seq, sink_seq, buf_vn, taint_capacity):
         buf_off = 0
 
     writes = _collect_intervening_writes(func, writer_seq, sink_seq, buf_base)
-    if buf_off != 0:
-        writes = [(o - buf_off, s) for o, s in writes if o >= buf_off]
+    writes = [(o - buf_off, s) for o, s in writes if o >= buf_off]
     if not writes:
         return True
 
