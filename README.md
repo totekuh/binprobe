@@ -16,7 +16,7 @@ binprobe scan firmware.ko
 ```
 
 ```
-[*] binprobe v0.3.0
+[*] binprobe v0.4.0
 [*] target: /path/to/firmware.ko
 [*] sha256: a1b2c3...
 [+] cache hit: 342 functions
@@ -65,10 +65,11 @@ binprobe scan TARGET         Full pipeline: decompile + detect + verify
   -o, --output DIR           Results output directory
   --json-output              JSON instead of human-readable report
   --sarif                    SARIF 2.1.0 output
-  --confidence [high|low]    Filter by capacity confidence
+  --confidence [high|medium|low]  Filter by capacity confidence
   --min-gap N                Filter by minimum gap (bytes)
   --function REGEX           Filter by function name
   --checker NAME             Run only named checkers (repeatable)
+  --gdt PATH                 Ghidra .gdt type archive for decompilation
   --jobs N                   Parallel workers (0 = per CPU, 1 = serial)
   -v, --verbose              Enable debug logging
   --force-decomp             Force re-decompilation

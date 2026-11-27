@@ -18,7 +18,7 @@ bitcode.
 
 | Capability | Best competitor alternative |
 |---|---|
-| 5-tier capacity linking (direct/out-param/field-matched/cross-func/caller-walk) | BinAbsInspector: alloc-site only. cwe_checker: gave up on wrappers (FIXME). Karonte: none |
+| 7-tier capacity linking (direct/out-param/field-matched/struct-field-gap/cross-func/caller-walk/stack) | BinAbsInspector: alloc-site only. cwe_checker: gave up on wrappers (FIXME). Karonte: none |
 | Z3 guard-vs-capacity arithmetic proof with concrete witness | Nobody proves the guard is wrong |
 | Signed-guard wrap detection (signed compare + unsigned copy) | Nobody models this |
 | Compound guard handling (AND/OR/NEGATE encoded in Z3) | Nobody reasons about compound guards |

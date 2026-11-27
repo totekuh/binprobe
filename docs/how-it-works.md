@@ -30,19 +30,27 @@ Nothing is target-specific: sinks and allocators are matched by generic libc/ker
 
 ## Detection strategies
 
-Three checker classes run in order; the first one that fires for a sink wins:
+Five checkers in two scopes. Sink-level checkers run per-sink (first match wins).
+Function-level checkers run once per function, before the sink loop.
 
-- **SolverGuardChecker** — a guard exists but admits more bytes than the buffer holds. Z3
-  proves the overflow.
+**Sink-level (per-sink, first wins):**
+
+- **GuardCapacityMismatchChecker** — a guard exists but admits more bytes than the buffer
+  holds. Z3 proves the overflow.
 - **UnguardedCopyChecker** — no dominating branch constrains the copy length at all. The
   overflow is trivially real.
 
-A separate function-level pass runs after the per-sink checkers:
+**Function-level (once per function):**
 
-- **Store-extent checker** — constant-length writes (STORE ops and constant-length copy
+- **StoreExtentChecker** — constant-length writes (STORE ops and constant-length copy
   CALLs) through a function parameter exceed the guarantee of a dominating guard on a
   sibling size parameter. Z3 `Optimize.minimize` proves the minimum guaranteed buffer is
   too small.
+- **UnguardedStoreChecker** — gcc-inlined memcpy (direct STORE ops, no CALL sink) where
+  the write extent exceeds the struct field capacity from struct_map or field gap.
+- **CmdInjectionChecker** — backward-slices the command argument of `system`/`popen`/
+  `execve` and reports non-constant origins (CWE-78). Z3 chain liveness validation
+  verifies tainted data survives from writer to sink.
 
 ## Capacity linking
 
