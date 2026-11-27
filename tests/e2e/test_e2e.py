@@ -119,15 +119,6 @@ EXPECT = {
 # test → arches where detection fails due to pcode shape differences.
 _ARCH_SKIP_MAP: dict[str, list[str]] = {
     "pos_lower_bound_guard_cap8": ["arm-linux-gnueabihf-gcc"],
-    # Chain liveness: memset kill not detected on MIPS/ARM/i686. Pre-existing
-    # bug — resolve_pointer returns different bases for the buffer across call
-    # sites on these arches. Needs resolve_pointer stack-frame normalization.
-    "neg_cmd_chain_killed": [
-        "mipsel-linux-gnu-gcc",
-        "arm-linux-gnueabihf-gcc",
-        "mips-linux-gnu-gcc",
-        "i686-linux-gnu-gcc",
-    ],
     # i686: 32-bit x86 pcode shape differences — stack capacity recovery
     # and cmd injection param resolution differ from 64-bit.
     "pos_system_param": ["i686-linux-gnu-gcc"],
