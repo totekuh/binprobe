@@ -125,9 +125,6 @@ _ARCH_SKIP_MAP: dict[str, list[str]] = {
     # but the test is a copy-overflow negative.
     "neg_kmalloc_flags": ["x86_64-linux-gnu-gcc", "gcc"],
     "neg_kcalloc_var": ["x86_64-linux-gnu-gcc", "gcc"],
-    # x86-64 pcode shape for sprintf→system chain differs; partial overwrite
-    # chain liveness check fails.
-    "pos_cmd_chain_partial": ["x86_64-linux-gnu-gcc", "gcc"],
 }
 ARCH_SKIP = {(cc, fn) for fn, ccs in _ARCH_SKIP_MAP.items() for cc in ccs}
 

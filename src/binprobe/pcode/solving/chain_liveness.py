@@ -108,11 +108,15 @@ def check_chain_liveness(func, writer_seq, sink_seq, buf_vn, taint_capacity):
     if taint_capacity <= 0:
         return True
 
-    buf_base, _ = resolve_pointer(func, buf_vn)
+    buf_base, buf_off = resolve_pointer(func, buf_vn)
     if buf_base is None:
         return True
+    if not isinstance(buf_off, int):
+        buf_off = 0
 
     writes = _collect_intervening_writes(func, writer_seq, sink_seq, buf_base)
+    if buf_off != 0:
+        writes = [(o - buf_off, s) for o, s in writes if o >= buf_off]
     if not writes:
         return True
 

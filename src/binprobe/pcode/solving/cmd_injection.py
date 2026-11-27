@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 
 from ..analysis.dataflow import SliceTooLarge, backward_slice
+from ..analysis.pointers import resolve_pointer
 from ..ir.model import input_const, input_vn
 
 log = logging.getLogger(__name__)
@@ -31,6 +32,17 @@ CMD_SINKS = {
 _RUNTIME_OPS = {"LOAD", "CALL", "CALLIND"}
 _FRAME_REGS = {"sp", "SP", "fp", "FP", "RSP", "RBP", "ESP", "EBP", "r13"}
 _FMT_CALLS = {"sprintf", "snprintf", "vsnprintf", "vsprintf"}
+
+
+def _same_buffer(func, vn_a, vn_b):
+    """True when two varnodes resolve to the same memory location."""
+    if vn_a == vn_b:
+        return True
+    if vn_a is None or vn_b is None:
+        return False
+    base_a, off_a = resolve_pointer(func, vn_a)
+    base_b, off_b = resolve_pointer(func, vn_b)
+    return base_a is not None and base_a == base_b and off_a == off_b
 
 
 def _find_buffer_writers(func, sink_seq, buf_vn):
@@ -55,7 +67,7 @@ def _find_buffer_writers(func, sink_seq, buf_vn):
         if not args:
             continue
         dest = input_vn(args[0])
-        if dest != buf_vn:
+        if not _same_buffer(func, dest, buf_vn):
             continue
         latest_writer_seq = call["seq"]
         if callee == "snprintf" and len(args) > 1:
@@ -133,7 +145,7 @@ def _find_fmt_calls(func, sink_seq, buf_vn):
         if not args:
             continue
         dest = input_vn(args[0])
-        if dest != buf_vn:
+        if not _same_buffer(func, dest, buf_vn):
             continue
         latest_writer_seq = call["seq"]
         if callee == "snprintf" and len(args) > 1:
