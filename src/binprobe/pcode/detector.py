@@ -74,6 +74,7 @@ def detect_in_func(func, sinks=None, global_field_caps=None, caller_ctx=None, st
         for c in ug_store_cands:
             c["path_verified"] = True
         out.extend(ug_store_cands)
+        out.extend(check_cmd_injection(func))
         return out
 
     # Computed once per function and reused across every sink.

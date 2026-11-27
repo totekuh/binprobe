@@ -49,6 +49,16 @@ def _print_report(results):
     typer.echo()
     for c in confirmed:
         z = c["z3"]
+        if c.get("guard_type") == "cmd_injection":
+            typer.echo(f"{c['function']} @ {Path(c['file']).name}")
+            typer.echo(f"    sink:       {c.get('sink', '?')}()")
+            typer.echo("    type:       command injection provenance (CWE-78)")
+            for o in c.get("cmd_origins", []):
+                via = f" via {o['via']}" if o.get("via") else ""
+                args = f" args=[{', '.join(o['args'])}]" if o.get("args") else ""
+                typer.echo(f"    origin:     {o['type']}: {o['source']}{via}{args}")
+            typer.echo("    level:      note (manual review)")
+            continue
         guarded = c.get("guard_type") != "none"
         typer.echo(f"{c['function']} @ {Path(c['file']).name}")
         typer.echo(f"    sink:       {c.get('sink', '?')}")
@@ -144,16 +154,27 @@ def run_scan(
             log.error("no functions analysed — aborting")
             raise typer.Exit(code=2)
 
-    if confidence or min_gap is not None or function:
-        candidates = _apply_filters(candidates, confidence, min_gap, function)
-        log.info("%d candidates after filter", len(candidates))
+    cmd_cands = [c for c in candidates if c.get("guard_type") == "cmd_injection"]
+    overflow_cands = [c for c in candidates if c.get("guard_type") != "cmd_injection"]
 
-    for c in candidates:
+    if confidence or min_gap is not None or function:
+        overflow_cands = _apply_filters(overflow_cands, confidence, min_gap, function)
+        log.info("%d overflow candidates after filter", len(overflow_cands))
+
+    for c in overflow_cands:
         if c["gap"] is not None:
             detail = f"guard={c['guard_hex']} gap={c['gap']} bytes"
         else:
             detail = "unguarded"
         log.info("  %s: capacity=%s %s", c["function"], c["alloc_hex"], detail)
+
+    if cmd_cands:
+        log.info("%d command injection findings:", len(cmd_cands))
+        for c in cmd_cands:
+            origins = ", ".join(o["source"] for o in c.get("cmd_origins", []))
+            log.info("  %s: %s() ← %s", c["function"], c["sink"], origins)
+
+    candidates = overflow_cands + cmd_cands
 
     # Step 3: Z3 verdict
     log.info("verifying with z3...")
