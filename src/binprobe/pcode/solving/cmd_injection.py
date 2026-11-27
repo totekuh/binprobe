@@ -31,17 +31,16 @@ CMD_SINKS = {
 
 _RUNTIME_OPS = {"LOAD", "CALL", "CALLIND"}
 _FRAME_REGS = {"sp", "SP", "fp", "FP", "RSP", "RBP", "ESP", "EBP", "r13"}
+_STACK_REGS = {"RSP", "RSP:8", "ESP", "ESP:4", "SP", "sp", "sp:4", "r29", "r29:4"}
 _FMT_CALLS = {"sprintf", "snprintf", "vsnprintf", "vsprintf"}
 
 
 def _same_buffer(func, vn_a, vn_b):
-    """True when two varnodes resolve to the same stack location.
+    """True when two varnodes point to the same buffer.
 
-    Falls back to resolve_pointer only when varnode identity fails AND the
-    target resolves to a stack-relative address (RSP/ESP/SP base). This
-    handles the x86-64 case where snprintf dest and system arg are different
-    varnodes pointing to the same stack slot via PTRSUB, without broadening
-    matching for heap/param pointers on other architectures.
+    Uses varnode identity first (fast, works on all arches). Falls back to
+    resolve_pointer for stack-local buffers where the same location is
+    referenced through different SSA varnodes (x86-64 PTRSUB pattern).
     """
     if vn_a == vn_b:
         return True
@@ -51,11 +50,11 @@ def _same_buffer(func, vn_a, vn_b):
     base_b, off_b = resolve_pointer(func, vn_b)
     if base_a is None or base_a != base_b or off_a != off_b:
         return False
-    storage = func.varnodes.get(vn_b, {}).get("storage") or {}
-    if storage.get("kind") == "stack":
+    storage_a = func.varnodes.get(vn_a, {}).get("storage") or {}
+    if storage_a.get("kind") == "stack":
         return True
-    name = (base_a or "").split("/")[-1] if base_a else ""
-    return name in ("RSP", "ESP", "SP", "sp", "RSP:8", "ESP:4")
+    reg = (base_a or "").split("/")[-1]
+    return reg in _STACK_REGS
 
 
 def _find_buffer_writers(func, sink_seq, buf_vn):

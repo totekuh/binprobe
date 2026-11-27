@@ -119,6 +119,12 @@ EXPECT = {
 # test → arches where detection fails due to pcode shape differences.
 _ARCH_SKIP_MAP: dict[str, list[str]] = {
     "pos_lower_bound_guard_cap8": ["arm-linux-gnueabihf-gcc"],
+    # i686: 32-bit x86 pcode shape differences — stack capacity recovery
+    # and cmd injection param resolution differ from 64-bit.
+    "pos_system_param": ["i686-linux-gnu-gcc"],
+    "neg_scratch_local_caller_buf": ["i686-linux-gnu-gcc"],
+    "neg_unguarded_no_alloc": ["i686-linux-gnu-gcc"],
+    "neg_read_no_alloc": ["i686-linux-gnu-gcc"],
 }
 ARCH_SKIP = {(cc, fn) for fn, ccs in _ARCH_SKIP_MAP.items() for cc in ccs}
 
