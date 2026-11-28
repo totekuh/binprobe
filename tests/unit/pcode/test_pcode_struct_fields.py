@@ -221,6 +221,42 @@ class TestStructFieldCapacity:
         assert cap == 64
         assert "200..264" in detail
 
+    def test_nested_struct_gap(self):
+        """Two accesses through same LOAD (nested struct) share base, gap computed."""
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="vaddr", ins=[vn("vbase"), const(0x10)]),
+                op(1, "LOAD", out="vinner", ins=[const(0), vn("vaddr")], addr="A000"),
+                op(2, "INT_ADD", out="vdest", ins=[vn("vinner"), const(0x20)]),
+                op(3, "INT_ADD", out="vother", ins=[vn("vinner"), const(0x40)]),
+                op(4, "CALL", addr="1000"),
+            ],
+            calls=_calls([(4, "memcpy", [vn("vdest"), vn("vsrc"), vn("vn")])]),
+            varnodes=[PARAM1],
+        )
+        cap, detail = struct_field_capacity(f, "vdest")
+        assert cap == 32
+        assert "32..64" in detail
+
+    def test_nested_struct_different_loads_same_key(self):
+        """Two LOADs of same field at different addrs share structural key."""
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="va1", ins=[vn("vbase"), const(0x10)]),
+                op(1, "LOAD", out="vi1", ins=[const(0), vn("va1")], addr="A000"),
+                op(2, "INT_ADD", out="vdest", ins=[vn("vi1"), const(0x20)]),
+                op(3, "INT_ADD", out="va2", ins=[vn("vbase"), const(0x10)]),
+                op(4, "LOAD", out="vi2", ins=[const(0), vn("va2")], addr="B000"),
+                op(5, "INT_ADD", out="vother", ins=[vn("vi2"), const(0x40)]),
+                op(6, "CALL", addr="1000"),
+            ],
+            calls=_calls([(6, "memcpy", [vn("vdest"), vn("vsrc"), vn("vn")])]),
+            varnodes=[PARAM1],
+        )
+        cap, detail = struct_field_capacity(f, "vdest")
+        assert cap == 32
+        assert "32..64" in detail
+
     def test_zero_offset_rejected(self):
         """INT_ADD(base, 0) gives offset 0 — struct base, not a field."""
         f = mkfunc(

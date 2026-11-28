@@ -8,9 +8,13 @@ plain def-use cannot connect them — field identity can.
 
 ``base_key`` is a stable string for the base object: a varnode with no in-function
 definition resolves to ``"<highvar>/<storage-description>"`` (e.g. a parameter or
-global), while a value produced by a ``LOAD``/``CALL`` resolves to an opaque
-``"LOAD@<addr>"`` / ``"CALL@<addr>"`` marker. ``offset`` sums the constant
-displacements folded along the way.
+global), while a value produced by a ``CALL`` resolves to an opaque
+``"CALL@<addr>"`` marker. A ``LOAD`` is followed through one level by default:
+the address being loaded from is resolved, and the result is encoded as
+``"<pre_base>[<pre_offset_hex>]"`` (e.g. ``"param_1/a0:4[0x10]"`` for a field
+at offset 0x10 of param_1 accessed through a pointer dereference).  A second
+``LOAD`` in the chain falls back to the opaque ``"LOAD@<addr>"`` form.
+``offset`` sums the constant displacements folded along the way.
 """
 
 from ..ir.model import input_const, input_vn
@@ -45,7 +49,7 @@ def _displacement(opcode, consts, const_idx):
     return disp
 
 
-def resolve_pointer(func, vn, _depth=0):
+def resolve_pointer(func, vn, _depth=0, _loads_left=1):
     """Resolve ``vn`` to ``(base_key, offset)``. Pure structural, no execution order."""
     if vn is None or _depth > 64:
         return (None, 0)
@@ -61,7 +65,7 @@ def resolve_pointer(func, vn, _depth=0):
     if opcode in _TRANSPARENT and inputs:
         first = input_vn(inputs[0])
         if first is not None:
-            return resolve_pointer(func, first, _depth + 1)
+            return resolve_pointer(func, first, _depth + 1, _loads_left)
 
     if opcode in _ADD or opcode in _SUB:
         # NOTE: constant displacements are folded as-is (unsigned). A negative
@@ -75,18 +79,24 @@ def resolve_pointer(func, vn, _depth=0):
         consts = [input_const(i) for i in inputs]
         # one varnode base + one constant displacement
         if len(inputs) >= 2 and vns[0] is not None and consts[1] is not None:
-            base, off = resolve_pointer(func, vns[0], _depth + 1)
+            base, off = resolve_pointer(func, vns[0], _depth + 1, _loads_left)
             disp = _displacement(opcode, consts, 1)
             return (base, off + disp)
         if len(inputs) >= 2 and vns[1] is not None and consts[0] is not None:
-            base, off = resolve_pointer(func, vns[1], _depth + 1)
+            base, off = resolve_pointer(func, vns[1], _depth + 1, _loads_left)
             disp = _displacement(opcode, consts, 0)
             return (base, off + disp)
         # base + variable index: follow the base operand, offset is non-constant
         if vns[0] is not None:
-            return resolve_pointer(func, vns[0], _depth + 1)
+            return resolve_pointer(func, vns[0], _depth + 1, _loads_left)
 
     if opcode == "LOAD":
+        if _loads_left > 0 and len(inputs) >= 2:
+            addr_vn = input_vn(inputs[1])
+            if addr_vn is not None:
+                pre_base, pre_off = resolve_pointer(func, addr_vn, _depth + 1, _loads_left - 1)
+                if pre_base is not None and not pre_base.startswith("None/"):
+                    return (f"{pre_base}[{pre_off:#x}]", 0)
         return (f"LOAD@{op.get('addr')}", 0)
     if opcode in ("CALL", "CALLIND"):
         return (f"CALL@{op.get('addr')}", 0)

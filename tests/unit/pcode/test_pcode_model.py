@@ -227,6 +227,72 @@ class TestPointers:
         )
         assert resolve_pointer(f, "vf") == ("CALL@6000", 0)
 
+    def test_load_followthrough_nested_struct(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="vaddr", ins=[vn("a0"), const(0x10)]),
+                op(1, "LOAD", out="vinner", ins=[const(0), vn("vaddr")], addr="5000"),
+                op(2, "INT_ADD", out="vbuf", ins=[vn("vinner"), const(0x20)]),
+            ],
+            varnodes=[A0],
+        )
+        base, off = resolve_pointer(f, "vbuf")
+        assert base == "param_1/a0:4[0x10]"
+        assert off == 0x20
+
+    def test_load_followthrough_no_post_offset(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="vaddr", ins=[vn("a0"), const(0x10)]),
+                op(1, "LOAD", out="vf", ins=[const(0), vn("vaddr")], addr="5000"),
+            ],
+            varnodes=[A0],
+        )
+        base, off = resolve_pointer(f, "vf")
+        assert base == "param_1/a0:4[0x10]"
+        assert off == 0
+
+    def test_double_load_stops_at_second(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="v0", ins=[vn("a0"), const(0x8)]),
+                op(1, "LOAD", out="v1", ins=[const(0), vn("v0")], addr="4000"),
+                op(2, "INT_ADD", out="v2", ins=[vn("v1"), const(0x10)]),
+                op(3, "LOAD", out="v3", ins=[const(0), vn("v2")], addr="5000"),
+                op(4, "INT_ADD", out="v4", ins=[vn("v3"), const(0x20)]),
+            ],
+            varnodes=[A0],
+        )
+        base, off = resolve_pointer(f, "v4")
+        assert base == "LOAD@4000[0x10]"
+        assert off == 0x20
+
+    def test_load_followthrough_call_return(self):
+        f = mkfunc(
+            ops=[
+                op(0, "CALL", out="vret", addr="6000"),
+                op(1, "INT_ADD", out="vaddr", ins=[vn("vret"), const(0x10)]),
+                op(2, "LOAD", out="vf", ins=[const(0), vn("vaddr")], addr="7000"),
+                op(3, "INT_ADD", out="vbuf", ins=[vn("vf"), const(0x30)]),
+            ],
+            varnodes=[A0],
+        )
+        base, off = resolve_pointer(f, "vbuf")
+        assert base == "CALL@6000[0x10]"
+        assert off == 0x30
+
+    def test_load_followthrough_zero_pre_offset(self):
+        f = mkfunc(
+            ops=[
+                op(0, "LOAD", out="vinner", ins=[const(0), vn("a0")], addr="5000"),
+                op(1, "INT_ADD", out="vbuf", ins=[vn("vinner"), const(0x20)]),
+            ],
+            varnodes=[A0],
+        )
+        base, off = resolve_pointer(f, "vbuf")
+        assert base == "param_1/a0:4[0x0]"
+        assert off == 0x20
+
 
 class TestBackwardSlicePhi:
     def test_multiequal_follows_all_inputs(self):

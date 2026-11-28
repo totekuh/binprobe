@@ -370,13 +370,16 @@ enhancement on top of criteria-based walk: same infra, better Z3 reasoning layer
 
 - Effort: ~2-3 days (criteria walk + symbolic return)
 
-### 6.3 Multi-level pointer resolution
-- Extend `resolve_pointer` to follow through one additional LOAD for nested structs
-  (`s->inner->buf`)
-- Inspired by cwe_checker's recursive `AbstractMemoryLocation` which models chained
-  dereferences (`reg -> offset -> ptr -> offset -> value`)
-- Most kernel driver patterns are single-level, but multi-level does appear
-- Effort: ~1 day
+### 6.3 Multi-level pointer resolution — DONE
+- `resolve_pointer` follows through one LOAD: resolves the LOAD's address input
+  and produces a structural key with `[offset]` suffix (e.g. `"param_1/a0:4[0x10]"`)
+- Two LOADs of the same struct field at different instruction addresses now produce
+  the same base_key, enabling correct grouping in `struct_field_capacity` and
+  `unguarded_stores` capacity recovery
+- Internal `_loads_left=1` parameter, default on. Callers that filter by param names
+  or stack storage are unaffected. Second LOAD in chain falls back to opaque `LOAD@`.
+- 5 unit tests for resolve_pointer + 2 for struct_field_capacity nested gap
+- **Files:** `pointers.py` (core), `test_pcode_model.py`, `test_pcode_struct_fields.py`
 
 ### 6.4 CWE-789 checker (excessive allocation) — ABANDONED
 - Prototyped and reverted (session 13). "Variable size, no bound" fires on most

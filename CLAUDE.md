@@ -120,7 +120,10 @@ orchestrator:
   length at arg 1; `SINK_DEST["realpath"] = 1`. `READ_OOB_SINKS` set marks sinks where
   overflow is a read (comparison + I/O send), used by SARIF for CWE-125 routing.
 - `pointers.py` — `resolve_pointer(vn)` → `(base_key, offset)` folding add/sub offsets;
-  `dest_fields(dest_vn)` → the set of struct fields a destination buffer may be loaded from.
+  follows through one LOAD to produce structural keys like `"param_1/a0:4[0x10]"` for
+  nested struct access (`s->inner->buf`), enabling correct grouping across instruction
+  addresses. `dest_fields(dest_vn)` → the set of struct fields a destination buffer may
+  be loaded from.
 - `allocs.py` — allocator discovery + constant sizing only (`"alloc" in name` +
   `KNOWN_ALLOCATORS`, `ALLOC_SPECS`); `find_allocations` records `unknown`/`var_arg_vns`.
   `SKIP_ALLOCATORS` excludes page-order allocators. `xmalloc` tracked (`{"size": 0}`).
