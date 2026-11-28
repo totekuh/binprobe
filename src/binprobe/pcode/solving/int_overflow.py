@@ -373,7 +373,7 @@ def _build_candidate(func, info, proof):
     }
 
 
-def check_int_overflow(func):
+def check_int_overflow(func) -> list[dict]:
     """Detect integer overflow in allocation sizes.
 
     Returns a list of candidate dicts, or an empty list.

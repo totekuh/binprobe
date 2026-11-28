@@ -297,7 +297,7 @@ def _build_candidate(func, guard, extent, guard_min, gap, write_list):
     }
 
 
-def check_store_extent(func):
+def check_store_extent(func) -> list[dict]:
     """Detect store-extent overflows in ``func``.
 
     Returns a list of candidate dicts, or an empty list.

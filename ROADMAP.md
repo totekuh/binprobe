@@ -344,14 +344,31 @@ Each is 1+ day effort. Ordered by value/effort ratio.
   - CVE-2015-5297 (pixman) **xfail** — pointer arithmetic wrap in
     `general_composite_rect`, not CWE-190. 32-bit only; x86-64 binary not vulnerable.
 
-### 6.2 Limited interprocedural backward slice
-- Follow CALL return values one level deep when callee is small leaf with constant return
-- Catches guard constants from helper functions (`bound = get_max_size()`)
-- Currently we stop at CALL; Ghidra often inlines simple returns but not always
-  (non-inlined helpers, wrapper functions computing bounds from config)
+### 6.2 Interprocedural backward slice
+- Currently backward_slice stops at CALL ops. Guard constants from helper functions
+  (`bound = get_max_size()`) are lost when Ghidra doesn't inline them.
 - cwe_checker: full interprocedural fixpoint. BinAbsInspector: k-CFA context sensitivity.
   Karonte: depth-limited call following. All heavier than what we need.
-- Effort: ~2 days
+
+**Approach: criteria-based callee walk (not depth-limited).** Follow any CALL return
+where callee is: (a) available in pcode cache (already decompiled), (b) small (under
+~50-100 ops), (c) has deterministic return (single RETURN or all paths return same
+constant), (d) not in visited set (cycle-safe). Chains naturally through
+`get_max() → config_read() → CONST` without arbitrary depth cap. Stops organically at
+complex functions, indirect calls, and anything not decompiled. Same bounded-walk
+pattern as `caller_param_capacity` in `callers.py`. Needs function index or lazy loader
+across decomp cache (currently `_detect_file` loads one function at a time).
+
+**Enhancement: symbolic callee return via Z3.** Instead of recovering exact constants,
+encode callee's return value as a constrained `BitVec` from its branches/returns, then
+compose with caller's guard proof in same Z3 session. Handles non-constant returns
+(e.g. `if (type==1) return 64; if (type==2) return 128; return 256;`) — Z3 reasons
+over all possible returns via `Optimize.maximize` with symbolic bound. Strictly more
+correct than constant recovery. Worth it when real targets have branching bound helpers;
+equivalent to plain constant recovery when callees just `return CONST`. Prototype as
+enhancement on top of criteria-based walk: same infra, better Z3 reasoning layer.
+
+- Effort: ~2-3 days (criteria walk + symbolic return)
 
 ### 6.3 Multi-level pointer resolution
 - Extend `resolve_pointer` to follow through one additional LOAD for nested structs
@@ -820,19 +837,21 @@ Carried forward from sessions 2–3. Priority order.
 - Bonus findings confirmed: `handle_client_request` wrong-bound gap 128 bytes,
   `config_parse_interface` unguarded, `send_reconf` unguarded.
 
-### O-2 Cross-func field offset 0
-- Tier 2c (alloc_map) skips offset 0 entirely (`capacity.py:226`). Offset 0 is the
-  first field of every struct — matching by offset alone gives false positives.
-- Fix: use `base_type` from `FieldCap` to disambiguate. Only match when the alloc_map
-  entry's base_type agrees with the dest's struct type. ghidra-decomp already exports
-  base_type in alloc_map.json.
-- Low priority — offset 0 is rare as a copy destination.
+### O-2 Cross-func field offset 0 — DONE
+- Tier 2c (alloc_map) no longer blanket-skips offset 0. When the dest varnode carries
+  a struct type annotation (from ghidra-decomp schema v8+) that matches an alloc_map
+  entry's `base_type`, the entry is used. No type info = still skipped (backward compat).
+- `_base_type_from_key` in `capacity.py` extracts the struct name from the varnode's
+  `type` field via the base_key's storage description.
+- Requires ghidra-decomp >=1.5.4 (DWARF param type propagation) for DWARF binaries;
+  schema v9 (ghidra-decomp >=1.5.6) adds caller-site arg_types (not consumed yet).
+- 6 unit tests in `test_pcode_capacity_offset0.py`.
+- **Files:** `capacity.py`, `model.py` (schema v9 acceptance)
 
-### O-3 ARM lower_bound_guard pcode shape
-- `pos_lower_bound_guard_cap8` ARCH_SKIP on ARM. ARM compiler reshapes the lower-bound
-  branch differently than MIPS — pcode shape doesn't trigger detection.
-- Debug: compare MIPS vs ARM pcode for the same C source, find the shape difference.
-- Likely a Ghidra ARM decompiler quirk, not an engine bug.
+### O-3 ARM lower_bound_guard pcode shape — STALE?
+- Was `pos_lower_bound_guard_cap8` ARCH_SKIP on ARM. No longer in `_ARCH_SKIP_MAP`
+  as of session 13. May have been fixed by cross-arch work or test removed.
+- Needs verification: check if the test function still exists and passes on ARM.
 
 ### O-4 Solver optimization: remove GUARD_MIN — DONE
 - Removed `GUARD_MIN` floor (was 16) from `plausible_guard`. Now `0 < g ≤ GUARD_MAX`.

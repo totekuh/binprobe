@@ -77,7 +77,7 @@ class Func:
         return cls.from_dict(d, path=str(path))
 
     SCHEMA_VERSION = 7
-    _SUPPORTED_SCHEMAS = {7, 8}
+    _SUPPORTED_SCHEMAS = {7, 8, 9}
 
     @classmethod
     def from_dict(cls, d, path=""):

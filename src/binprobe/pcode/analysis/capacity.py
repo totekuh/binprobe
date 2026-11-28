@@ -31,6 +31,25 @@ from .struct_fields import struct_field_capacity
 log = logging.getLogger(__name__)
 
 
+def _base_type_from_key(func, base_key):
+    """Struct type name from a base_key's varnode type annotation.
+
+    base_key format is ``"highvar/storage_desc"`` (e.g. ``"param_1/a0:4"``).
+    The varnode id is the part before ``:`` in the storage description.
+    """
+    if not base_key or "/" not in base_key:
+        return None
+    storage_desc = base_key.split("/", 1)[1]
+    vn_id = storage_desc.split(":")[0] if ":" in storage_desc else storage_desc
+    vn_info = func.varnodes.get(vn_id)
+    if vn_info is None:
+        return None
+    vn_type = vn_info.get("type", "")
+    if not vn_type or vn_type == "undefined" or "*" not in vn_type:
+        return None
+    return vn_type.replace("*", "").strip()
+
+
 def _alloc_return_vn(func, alloc_seq):
     """Varnode holding the allocation's returned pointer, or None."""
     return op_output_vn(func.op(alloc_seq))
@@ -299,11 +318,20 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
     if global_field_caps and sink.dest_vn is not None:
         dest_flds = dest_fields(func, sink.dest_vn)
         for _base_key, offset in dest_flds:
-            # Offset 0 is the base of every struct — too common to trust
-            # without further disambiguation (e.g. base_type). Skip it.
             if offset == 0:
-                continue
-            pick = pick_field_cap(global_field_caps.get(offset, []))
+                # Offset 0 is the first field of every struct.  Trust it
+                # only when the dest pointer carries a type annotation that
+                # matches an alloc_map entry's base_type.
+                candidates = global_field_caps.get(0, [])
+                dest_type = _base_type_from_key(func, _base_key)
+                if dest_type is None:
+                    continue
+                typed = [c for c in candidates if c.base_type == dest_type]
+                if not typed:
+                    continue
+                pick = pick_field_cap(typed)
+            else:
+                pick = pick_field_cap(global_field_caps.get(offset, []))
             if pick is not None:
                 detail = f"{pick.detail} [cross-func @field+{offset}]"
                 return pick.size, "heap", Confidence.low, detail

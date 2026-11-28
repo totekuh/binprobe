@@ -13,11 +13,12 @@ class UnguardedCopyChecker(Checker):
     scope = "sink"
 
     def check(self, ctx: CheckContext) -> list[dict]:
+        dom, sliced, _, len_vns, _ = ctx.require_sink_fields()
         has_touching = False
         for cbr_block, _, _, cond_vn in ctx.branches:
-            if not ctx.dom.dominates(cbr_block, ctx.sink_block):
+            if not dom.dominates(cbr_block, ctx.sink_block):
                 continue
-            if ctx.sliced(cond_vn) & ctx.len_vns:
+            if sliced(cond_vn) & len_vns:
                 has_touching = True
                 break
         if not has_touching:

@@ -197,7 +197,7 @@ def _addr_int(hexstr):
         return 0
 
 
-def check_unguarded_stores(func, struct_map=None, global_field_caps=None):
+def check_unguarded_stores(func, struct_map=None, global_field_caps=None) -> list[dict]:
     """Detect unguarded inlined copies (STORE-based, no CALL sink).
 
     Returns a list of candidate dicts, or empty list.

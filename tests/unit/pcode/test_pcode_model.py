@@ -45,6 +45,10 @@ class TestModel:
         f = Func.from_dict({"schema_version": 7, "ops": []})
         assert f.ops == []
 
+    def test_schema_v9_accepted(self):
+        f = Func.from_dict({"schema_version": 9, "ops": []})
+        assert f.schema_version == 9
+
 
 class TestDataflow:
     def test_backward_slice_follows_defuse_and_collects_consts(self):

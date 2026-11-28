@@ -320,7 +320,7 @@ def _build_candidate(func, call, callee, cmd_arg_idx, origins):
     }
 
 
-def check_cmd_injection(func):
+def check_cmd_injection(func) -> list[dict]:
     """Detect command sinks with non-constant arguments.
 
     Returns a list of candidate dicts for command sinks where the command

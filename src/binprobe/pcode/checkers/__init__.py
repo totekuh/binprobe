@@ -48,6 +48,20 @@ class CheckContext:
     length_multiplier: int = 1
     solver_found_upper_bound: bool = False
 
+    def require_sink_fields(
+        self,
+    ) -> tuple[Dominators, Callable, int, set, int]:
+        """Validate and return narrowed sink-level fields, or raise."""
+        if (
+            self.dom is None
+            or self.sliced is None
+            or self.capacity is None
+            or self.len_vns is None
+            or self.width_bytes is None
+        ):
+            raise ValueError(f"{self.func.name}: sink checker missing required context")
+        return self.dom, self.sliced, self.capacity, self.len_vns, self.width_bytes
+
 
 class Checker:
     """Base class for detection strategies."""

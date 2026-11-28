@@ -92,7 +92,10 @@ orchestrator:
 
 - `model.py` — load one `*.pcode.json` and index it: `ops[seq]` (seq == index), `defmap`
   (output vn → defining seq), `block_of_seq`, `varnodes`, `rodata` (addr → value).
-  `from_dict` validates loudly: `schema_version == 7`, `ops` key present, `ops[i].seq == i`.
+  `from_dict` validates loudly: `schema_version` in `{7, 8, 9}`, `ops` key present,
+  `ops[i].seq == i`. Schema 8 adds pointer markers to varnode type annotations. Schema 9
+  (ghidra-decomp ≥1.5.6) adds `arg_types` and `return_type` to CALL records; not yet
+  consumed by the detector but accepted by the loader.
 - `cfg.py` — iterative dominator sets from `succ`/`pred` (dominance is NOT in the JSON),
   iterated in reverse-postorder; `Dominators.dominates(a, b)`. `_entry_block` roots at the
   block whose start == `func.entry`.
@@ -225,7 +228,9 @@ orchestrator:
 - `__init__.py` — `CheckContext` dataclass (single flat context with optional sink-level
   fields), `Checker` base class with `name`/`scope`/`check()`, registry functions
   (`sink_checkers`, `function_checkers`, `all_checkers`, `checker_names`). Lazy init avoids
-  circular imports.
+  circular imports. `require_sink_fields()` validates and returns narrowed sink-level fields
+  (`dom`, `sliced`, `capacity`, `len_vns`, `width_bytes`) or raises `ValueError`; sink
+  checkers destructure the tuple for mypy-safe typed locals.
 - `guard_capacity_mismatch.py` — `GuardCapacityMismatchChecker` (name="guard-mismatch",
   scope="sink"). Z3 guard proof. Moved from solver.py.
 - `unguarded.py` — `UnguardedCopyChecker` (name="unguarded", scope="sink"). Missing
@@ -272,7 +277,7 @@ the sink loop). `--checker` CLI flag filters by checker name.
 
 ## Key design notes / gotchas
 
-- **pcode schema v7 shapes.** Addresses are bare hex (no `0x`). `ops[i]["seq"] == i`
+- **pcode schema v7–v9 shapes.** Addresses are bare hex (no `0x`). `ops[i]["seq"] == i`
   (index directly). An op input is a varnode ref `{"vn","size","space"}` or an inlined
   `{"const","size"}`. A CALL op's `inputs[0]` is the call target; `calls[].args` has it
   stripped. `block.ops` is NOT seq-sorted. `storage.kind` ∈ {register, unassigned, compound,
@@ -338,7 +343,10 @@ the sink loop). `--checker` CLI flag filters by checker name.
   2c. *cross-func field* — `alloc_map.json` from ghidra-decomp `--alloc-map` indexes
      allocations by struct-field offset globally. When the dest traces to a field but no
      in-function allocation matches, the alloc map provides the size (including variable-size
-     entries resolved via `resolve_variable_cap` const-folding).
+     entries resolved via `resolve_variable_cap` const-folding). Offset 0 entries are only
+     trusted when the dest pointer's varnode type annotation matches an alloc_map entry's
+     `base_type` (via `_base_type_from_key`); without type info, offset 0 is still skipped
+     to avoid false positives from the first field of unrelated structs.
   2d. *caller-param walk* — `caller_param_capacity` traces the dest through function
      parameters up the callgraph (3 frames max, cycle-safe). For each caller, checks stack
      locals, alloc-map fields, and recurses. `_resolve_deref_local` handles double-pointer
@@ -398,8 +406,8 @@ an angr stage that proved only reachability. On the installed semgrep (1.176.0) 
 comparator paired every alloc constant with every guard constant with no data-flow link.
 All of it (`scanner.py`, `comparator.py`, `verifier.py`'s old form, `symbolic.py`,
 `address_resolver.py`, `rules/`, semgrep + angr deps) was deleted and replaced by the
-pcode engine above. Enabler: `ghidra-decomp` v1.3.0 `--pcode --alloc-map` (spec at
-`~/tools/ghidra-decomp/HANDOFF_pcode_export.md`), schema_version 7.
+pcode engine above. Enabler: `ghidra-decomp` v1.3.0+ `--pcode --alloc-map` (spec at
+`~/tools/ghidra-decomp/HANDOFF_pcode_export.md`), schema_version 7 (now accepts 7–9).
 
 ## Commands
 
@@ -428,6 +436,8 @@ make help           # list available targets
   resolve_pointer edge paths + backward_slice phi + shared_varnodes),
   `pcode/test_pcode_allocs.py` (alloc sizing + sink specs),
   `pcode/test_pcode_capacity.py` (capacity linking + _stack_capacity array/edge paths),
+  `pcode/test_pcode_capacity_offset0.py` (offset-0 type disambiguation in cross-func capacity),
+  `pcode/test_checker_context.py` (CheckContext.require_sink_fields validation + checker guards),
   `pcode/test_pcode_stack_local.py` (RSP/ESP stack local capacity + _is_stack_dest),
   `pcode/test_pcode_struct_fields.py` (struct field gap capacity),
   `pcode/test_pcode_alloc_map.py` (alloc map loading/cross-func/caller walk),
@@ -506,7 +516,7 @@ against the external `.ko` and confirm the known highs still surface.
   crossing it. Current largest is `int_overflow.py` (~399), `test_pcode_allocs.py` (~394),
   `test_pcode_alloc_map.py` (~383), `test_pcode_detect.py` (~375),
   `test_pcode_capacity.py` (~372), `test_cache.py` (~364),
-  `store_extent.py` (~356), `callers.py` (~338), `capacity.py` (~335).
+  `store_extent.py` (~356), `capacity.py` (~365), `callers.py` (~338).
   The `cli.py` -> `cli/` package split, the `pcode/` ->
   `pcode/{ir,analysis,solving}/` subpackage splits, the `test_solver_multiplier.py`
   split, the `test_cache_gdt.py` split, and the `test_int_overflow_parts.py`

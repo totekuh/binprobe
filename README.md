@@ -4,10 +4,9 @@
 
 **Static vulnerability scanner for compiled binaries.**
 
-Feed it firmware, kernel modules, or any ELF and get back exploitable write sinks you can later follow up on - buffer overflows where the bounds check uses the wrong constant or is missing entirely. 
+Feed it firmware, kernel modules, or any ELF and get back proven vulnerabilities: buffer overflows (wrong bounds, missing bounds, inlined copies), command injection through unchecked system/popen arguments, integer overflows that produce undersized allocations, and read-past-buffer in comparison and I/O sinks.
 
-The target gets decompiled, high-pcode is extracted, and write sinks are located via data-flow analysis. Each sink's destination buffer capacity is recovered and compared against the bounds check (if any). 
-A Z3 solver then verifies whether a concrete input exists that passes the guard yet overflows the buffer.
+The target gets decompiled, high-pcode is extracted, and six detection strategies run sink-anchored data-flow analysis. Each finding is backed by a Z3 bitvector proof or a provenance trace — no heuristics, no pattern matching.
 
 ## Quick demo
 
@@ -39,11 +38,32 @@ binprobe scan firmware.ko
 - **SARIF output** — findings drop into code-scanning dashboards and IDEs
 - **Caching** — decompilation results are cached by SHA-256; re-runs are instant
 
+## How Z3 fits in
+
+Most binary analysis tools flag "this looks suspicious" and leave you to figure out if it's real. binprobe uses [Z3](https://github.com/Z3Prover/z3), a formal verification solver, to mathematically prove each finding before reporting it.
+
+The idea: every variable in the binary (copy lengths, guard comparisons, allocation sizes) maps to a fixed-width integer — the same bitvectors the CPU actually computes on. Z3 reasons about these bitvectors the way the hardware would, including overflow and sign behavior. When binprobe finds a bounds check, it asks Z3: "does a concrete input value exist that passes this guard AND exceeds the buffer capacity?" If Z3 says SAT (satisfiable), the overflow is proven and Z3 hands back the exact witness value. If UNSAT, the guard is tight and the finding is dropped.
+
+This matters for three reasons:
+
+1. **Signed vs unsigned confusion** — a guard using signed comparison (`<` on a signed int) looks correct but allows negative values that wrap to huge unsigned lengths on the actual `memcpy`. Z3 models both interpretations on the same bitvector and catches the wrap. This is how CVE-2020-8597 (pppd) was found: a signed guard with bound 0x10 on a 256-byte buffer.
+
+2. **Compound guards** — real code has nested `if` chains with AND/OR/NOT conditions. Instead of building a truth table, binprobe encodes the full condition tree as a Z3 expression and lets the solver determine whether the length-constraining branch actually fires.
+3. **False positive elimination** — after detection, all dominating branch conditions between function entry and the sink are encoded as simultaneous Z3 constraints. If the combined path is UNSAT (no feasible execution reaches the sink with an overflowing length), the finding is dropped. This catches cases where individual guards look insufficient but collectively prevent overflow.
+
+Z3 is also used for:
+- **Integer overflow proof** — proving that `height * stride` or `count + offset` in an allocator's size argument can wrap the bitvector width, producing an undersized buffer (CWE-190)
+- **Chain liveness** — verifying that tainted data written by `sprintf` survives to a `system()` call (not killed by an intervening `memset` or overwrite) for command injection findings
+- **Store-extent verification** — proving that the minimum buffer size guaranteed by a guard is smaller than the total bytes written through constant-length stores
+
+The solver runs in QF_BV (quantifier-free bitvector logic) using `BitVec`, `ULE`/`ULT`, and `Optimize` — the fragment that maps directly to machine arithmetic.
+
 ## Prerequisites
 
 - Python 3.10+
 - `ghidra-decomp` v1.5.3+ (with `--pcode` and `--alloc-map` support) for the decompilation
-  step. Not needed when passing a directory of pre-generated `*.pcode.json`.
+  step; v1.5.6+ recommended for schema v9 (richer type annotations, caller-site arg types).
+  Not needed when passing a directory of pre-generated `*.pcode.json`.
 
 ## Installation
 
