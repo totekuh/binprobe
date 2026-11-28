@@ -883,6 +883,65 @@ Carried forward from sessions 2–3. Priority order.
 
 ## Session Log
 
+### Session 14 — Schema v9, offset-0 type disambiguation, mypy cleanup
+
+**Completed:**
+- **Schema v9 support.** `_SUPPORTED_SCHEMAS = {7, 8, 9}` in `model.py`. Schema 9
+  (ghidra-decomp >=1.5.6) adds `arg_types` and `return_type` to CALL records. Accepted
+  by loader, not consumed by detector yet.
+- **O-2 offset-0 type disambiguation (DONE).** `capacity.py` tier 2c no longer
+  blanket-skips alloc_map entries at field offset 0. `_base_type_from_key` extracts
+  struct name from dest varnode type annotation and compares against `FieldCap.base_type`.
+  No type info = still skipped (backward compat). 6 unit tests.
+- **All 14 pre-existing mypy errors fixed.** `require_sink_fields()` on `CheckContext`
+  validates and returns narrowed sink-level fields (raises `ValueError` if missing).
+  Sink checkers (`guard_capacity_mismatch`, `unguarded`) use destructured locals. 4
+  solving functions got `-> list[dict]` return annotations. `make test` fully green.
+  8 unit tests for `require_sink_fields`.
+- **README rewrite.** Updated intro to reflect all 6 detection strategies. Added
+  "How Z3 fits in" section explaining bitvector proofs, signed wrap, compound guards,
+  path verification, chain liveness. ghidra-decomp v1.5.6+ recommendation.
+- **ROADMAP 6.2 updated.** Replaced "1-level depth" approach with criteria-based callee
+  walk (not depth-limited) + Z3 symbolic return enhancement.
+- **ghidra-decomp handoff.** Wrote `HANDOFF_high_fidelity_types.md` for richer type
+  export — but ghidra-decomp 1.5.6 already implements it (schema 8 + 9). Work is
+  binprobe-side only.
+
+**Test status:** 463 unit (was 448), all pass. E2e unchanged (842 pass, 110 skip).
+
+**Commits:**
+- `20c6b1f` feat: schema v9 support, offset-0 type disambiguation, fix all mypy errors
+
+### Session 13 — Doc audit, 9-arch e2e, CWE-789 attempted and reverted
+
+**Completed:**
+- Documentation audit: fixed 8 discrepancies across HANDOFF, README, CLAUDE.md, docs/.
+- Three new e2e architectures: PowerPC 32 BE (102/104), MIPS64 LE (104/104),
+  RISC-V 64 LE (all skipped — Ghidra `FUN_ram_*` naming). GOT/PLT callee name
+  normalization in `model.py`. Register support for PowerPC SP, 64-bit variants.
+  Result: 842 passed, 110 skipped, 0 failed across 9 arches.
+- CWE-789 checker prototyped and reverted. "Variable size, no bound" fires on most
+  `malloc(param)` calls. Needs interprocedural taint. Marked ABANDONED.
+
+**Test status:** 448 unit, 842 e2e pass / 110 skip, 12 CVE integrated.
+
+**Commits:** `c7ac4d8` version bump, `1feb505` arch expansion, `99bf4d5` docs fix.
+
+### Session 12 — CWE-190 checker, 6-arch e2e, cross-arch fixes
+
+**Completed:**
+- CWE-190 integer overflow checker (`int_overflow.py`). Handles var*const, var+const,
+  var<<const, both-variable multiplication. Z3 `Optimize` proves wrapping; guard
+  checking suppresses safe cases. SARIF rule `integer-overflow-alloc` (CWE-190).
+  CVE-2014-9766 (pixman) PASS, CVE-2026-102805 (stb_image_write) PASS,
+  CVE-2015-5297 (pixman) xfail. 34 unit tests, 5 e2e cases.
+- Multi-arch e2e expansion: x86-64, MIPS BE 32, ARM64, i686 added. Cross-arch fixes
+  to chain_liveness, cmd_injection, capacity recovery. 104 tests × 6 arches.
+
+**Test status:** 448 unit, e2e across 6 arches.
+
+**Commits:** `39f1976` multi-arch + CWE-190, `538a35c` version bump.
+
 ### Session 10 — P-1 read-OOB sinks, E2E_CASE macro, U-Boot investigation, CWE-190 research
 
 **Completed:**
