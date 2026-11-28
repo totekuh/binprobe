@@ -848,10 +848,11 @@ Carried forward from sessions 2–3. Priority order.
 - 6 unit tests in `test_pcode_capacity_offset0.py`.
 - **Files:** `capacity.py`, `model.py` (schema v9 acceptance)
 
-### O-3 ARM lower_bound_guard pcode shape — STALE?
-- Was `pos_lower_bound_guard_cap8` ARCH_SKIP on ARM. No longer in `_ARCH_SKIP_MAP`
-  as of session 13. May have been fixed by cross-arch work or test removed.
-- Needs verification: check if the test function still exists and passes on ARM.
+### O-3 ARM lower_bound_guard pcode shape — DONE
+- Was `pos_lower_bound_guard_cap8` ARCH_SKIP on ARM. Removed from `_ARCH_SKIP_MAP`
+  during cross-arch expansion (sessions 12-13). Test function still exists in
+  `guard_basic.c:73`, auto-discovered via `E2E_CASE`, passes on all 9 arches
+  including ARM. No residual issue.
 
 ### O-4 Solver optimization: remove GUARD_MIN — DONE
 - Removed `GUARD_MIN` floor (was 16) from `plausible_guard`. Now `0 < g ≤ GUARD_MAX`.
