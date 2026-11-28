@@ -23,6 +23,6 @@ services:
       GHIDRA_INSTALL_DIR: /opt/ghidra
       BINPROBE_E2E: "1"
       BINPROBE_CVE: "1"
-      BINPROBE_E2E_ARCHS: "mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc,x86_64-linux-gnu-gcc,mips-linux-gnu-gcc,aarch64-linux-gnu-gcc,i686-linux-gnu-gcc"
+      BINPROBE_E2E_ARCHS: "mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc,x86_64-linux-gnu-gcc,mips-linux-gnu-gcc,aarch64-linux-gnu-gcc,i686-linux-gnu-gcc,powerpc-linux-gnu-gcc,mips64el-linux-gnuabi64-gcc,riscv64-linux-gnu-gcc"
       PYTHONPATH: /app/src
       HOME: /tmp/e2e-home

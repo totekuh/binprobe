@@ -95,7 +95,7 @@ def _outparam_capacity(func, allocs, dest_slice):
     return best
 
 
-_SP_REGISTERS = frozenset({"RSP", "ESP", "SP", "sp"})
+_SP_REGISTERS = frozenset({"RSP", "ESP", "SP", "sp", "r1"})
 
 
 def _is_stack_dest(func, dest_vn):

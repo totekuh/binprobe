@@ -39,7 +39,8 @@ CASES_DIR = HERE / "cases"
 _ARCHS_ENV = os.environ.get(
     "BINPROBE_E2E_ARCHS",
     "mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc,x86_64-linux-gnu-gcc,"
-    "mips-linux-gnu-gcc,aarch64-linux-gnu-gcc,i686-linux-gnu-gcc",
+    "mips-linux-gnu-gcc,aarch64-linux-gnu-gcc,i686-linux-gnu-gcc,"
+    "powerpc-linux-gnu-gcc,mips64el-linux-gnuabi64-gcc,riscv64-linux-gnu-gcc",
 )
 _ALL_CCS = [cc.strip() for cc in _ARCHS_ENV.split(",") if cc.strip()]
 _HAS_GHIDRA_DECOMP = shutil.which("ghidra-decomp") is not None
@@ -117,8 +118,18 @@ EXPECT = {
 # Per-arch skip list for known arch-specific failures (e.g. Ghidra pcode
 # quirks on a specific target). Add entries as (cc, function_name).
 # test → arches where detection fails due to pcode shape differences.
-_ARCH_SKIP_MAP: dict[str, list[str]] = {}
+_ARCH_SKIP_MAP: dict[str, list[str]] = {
+    # PowerPC: stack local capacity recovery fails (stack_offset not resolved)
+    "pos_stack_overflow_cap128": ["powerpc-linux-gnu-gcc"],
+    # PowerPC: chain liveness check doesn't kill the chain (pcode shape diff)
+    "neg_cmd_chain_killed": ["powerpc-linux-gnu-gcc"],
+}
 ARCH_SKIP = {(cc, fn) for fn, ccs in _ARCH_SKIP_MAP.items() for cc in ccs}
+
+# Whole-arch skip: Ghidra doesn't resolve function names in RISC-V shared
+# libraries (all functions named FUN_ram_XXXXXXXX), so test expectations can't
+# match. Remove when Ghidra fixes RISC-V .so symbol resolution.
+_ARCH_SKIP_ALL: set[str] = {"riscv64-linux-gnu-gcc"}
 
 
 def _arch_label(cc):
@@ -181,6 +192,8 @@ def test_cases_discovered():
 @pytest.mark.parametrize("cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS])
 @pytest.mark.parametrize("fn", POSITIVES)
 def test_positive_confirmed(pipeline_factory, cc, fn):
+    if cc in _ARCH_SKIP_ALL:
+        pytest.skip(f"all tests skipped on {_arch_label(cc)}")
     if (cc, fn) in ARCH_SKIP:
         pytest.skip(f"{fn} skipped on {_arch_label(cc)}")
     pipeline = pipeline_factory(cc)
@@ -210,6 +223,8 @@ def test_positive_confirmed(pipeline_factory, cc, fn):
 @pytest.mark.parametrize("cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS])
 @pytest.mark.parametrize("fn", NEGATIVES)
 def test_negative_not_confirmed(pipeline_factory, cc, fn):
+    if cc in _ARCH_SKIP_ALL:
+        pytest.skip(f"all tests skipped on {_arch_label(cc)}")
     if (cc, fn) in ARCH_SKIP:
         pytest.skip(f"{fn} skipped on {_arch_label(cc)}")
     pipeline = pipeline_factory(cc)

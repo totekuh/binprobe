@@ -30,8 +30,22 @@ CMD_SINKS = {
 }
 
 _RUNTIME_OPS = {"LOAD", "CALL", "CALLIND"}
-_FRAME_REGS = {"sp", "SP", "fp", "FP", "RSP", "RBP", "ESP", "EBP", "r13"}
-_STACK_REGS = {"RSP", "RSP:8", "ESP", "ESP:4", "SP", "sp", "sp:4", "r29", "r29:4"}
+_FRAME_REGS = {"sp", "SP", "fp", "FP", "RSP", "RBP", "ESP", "EBP", "r13", "r1"}
+_STACK_REGS = {
+    "RSP",
+    "RSP:8",
+    "ESP",
+    "ESP:4",
+    "SP",
+    "sp",
+    "sp:4",
+    "sp:8",
+    "r29",
+    "r29:4",
+    "r29:8",
+    "r1",
+    "r1:4",
+}
 _FMT_CALLS = {"sprintf", "snprintf", "vsnprintf", "vsprintf"}
 
 

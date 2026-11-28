@@ -14,7 +14,28 @@ Confirmed shapes this loader relies on:
 """
 
 import json
+import re
 from dataclasses import dataclass, field
+
+_PLT_PREFIX_RE = re.compile(r"^[0-9a-f]+\.got\d*\.plt_pic\d+\.")
+
+
+def _normalize_callee(name):
+    """Strip Ghidra GOT/PLT prefixes from callee names.
+
+    PowerPC PIC32 shared libraries produce callee names like
+    ``00008000.got2.plt_pic32.pread`` instead of ``pread``.
+    """
+    return _PLT_PREFIX_RE.sub("", name) if name else name
+
+
+def _normalize_calls(calls):
+    """Normalize callee names in call dicts."""
+    for call in calls:
+        callee = call.get("callee")
+        if callee:
+            call["callee"] = _normalize_callee(callee)
+    return calls
 
 
 def input_vn(inp):
@@ -103,7 +124,7 @@ class Func:
             varnodes=varnodes,
             blocks=blocks,
             blocks_by_id=blocks_by_id,
-            calls=d.get("calls", []),
+            calls=_normalize_calls(d.get("calls", [])),
             locals=d.get("locals", []),
             rodata=rodata,
             defmap=defmap,
