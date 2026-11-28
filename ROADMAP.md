@@ -214,7 +214,7 @@ False-positive resistance and missing positive patterns.
 - 8 new test functions, all 185 e2e tests pass (MIPS + ARM)
 - **Files:** `tests/e2e/cases/structural/structural.c`
 
-### 4.5 Multi-compiler e2e — PARTIAL (minimum 2/3)
+### 4.5 Multi-compiler e2e — DONE (minimum 2/3 + medium 2/3)
 - Infrastructure: `CompilerConfig` dataclass, `BINPROBE_E2E_COMPILERS` env var
   (`label:cc:opt` triples), `build.sh` accepts `OPT` env var, Dockerfile adds clang+lld.
 - Optimization levels matter more than compiler brand: gcc -O0 vs -O2 produces bigger
@@ -235,9 +235,9 @@ False-positive resistance and missing positive patterns.
 - [x] gcc -Os MIPS — 104/104 pass. Embedded-typical (OpenWrt), same detection results.
 
 **Medium (add 3):**
-- [ ] clang -Os — Android/ChromeOS typical
-- [ ] gcc -O3 — aggressive inlining/unrolling, vectorization
-- [ ] gcc -O1 — partial inlining (middle ground)
+- [x] clang -Os MIPS — 104/104 pass. Android/ChromeOS typical.
+- [x] gcc -O3 MIPS — 104/104 pass. Aggressive inlining/unrolling.
+- [x] gcc -O1 MIPS — redundant: already runs as the default `mipsel` config.
 
 **Maximum (add 2):**
 - [ ] clang -Oz — extreme size optimization (iOS/embedded)
