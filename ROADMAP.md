@@ -361,10 +361,13 @@ Each is 1+ day effort. Ordered by value/effort ratio.
 - Most kernel driver patterns are single-level, but multi-level does appear
 - Effort: ~1 day
 
-### 6.4 CWE-789 checker (excessive allocation)
-- Same capacity reasoning, inverse direction: `malloc(user_input)` with no upper bound
-- cwe_checker's CWE-789 would benefit from Z3 — another natural fit
-- Effort: ~2 days
+### 6.4 CWE-789 checker (excessive allocation) — ABANDONED
+- Prototyped and reverted (session 13). "Variable size, no bound" fires on most
+  `malloc(param)` calls. Without interprocedural taint tracking (is the size
+  actually from network input?), the signal is too low for stripped binaries
+  where caller-validated sizes look identical to attacker-controlled ones.
+  The 6 existing checkers each prove concrete defects; CWE-789 would dilute output.
+- Revisit only if interprocedural taint is added (6.11 / different paradigm).
 
 ### 6.5 Read-OOB sinks — DONE (P-1)
 - `memcmp`, `strncmp`, `strncasecmp`, `bcmp` added to `SINK_SPECS` (length at arg 2)

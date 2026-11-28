@@ -16,7 +16,7 @@ binprobe scan firmware.ko
 ```
 
 ```
-[*] binprobe v0.5.0
+[*] binprobe v0.6.0
 [*] target: /path/to/firmware.ko
 [*] sha256: a1b2c3...
 [+] cache hit: 342 functions
