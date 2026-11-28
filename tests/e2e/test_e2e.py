@@ -1,10 +1,11 @@
 """End-to-end detector tests over freshly cross-compiled binaries.
 
-The suite compiles ``cases/cases.c`` with each cross-compiler listed in
-``BINPROBE_E2E_ARCHS`` (comma-separated, default: mipsel-linux-gnu-gcc),
-runs the real ``ghidra-decomp --pcode`` pipeline, then ``detect`` + Z3
-``verify`` and asserts per function. Nothing is vendored: the binaries and
-their pcode are built on the fly and discarded.
+The suite compiles ``cases/cases.c`` with each compiler config listed in
+``BINPROBE_E2E_ARCHS`` (comma-separated cross-compiler binaries, each built at
+-O1) and ``BINPROBE_E2E_COMPILERS`` (``label:cc:opt`` triples for additional
+compiler/opt-level variants), runs the real ``ghidra-decomp --pcode`` pipeline,
+then ``detect`` + Z3 ``verify`` and asserts per function. Nothing is vendored:
+the binaries and their pcode are built on the fly and discarded.
 
 Expectation is the function-name contract:
   * ``pos_*`` must be a Z3-confirmed overflow;
@@ -23,6 +24,7 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -35,24 +37,64 @@ HERE = Path(__file__).parent
 BUILD_SH = HERE / "build.sh"
 CASES_DIR = HERE / "cases"
 
-# Discover available cross-compilers from the environment.
-_ARCHS_ENV = os.environ.get(
-    "BINPROBE_E2E_ARCHS",
-    "mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc,x86_64-linux-gnu-gcc,"
-    "mips-linux-gnu-gcc,aarch64-linux-gnu-gcc,i686-linux-gnu-gcc,"
-    "powerpc-linux-gnu-gcc,mips64el-linux-gnuabi64-gcc,riscv64-linux-gnu-gcc",
-)
-_ALL_CCS = [cc.strip() for cc in _ARCHS_ENV.split(",") if cc.strip()]
+
+@dataclass(frozen=True)
+class CompilerConfig:
+    label: str  # unique ID for test names and skip maps
+    cc: str  # full CC command (may include --target=...)
+    opt: str  # optimization flag: -O0, -O1, -Os, -O2
+
+    @property
+    def cc_binary(self) -> str:
+        return self.cc.split()[0]
+
+
+def _arch_label(cc: str) -> str:
+    """Short label from a cross-compiler name: 'mipsel-linux-gnu-gcc' -> 'mipsel'."""
+    return cc.split("-")[0]
+
+
+def _parse_configs() -> list[CompilerConfig]:
+    """Build the list of compiler configs from environment variables."""
+    configs: list[CompilerConfig] = []
+
+    # Default arch configs from BINPROBE_E2E_ARCHS — each at -O1.
+    archs_env = os.environ.get(
+        "BINPROBE_E2E_ARCHS",
+        "mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc,x86_64-linux-gnu-gcc,"
+        "mips-linux-gnu-gcc,aarch64-linux-gnu-gcc,i686-linux-gnu-gcc,"
+        "powerpc-linux-gnu-gcc,mips64el-linux-gnuabi64-gcc,riscv64-linux-gnu-gcc",
+    )
+    for cc in archs_env.split(","):
+        cc = cc.strip()
+        if cc:
+            configs.append(CompilerConfig(label=_arch_label(cc), cc=cc, opt="-O1"))
+
+    # Extra compiler configs from BINPROBE_E2E_COMPILERS — label:cc:opt triples.
+    extra_env = os.environ.get("BINPROBE_E2E_COMPILERS", "")
+    for entry in extra_env.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        parts = entry.split(":", 2)
+        if len(parts) != 3:
+            raise ValueError(f"BINPROBE_E2E_COMPILERS entry must be label:cc:opt, got {entry!r}")
+        configs.append(CompilerConfig(label=parts[0], cc=parts[1], opt=parts[2]))
+
+    return configs
+
+
+_ALL_CONFIGS = _parse_configs()
 _HAS_GHIDRA_DECOMP = shutil.which("ghidra-decomp") is not None
 _ENABLED = os.environ.get("BINPROBE_E2E") == "1" and _HAS_GHIDRA_DECOMP
-_AVAILABLE_CCS = [cc for cc in _ALL_CCS if shutil.which(cc)] if _ENABLED else []
+_AVAILABLE_CONFIGS = [c for c in _ALL_CONFIGS if shutil.which(c.cc_binary)] if _ENABLED else []
 
 _skip_no_e2e = pytest.mark.skipif(
-    not _AVAILABLE_CCS,
+    not _AVAILABLE_CONFIGS,
     reason="e2e disabled; set BINPROBE_E2E=1 with cross-compilers + ghidra-decomp (make e2e)",
 )
 
-_CASE_FUNCS = []
+_CASE_FUNCS: list[str] = []
 for _cf in sorted(CASES_DIR.rglob("*.c")):
     if _cf.name == "stubs.c":
         continue
@@ -115,33 +157,40 @@ EXPECT = {
     "pos_int_overflow_kcalloc": {},
 }
 
-# Per-arch skip list for known arch-specific failures (e.g. Ghidra pcode
-# quirks on a specific target). Add entries as (cc, function_name).
-# test → arches where detection fails due to pcode shape differences.
-_ARCH_SKIP_MAP: dict[str, list[str]] = {
+# Per-config skip list for known failures. Keyed by function name → list of
+# config labels where detection fails due to pcode shape differences.
+_CONFIG_SKIP_MAP: dict[str, list[str]] = {
     # PowerPC: stack local capacity recovery fails (stack_offset not resolved)
-    "pos_stack_overflow_cap128": ["powerpc-linux-gnu-gcc"],
+    "pos_stack_overflow_cap128": ["powerpc"],
     # PowerPC: chain liveness check doesn't kill the chain (pcode shape diff)
-    "neg_cmd_chain_killed": ["powerpc-linux-gnu-gcc"],
+    "neg_cmd_chain_killed": ["powerpc"],
 }
-ARCH_SKIP = {(cc, fn) for fn, ccs in _ARCH_SKIP_MAP.items() for cc in ccs}
+CONFIG_SKIP = {(label, fn) for fn, labels in _CONFIG_SKIP_MAP.items() for label in labels}
 
-# Whole-arch skip: Ghidra doesn't resolve function names in RISC-V shared
-# libraries (all functions named FUN_ram_XXXXXXXX), so test expectations can't
-# match. Remove when Ghidra fixes RISC-V .so symbol resolution.
-_ARCH_SKIP_ALL: set[str] = {"riscv64-linux-gnu-gcc"}
+# Whole-config skip: configs where the pcode shape is too different for the
+# current engine. These are catalogued, not hidden — the goal is to shrink
+# the list as the engine improves.
+_CONFIG_SKIP_ALL: set[str] = {
+    # Ghidra doesn't resolve function names in RISC-V shared libraries
+    # (all functions named FUN_ram_XXXXXXXX). Remove when Ghidra fixes.
+    "riscv64",
+    # gcc -O0 breaks heap capacity recovery: no register promotion means
+    # alloc return values go through stack spills that sever the SSA
+    # def-use chain. All heap allocs fall back to a 4-byte stack local.
+    # Also produces false positives on negatives (guards not recognized).
+    "mipsel-O0",
+}
 
 
-def _arch_label(cc):
-    """Short label from a cross-compiler name: 'mipsel-linux-gnu-gcc' -> 'mipsel'."""
-    return cc.split("-")[0]
-
-
-def _run_pipeline(cc, tmp_path_factory):
-    """Compile + decompile + detect + verify for one arch."""
-    label = _arch_label(cc)
-    build_dir = tmp_path_factory.mktemp(f"e2e_{label}")
-    env = {**os.environ, "BUILD_DIR": str(build_dir), "CC": cc}
+def _run_pipeline(config: CompilerConfig, tmp_path_factory):
+    """Compile + decompile + detect + verify for one compiler config."""
+    build_dir = tmp_path_factory.mktemp(f"e2e_{config.label}")
+    env = {
+        **os.environ,
+        "BUILD_DIR": str(build_dir),
+        "CC": config.cc,
+        "OPT": config.opt,
+    }
     proc = subprocess.run(
         ["bash", str(BUILD_SH)],
         check=False,
@@ -151,7 +200,7 @@ def _run_pipeline(cc, tmp_path_factory):
     )
     if proc.returncode != 0:
         raise RuntimeError(
-            f"build.sh failed for {cc} (exit {proc.returncode})\n"
+            f"build.sh failed for {config.label} (exit {proc.returncode})\n"
             f"stdout: {proc.stdout}\nstderr: {proc.stderr}"
         )
     so_path = Path(proc.stdout.strip().splitlines()[-1])
@@ -159,26 +208,26 @@ def _run_pipeline(cc, tmp_path_factory):
     candidates, _n_funcs, _n_sinks, _failures = detect(decomp)
     verdicts = verify_all(candidates)
 
-    by_func = {}
+    by_func: dict[str, list[dict]] = {}
     for c in candidates:
         by_func.setdefault(c["function"], []).append(c)
     return {
         "confirmed": {c["function"] for c in verdicts["confirmed"]},
         "candidates": by_func,
-        "cc": cc,
+        "config": config,
     }
 
 
-# Cache pipelines per session so each arch compiles only once.
-_pipeline_cache = {}
+# Cache pipelines per session so each config compiles only once.
+_pipeline_cache: dict[str, dict] = {}
 
 
 @pytest.fixture(scope="session")
 def pipeline_factory(tmp_path_factory):
-    def get(cc):
-        if cc not in _pipeline_cache:
-            _pipeline_cache[cc] = _run_pipeline(cc, tmp_path_factory)
-        return _pipeline_cache[cc]
+    def get(config: CompilerConfig):
+        if config.label not in _pipeline_cache:
+            _pipeline_cache[config.label] = _run_pipeline(config, tmp_path_factory)
+        return _pipeline_cache[config.label]
 
     return get
 
@@ -189,48 +238,49 @@ def test_cases_discovered():
 
 
 @_skip_no_e2e
-@pytest.mark.parametrize("cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS])
+@pytest.mark.parametrize("config", _AVAILABLE_CONFIGS, ids=[c.label for c in _AVAILABLE_CONFIGS])
 @pytest.mark.parametrize("fn", POSITIVES)
-def test_positive_confirmed(pipeline_factory, cc, fn):
-    if cc in _ARCH_SKIP_ALL:
-        pytest.skip(f"all tests skipped on {_arch_label(cc)}")
-    if (cc, fn) in ARCH_SKIP:
-        pytest.skip(f"{fn} skipped on {_arch_label(cc)}")
-    pipeline = pipeline_factory(cc)
-    arch = _arch_label(cc)
+def test_positive_confirmed(pipeline_factory, config, fn):
+    if config.label in _CONFIG_SKIP_ALL:
+        pytest.skip(f"all tests skipped on {config.label}")
+    if (config.label, fn) in CONFIG_SKIP:
+        pytest.skip(f"{fn} skipped on {config.label}")
+    pipeline = pipeline_factory(config)
+    label = config.label
+    cands = pipeline["candidates"].get(fn)
     assert fn in pipeline["confirmed"], (
-        f"[{arch}] {fn} expected a confirmed overflow; candidates={pipeline['candidates'].get(fn)}"
+        f"[{label}] {fn} expected a confirmed overflow; candidates={cands}"
     )
     cand = pipeline["candidates"][fn][0]
     m = re.search(r"_cap(\d+)$", fn)
     if m:
         cap = int(m.group(1))
-        assert cand["alloc_size"] == cap, f"[{arch}] {fn} capacity {cand['alloc_size']} != {cap}"
+        assert cand["alloc_size"] == cap, f"[{label}] {fn} capacity {cand['alloc_size']} != {cap}"
     exp = EXPECT.get(fn, {})
     if "source" in exp:
         assert cand["capacity_source"] == exp["source"]
     if "confidence" in exp:
         assert cand["capacity_confidence"] == exp["confidence"], (
-            f"[{arch}] {fn} confidence {cand['capacity_confidence']!r} != {exp['confidence']!r}"
+            f"[{label}] {fn} confidence {cand['capacity_confidence']!r} != {exp['confidence']!r}"
         )
     if "link" in exp:
         assert exp["link"] in cand["alloc_call"], (
-            f"[{arch}] {fn} detail {cand['alloc_call']!r} lacks {exp['link']!r}"
+            f"[{label}] {fn} detail {cand['alloc_call']!r} lacks {exp['link']!r}"
         )
 
 
 @_skip_no_e2e
-@pytest.mark.parametrize("cc", _AVAILABLE_CCS, ids=[_arch_label(c) for c in _AVAILABLE_CCS])
+@pytest.mark.parametrize("config", _AVAILABLE_CONFIGS, ids=[c.label for c in _AVAILABLE_CONFIGS])
 @pytest.mark.parametrize("fn", NEGATIVES)
-def test_negative_not_confirmed(pipeline_factory, cc, fn):
-    if cc in _ARCH_SKIP_ALL:
-        pytest.skip(f"all tests skipped on {_arch_label(cc)}")
-    if (cc, fn) in ARCH_SKIP:
-        pytest.skip(f"{fn} skipped on {_arch_label(cc)}")
-    pipeline = pipeline_factory(cc)
-    arch = _arch_label(cc)
+def test_negative_not_confirmed(pipeline_factory, config, fn):
+    if config.label in _CONFIG_SKIP_ALL:
+        pytest.skip(f"all tests skipped on {config.label}")
+    if (config.label, fn) in CONFIG_SKIP:
+        pytest.skip(f"{fn} skipped on {config.label}")
+    pipeline = pipeline_factory(config)
+    label = config.label
     assert fn not in pipeline["confirmed"], (
-        f"[{arch}] {fn} must not be confirmed; candidates={pipeline['candidates'].get(fn)}"
+        f"[{label}] {fn} must not be confirmed; candidates={pipeline['candidates'].get(fn)}"
     )
 
 

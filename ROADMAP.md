@@ -214,17 +214,25 @@ False-positive resistance and missing positive patterns.
 - 8 new test functions, all 185 e2e tests pass (MIPS + ARM)
 - **Files:** `tests/e2e/cases/structural/structural.c`
 
-### 4.5 Multi-compiler e2e
-- cwe_checker tests 12 arch x 2 compilers; we do 2 arch x 1 compiler x 1 opt level
+### 4.5 Multi-compiler e2e — PARTIAL (minimum 2/3)
+- Infrastructure: `CompilerConfig` dataclass, `BINPROBE_E2E_COMPILERS` env var
+  (`label:cc:opt` triples), `build.sh` accepts `OPT` env var, Dockerfile adds clang+lld.
 - Optimization levels matter more than compiler brand: gcc -O0 vs -O2 produces bigger
   pcode shape differences than gcc vs clang at same -O2
 - Key boundary: CALL-based sinks (memcpy preserved) vs STORE-based (memcpy inlined).
   CVE-2020-24490 broke because gcc -O2 inlined memcpy
 
 **Minimum (3 — covers CALL-vs-STORE boundary + compiler diversity):**
-- [ ] clang -O2 MIPS — different optimizer, different inlining decisions (Android/FreeBSD)
-- [ ] gcc -O0 MIPS — no inlining, all memcpy stays CALL
-- [ ] gcc -Os MIPS — embedded-typical (OpenWrt), different inlining threshold than -O2
+- [x] clang -O2 MIPS — 104/104 pass. Different optimizer, same detection results.
+- [ ] gcc -O0 MIPS — **skipped (CONFIG_SKIP_ALL).** Heap capacity recovery breaks: -O0
+  suppresses register promotion, so alloc return values go through stack spills that
+  sever the SSA def-use chain. All heap allocs fall back to a 4-byte stack local.
+  Negatives produce false positives from unrecognized guards. 63 positive failures
+  (wrong capacity) + 28 negative failures (false positives). Root cause: the detector's
+  capacity linking assumes SSA def-use from alloc to sink; -O0 stack spills break this.
+  Fix would require STORE/LOAD pair tracking (memory-based def-use), which is a
+  significant engine change.
+- [x] gcc -Os MIPS — 104/104 pass. Embedded-typical (OpenWrt), same detection results.
 
 **Medium (add 3):**
 - [ ] clang -Os — Android/ChromeOS typical
@@ -238,8 +246,8 @@ False-positive resistance and missing positive patterns.
 
 IAR/armcc (bare-metal ARM) — skip. Proprietary, rare in Linux targets. Would need license.
 
-May need OPT_SKIP entries initially — finding those is the point.
-- **Files:** `tests/e2e/build.sh`, `tests/docker-compose.e2e.yml`, `tests/Dockerfile.e2e`
+- **Files:** `tests/e2e/build.sh`, `tests/e2e/test_e2e.py`, `tests/docker-compose.e2e.yml`,
+  `tests/Dockerfile.e2e`
 
 ### 4.6 Multi-arch expansion — DONE (minimum + medium + maximum)
 - 9 architectures: MIPS LE 32, ARM LE 32, x86-64, MIPS BE 32, ARM64, i686,
