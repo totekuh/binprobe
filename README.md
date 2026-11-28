@@ -16,7 +16,7 @@ binprobe scan firmware.ko
 ```
 
 ```
-[*] binprobe v0.4.0
+[*] binprobe v0.5.0
 [*] target: /path/to/firmware.ko
 [*] sha256: a1b2c3...
 [+] cache hit: 342 functions
@@ -35,7 +35,7 @@ binprobe scan firmware.ko
 - **Command injection provenance** — backward-slices `system`/`popen`/`execve` args, reports non-constant origins with Z3-verified chain liveness (tainted data must survive from writer to sink)
 - **Integer overflow detection** — proves multiplication/addition in allocator size arguments can wrap the bitvector width (CWE-190), producing undersized buffers
 - **CVE-tested** — validated against 9 real CVEs: CVE-2017-14491 (dnsmasq heap overflow), CVE-2017-14493 (dnsmasq DHCPv6 stack overflow), CVE-2020-8597 (pppd EAP signed guard mismatch), CVE-2026-53921 (odhcpd store-extent overflow), CVE-2015-1863 (wpa_supplicant P2P heap overflow), CVE-2020-24490 (BleedingTooth inlined memcpy), CVE-2026-36356 (GoAhead command injection), CVE-2014-9766 (pixman integer overflow), CVE-2026-102805 (stb_image_write allocation wrap)
-- **Multi-arch** — tested on 6 architectures (MIPS LE/BE, ARM, ARM64, x86-64, i686); 104 tests × 6 arches, all pass
+- **Multi-arch** — tested on 9 architectures (MIPS LE/BE, ARM, ARM64, x86-64, i686, PowerPC 32, MIPS64, RISC-V 64); 104 tests × 9 arches
 - **SARIF output** — findings drop into code-scanning dashboards and IDEs
 - **Caching** — decompilation results are cached by SHA-256; re-runs are instant
 

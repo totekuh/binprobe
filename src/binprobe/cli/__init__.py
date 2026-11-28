@@ -120,7 +120,8 @@ def scan(
         "--checker",
         help=(
             "Run only these checkers. Available: guard-mismatch, unguarded, "
-            "store-extent, unguarded-store, cmd. Repeatable. Default: all."
+            "store-extent, unguarded-store, cmd, int-overflow. "
+            "Repeatable. Default: all."
         ),
         rich_help_panel="Filtering",
     ),

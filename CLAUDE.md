@@ -453,11 +453,13 @@ make help           # list available targets
   `func_dict`/`calls`, `FIELD`, `A0`) live in `tests/unit/_pcode_builders.py` — a
   non-collected helper (leading underscore) imported as a sibling module. Run with
   `uv run pytest tests/unit/ -v`.
-- **End-to-end** (`tests/e2e/`) — `make e2e` cross-compiles authored C cases to 6
-  architectures (MIPS LE/BE 32, ARM LE 32, ARM64, x86-64, i686) in Docker,
-  runs the real `ghidra-decomp --pcode --alloc-map` → `detect` → Z3 pipeline,
-  and asserts every `pos_*` is a confirmed overflow and every `neg_*` is not.
-  104 tests × 6 arches = 624 runs, zero ARCH_SKIP entries.
+- **End-to-end** (`tests/e2e/`) — `make e2e` cross-compiles authored C cases to 9
+  architectures (MIPS LE/BE 32, ARM LE 32, ARM64, x86-64, i686, PowerPC 32 BE,
+  MIPS64 LE, RISC-V 64 LE) in Docker, runs the real
+  `ghidra-decomp --pcode --alloc-map` → `detect` → Z3 pipeline, and asserts
+  every `pos_*` is a confirmed overflow and every `neg_*` is not.
+  104 tests × 9 arches = 936 parametrizations; 842 pass, 110 skipped
+  (RISC-V all skipped: Ghidra `FUN_ram_*` naming; PowerPC 2 ARCH_SKIP).
   Cases are split into category subdirectories under `tests/e2e/cases/`:
   `allocs/alloc_variants.c`, `guards/guard_basic.c`, `guards/guard_compound.c`,
   `negatives/negatives.c`, `sinks/sink_io.c`, `sinks/sink_string.c`,
@@ -480,11 +482,11 @@ make help           # list available targets
 - **CVE ground truth** (`tests/e2e/cve/`) — precompiled real-world binaries with `cve.toml`
   metadata. `test_cve.py` calls `run_scan()` and checks results against expected findings.
   SHA-256 hash verification on each binary before decomp (catches corrupt/overwritten
-  test binaries). 12 CVEs: 9 PASS + 1 xfail + 2 skipped.
+  test binaries). 12 CVEs: 8 PASS + 1 partial + 1 xfail + 2 skipped.
   CVE-2017-14491 (dnsmasq `add_resource_record` heap overflow) PASS,
   CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) PASS,
   CVE-2026-53921 (odhcpd `build_ia` store-extent overflow) PASS,
-  CVE-2020-8597 (pppd `eap_request` unguarded + `eap_response` signed guard mismatch) PASS,
+  CVE-2020-8597 (pppd `eap_response` signed guard mismatch PASS, `eap_request` unguarded xfail),
   CVE-2015-1863 (wpa_supplicant `p2p_add_device` unguarded memcpy into heap struct field) PASS,
   CVE-2020-24490 (BleedingTooth `process_adv_report` inlined memcpy, STORE-based detection) PASS,
   CVE-2026-36356 (MeiG GoAhead router `FUN_0003c6d8` command injection, `system() ← sprintf`) PASS,

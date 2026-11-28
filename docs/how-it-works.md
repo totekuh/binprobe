@@ -30,7 +30,7 @@ Nothing is target-specific: sinks and allocators are matched by generic libc/ker
 
 ## Detection strategies
 
-Five checkers in two scopes. Sink-level checkers run per-sink (first match wins).
+Six checkers in two scopes. Sink-level checkers run per-sink (first match wins).
 Function-level checkers run once per function, before the sink loop.
 
 **Sink-level (per-sink, first wins):**
@@ -51,6 +51,9 @@ Function-level checkers run once per function, before the sink loop.
 - **CmdInjectionChecker** — backward-slices the command argument of `system`/`popen`/
   `execve` and reports non-constant origins (CWE-78). Z3 chain liveness validation
   verifies tainted data survives from writer to sink.
+- **IntOverflowChecker** — proves multiplication or addition in an allocator's size
+  argument can wrap the bitvector width, producing an undersized buffer (CWE-190).
+  Handles var*const, var+const, var<<const, and both-variable multiplication.
 
 ## Capacity linking
 
