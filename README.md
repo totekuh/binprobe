@@ -6,7 +6,7 @@
 
 Feed it firmware, kernel modules, or any ELF and get back proven vulnerabilities: buffer overflows (wrong bounds, missing bounds, inlined copies), command injection through unchecked system/popen arguments, integer overflows that produce undersized allocations, and read-past-buffer in comparison and I/O sinks.
 
-The target gets decompiled, high-pcode is extracted, and six detection strategies run sink-anchored data-flow analysis. Each finding is backed by a Z3 bitvector proof or a provenance trace — no heuristics, no pattern matching.
+The target gets decompiled, high-pcode is extracted, and six detection strategies run sink-anchored data-flow analysis. Each finding is backed by a Z3 bitvector proof or a provenance trace.
 
 ## Quick demo
 
