@@ -460,6 +460,20 @@ enhancement on top of criteria-based walk: same infra, better Z3 reasoning layer
   binprobe can recover the type from current pcode.
 - Effort: ~2-3 days binprobe side + ghidra-decomp GDT builder
 
+### 6.7a Stack memory SSA (STORE/LOAD pair tracking)
+- At -O0, gcc spills all locals to stack. `malloc` return → STORE to stack slot →
+  LOAD from stack slot → memcpy dest. No SSA edge across the memory round-trip.
+  `backward_slice` stops at the LOAD, capacity recovery fails (falls back to 4-byte
+  stack local), guard linking fails (guards also go through spills).
+- **Approach:** Build a lazy stack-store index mapping stack offsets to STORE ops.
+  When `backward_slice` hits a LOAD from a stack offset, follow through the matching
+  STORE's value operand. Heuristic for multiple STOREs: pick highest seq before the
+  LOAD (overapproximation, safe — false links filtered by Z3 or fail capacity match).
+- Unblocks `mipsel-O0` in e2e (currently CONFIG_SKIP_ALL). Capacity recovery and
+  guard linking need zero changes — they already use backward_slice.
+- ~160 lines across 3 files. No circular imports (lazy index builder in dataflow.py).
+- Effort: ~2 days
+
 ### 6.7 General forward indexing analysis
 - BinAbsInspector checks every LOAD/STORE in function; we only check named copy sinks
 - Misses `buf[i] = x` indexing overflows with variable index
