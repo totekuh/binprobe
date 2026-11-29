@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import logging
 
+from ..analysis.allocs import _is_allocator, alloc_const_size, alloc_size_vns
 from ..analysis.caller_types import _parse_struct_type, caller_param_type
 from ..analysis.dataflow import SliceTooLarge, backward_slice
 from ..analysis.pointers import resolve_pointer
 from ..analysis.struct_fields import struct_field_capacity
 from ..ir.cfg import Dominators
-from ..ir.model import input_const, input_vn
+from ..ir.model import input_const, input_vn, op_output_vn
 
 
 def _addr_int(hexstr):
@@ -205,6 +206,52 @@ def _is_guarded(func, length_vns, write_blocks, dom):
     return False
 
 
+def _write_extent(store_group):
+    """Maximum byte offset reached by stores in the group."""
+    return max(off + sz for off, sz, _, _ in store_group)
+
+
+def _is_alloc_bounded(func, store_group, length_vns):
+    """True when the STORE group's base traces to a matching allocation.
+
+    Pattern: ``ptr = malloc(n);`` then gcc-inlined ``memcpy(ptr, src, n)`` as
+    a cascade of STORE ops.  The allocation IS the bound -- the inlined copy
+    can never overflow its own buffer.
+
+    Checks both constant-size allocs (size >= write extent) and variable-size
+    allocs (alloc size-arg varnodes overlap with the LOAD-derived length
+    varnodes that drive the STORE offsets).
+    """
+    if not store_group:
+        return False
+    _, _, _, sample_vn = store_group[0]
+    try:
+        base_slice, _ = backward_slice(func, sample_vn)
+    except SliceTooLarge:
+        return False
+
+    extent = _write_extent(store_group)
+
+    for call in func.calls:
+        callee = call.get("callee") or ""
+        if not _is_allocator(callee):
+            continue
+        ret_vn = op_output_vn(func.op(call["seq"]))
+        if ret_vn is None or ret_vn not in base_slice:
+            continue
+        # Dest traces to this allocator's return.
+        args = call.get("args", [])
+        # Constant-size alloc covers the write extent?
+        const_sz = alloc_const_size(callee, args)
+        if const_sz is not None and const_sz >= extent:
+            return True
+        # Variable-size alloc: size-arg varnodes overlap with length varnodes?
+        size_vns = alloc_size_vns(callee, args)
+        if size_vns and (size_vns & length_vns):
+            return True
+    return False
+
+
 def check_unguarded_stores(
     func,
     struct_map=None,
@@ -252,33 +299,37 @@ def check_unguarded_stores(
         first_seq = min(s for _, _, s, _ in store_group)
         first_op = func.ops[first_seq] if first_seq < len(func.ops) else {}
 
-        candidates.append(
-            {
-                "function": func.name,
-                "alloc_size": capacity,
-                "alloc_hex": hex(capacity),
-                "guard_const": None,
-                "guard_hex": None,
-                "gap": None,
-                "alloc_line": _addr_int(first_op.get("addr")),
-                "guard_line": None,
-                "alloc_call": cap_detail,
-                "guard_check": "no bounds check (inlined copy)",
-                "file": func.path,
-                "func_addr_hex": hex(_addr_int(func.entry)),
-                "sink": "inlined_memcpy",
-                "sink_addr": _addr_int(first_op.get("addr")),
-                "cmp_op": None,
-                "signed": False,
-                "inclusive": False,
-                "width_bits": 64,
-                "capacity_source": "struct",
-                "capacity_confidence": "medium",
-                "guard_type": "none",
-                "sink_type": "store_group",
-                "z3_status": "not_applicable",
-                "z3_witness": None,
-            }
-        )
+        cand = {
+            "function": func.name,
+            "alloc_size": capacity,
+            "alloc_hex": hex(capacity),
+            "guard_const": None,
+            "guard_hex": None,
+            "gap": None,
+            "alloc_line": _addr_int(first_op.get("addr")),
+            "guard_line": None,
+            "alloc_call": cap_detail,
+            "guard_check": "no bounds check (inlined copy)",
+            "file": func.path,
+            "func_addr_hex": hex(_addr_int(func.entry)),
+            "sink": "inlined_memcpy",
+            "sink_addr": _addr_int(first_op.get("addr")),
+            "cmp_op": None,
+            "signed": False,
+            "inclusive": False,
+            "width_bits": 64,
+            "capacity_source": "struct",
+            "capacity_confidence": "medium",
+            "guard_type": "none",
+            "sink_type": "store_group",
+            "z3_status": "not_applicable",
+            "z3_witness": None,
+        }
+
+        if _is_alloc_bounded(func, store_group, length_vns):
+            cand["alloc_bounded"] = True
+            cand["capacity_confidence"] = "low"
+
+        candidates.append(cand)
 
     return candidates

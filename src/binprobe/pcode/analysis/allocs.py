@@ -132,6 +132,40 @@ def _lone_const_size(args):
     return plausible[0] if len(plausible) == 1 else None
 
 
+def alloc_const_size(callee, args):
+    """Constant allocation size in bytes from a call's args, or ``None``.
+
+    Delegates to the internal ``_alloc_size`` helper.  Exposed as public API so
+    both the CALL-based and STORE-based unguarded checkers can use it.
+    """
+    return _alloc_size(callee, args)
+
+
+def alloc_size_vns(callee, args):
+    """Varnode ids of the allocator's size argument(s), or empty set.
+
+    Known allocators use their spec'd size (and count) positions; unknown
+    ``alloc``-substring wrappers check every variable argument.  Shared by
+    the CALL-based and STORE-based unguarded checkers.
+    """
+    if callee in SKIP_ALLOCATORS:
+        return set()
+    spec = ALLOC_SPECS.get(callee)
+    if spec is not None:
+        indices = [spec["size"]]
+        if "count" in spec:
+            indices.append(spec["count"])
+        out = set()
+        for idx in indices:
+            if idx < len(args):
+                v = input_vn(args[idx])
+                if v is not None:
+                    out.add(v)
+        return out
+    # Unknown wrapper: any variable arg could be the size.
+    return {input_vn(a) for a in args if input_vn(a) is not None}
+
+
 def find_allocations(func):
     """All constant-sized allocations.
 
