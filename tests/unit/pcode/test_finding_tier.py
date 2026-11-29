@@ -153,6 +153,51 @@ class TestNeedsContext:
         assert classify_tier(c) == "needs-context"
 
 
+class TestUnsignedWrapArtifact:
+    """Candidates tagged unsigned_wrap_artifact always get tier 'suspected'."""
+
+    def test_wrap_artifact_overrides_confirmed_bounded(self):
+        c = {
+            "guard_type": "wrong_bound",
+            "capacity_confidence": "high",
+            "unsigned_wrap_artifact": True,
+        }
+        assert classify_tier(c) == "suspected"
+
+    def test_wrap_artifact_overrides_confirmed_local(self):
+        c = {
+            "guard_type": "wrong_bound",
+            "capacity_confidence": "medium",
+            "unsigned_wrap_artifact": True,
+        }
+        assert classify_tier(c) == "suspected"
+
+    def test_wrap_artifact_low_conf_still_suspected(self):
+        c = {
+            "guard_type": "wrong_bound",
+            "capacity_confidence": "low",
+            "unsigned_wrap_artifact": True,
+        }
+        assert classify_tier(c) == "suspected"
+
+    def test_wrap_artifact_false_does_not_affect_tier(self):
+        c = {
+            "guard_type": "wrong_bound",
+            "capacity_confidence": "high",
+            "unsigned_wrap_artifact": False,
+        }
+        assert classify_tier(c) == "confirmed-bounded"
+
+    def test_jni_boundary_takes_priority_over_wrap(self):
+        c = {
+            "guard_type": "wrong_bound",
+            "capacity_confidence": "high",
+            "unsigned_wrap_artifact": True,
+            "jni_boundary": True,
+        }
+        assert classify_tier(c) == "needs-context"
+
+
 class TestDefaults:
     def test_missing_guard_type_defaults_suspected(self):
         assert classify_tier({"capacity_confidence": "high"}) == "confirmed-local"
