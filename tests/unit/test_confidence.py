@@ -40,3 +40,17 @@ class TestAtLeast:
 
     def test_empty_list(self):
         assert Confidence.at_least([], "high") == []
+
+    def test_prefers_top_level_confidence(self):
+        items = [
+            {"confidence": "high", "capacity_confidence": "low"},
+            {"confidence": "low", "capacity_confidence": "high"},
+        ]
+        result = Confidence.at_least(items, "high")
+        assert len(result) == 1
+        assert result[0]["confidence"] == "high"
+
+    def test_falls_back_to_capacity_confidence(self):
+        items = [{"capacity_confidence": "medium"}]
+        result = Confidence.at_least(items, "medium")
+        assert len(result) == 1

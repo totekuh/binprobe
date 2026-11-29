@@ -17,4 +17,8 @@ class Confidence(str, enum.Enum):
     @classmethod
     def at_least(cls, items, min_level):
         threshold = cls.rank(min_level)
-        return [c for c in items if cls.rank(c.get("capacity_confidence", "")) >= threshold]
+        return [
+            c
+            for c in items
+            if cls.rank(c.get("confidence") or c.get("capacity_confidence", "")) >= threshold
+        ]
