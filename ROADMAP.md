@@ -516,7 +516,7 @@ enhancement on top of criteria-based walk: same infra, better Z3 reasoning layer
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 13 CVEs integrated, 10 PASS + 1 partial (5 overflow + 1 store-extent + 1 cmd injection + 3 int overflow + 1 unguarded-store) + 1 xfail + 1 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
+- **Status:** 14 CVEs integrated, 10 PASS + 1 partial (5 overflow + 1 store-extent + 1 cmd injection + 3 int overflow + 1 unguarded-store) + 2 xfail + 1 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
@@ -843,8 +843,11 @@ Not every-commit — release gate / weekly.
   adds overflow check.
 - **Build:** trivial. Tiny C library, Makefile, zero deps.
   `git clone https://github.com/mborgerding/kissfft.git && git checkout 8a8e66e^`.
-- **Detection:** int-overflow checker, both-variable multiplication.
-  `KISS_FFT_MALLOC` is a macro expanding to `malloc` by default.
+- **Detection:** xfail (32-bit binary). The wrapping `INT_MULT` (`dimOther * (dimReal+2)`)
+  is buried under an `INT_ADD` chain in the allocator size argument. The int-overflow
+  checker traces the top-level op (ADD) but does not find wrapping MULT as a sub-term
+  of a sum. 4 other int-overflow findings confirmed in the library. Needs checker
+  enhancement to walk through ADD operands looking for wrapping sub-expressions.
 - **Source:** <https://github.com/mborgerding/kissfft/commit/8a8e66e33d692bad1376fe7904d87d767730537f>
 
 #### CVE-12: CVE-2020-35738 — WavPack integer overflow in sample buffer allocation
