@@ -32,7 +32,7 @@ bitcode.
 | False guard bypass (solver signals "no upper bound" to unguarded checker) | Nobody distinguishes protocol checks from real bounds |
 | Cross-function capacity via alloc map + 3-frame caller walk with deref-local | Nobody tracks allocations across call boundaries |
 | RSP-relative stack local capacity (precise offset matching) | Nobody links stack locals to copy destinations |
-| CVE ground-truth testing (9 PASS + 1 partial: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356, CVE-2014-9766, CVE-2026-102805, CVE-2020-12654) | Nobody tests against known CVEs |
+| CVE ground-truth testing (10 PASS + 1 partial: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356, CVE-2014-9766, CVE-2026-102805, CVE-2020-12654, CVE-2020-35738) | Nobody tests against known CVEs |
 | Command injection provenance with Z3 chain liveness (CWE-78) | cwe_checker: backward taint only, no chain validation |
 | Standalone CLI on stripped .ko, no Ghidra GUI | BinAbsInspector/GhiHorn: Ghidra plugins only |
 
@@ -516,7 +516,7 @@ enhancement on top of criteria-based walk: same infra, better Z3 reasoning layer
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 12 CVEs integrated, 9 PASS + 1 partial (5 overflow + 1 store-extent + 1 cmd injection + 2 int overflow + 1 unguarded-store) + 1 xfail + 1 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
+- **Status:** 13 CVEs integrated, 10 PASS + 1 partial (5 overflow + 1 store-extent + 1 cmd injection + 3 int overflow + 1 unguarded-store) + 1 xfail + 1 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
@@ -859,7 +859,8 @@ Not every-commit — release gate / weekly.
   `num_chans`.
 - **Build:** easy. Autotools or CMake, zero required deps.
   `git clone https://github.com/dbry/WavPack.git && git checkout 89df160^`.
-- **Detection:** int-overflow checker, var*const pattern.
+- **Detection:** PASS. int-overflow checker, var*const pattern. Ghidra names the function
+  `pack_init` (inlined from `WavpackPackInit`). `malloc` wraps 32-bit, confirmed by Z3.
 - **Source:** <https://github.com/dbry/WavPack/commit/89df160596132e3bd666322e1c20b2ebd4b92cd0>
 
 #### CVE-13: CVE-2022-27114 — HTMLDoc integer overflow in image allocation
