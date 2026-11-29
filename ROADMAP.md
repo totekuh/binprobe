@@ -970,47 +970,35 @@ Carried forward from sessions 2–3. Priority order.
 
 ## Session Log
 
-### Session 16 — Caller-site arg_types wiring, CVE-2020-12654 PASS
+### Session 16 — arg_types wiring, MULT-under-ADD fix, 4 new CVEs
 
 **Completed:**
 - **Schema v9 `arg_types` wired into unguarded-stores capacity recovery.** New
   `caller_types.py` module (110 lines) extracted from `callers.py` (400-line limit).
-  `_parse_struct_type` filters primitives via `_PRIMITIVE_NAMES` frozenset.
   `caller_param_type(func, dest_vn, caller_ctx)` reads `arg_types` from caller CALL
-  records, returns struct name when all callers agree. Fallback chain in `_recover_capacity`:
-  varnode type → caller arg_types → infer_type → struct_field_gap.
-- **`_base_type_name` highvar fallback.** `func.varnodes` keyed by vn id (`v8`), not
-  highvar name (`priv`). `resolve_pointer` returns base_key like `priv/RDI:8`, splitting
-  gives `priv` (highvar). Fixed: iterate varnodes to find matching highvar. Also added
-  `_parse_struct_type` filtering to prevent primitives (`u8`) from being returned as
-  struct names.
-- **`CheckContext.caller_ctx` plumbing.** Added `caller_ctx: dict | None = None` to
-  `CheckContext`. `detector.py` passes it to `base_ctx`. `UnguardedStoreChecker` wrapper
-  passes `ctx.caller_ctx` through.
+  records, returns struct name when all callers agree. `_base_type_name` fixed with
+  highvar fallback + `_parse_struct_type` primitive filtering.
 - **CVE-2020-12654 (mwifiex WMM overflow) PASS.** Capacity 230 from struct_map
-  `mwifiex_private` field gap 498..728. The fix was the highvar fallback — DWARF already
-  typed the varnode as `mwifiex_private *`, the lookup was just broken.
-- **CVE-2020-12653 still blocked.** gcc inlines `mwifiex_cmd_append_vsie_tlv` via tail
-  call (JMP), no CALL boundary in pcode. Neither arg_types nor varnode type can help.
+  `mwifiex_private` via DWARF varnode type (highvar fallback fix).
+- **MULT-under-ADD trace in int-overflow checker.** `_trace_arith` follows through
+  both-variable `INT_ADD` operands to find wrapping `INT_MULT`/`INT_LEFT` underneath.
+  Fixes detection of `malloc(a + b*c)` patterns. ~5 lines changed in `int_overflow.py`.
+- **CVE-2020-35738 (WavPack) PASS.** `pack_init`: var*const int overflow in malloc.
+- **CVE-2026-41445 (KissFFT) PASS.** `kiss_fftndr_alloc`: both-variable int overflow,
+  32-bit binary. Required MULT-under-ADD fix + 32-bit build (`gcc -m32`).
+- **CVE-2022-27114 (HTMLDoc) PASS.** `image_load_jpeg` + `image_load_png`: three-term
+  `width*height*depth` product wraps 32-bit int. gcc preserves 32-bit MULT on x86-64.
+- **Removed redundant HANDOFF files** (covered by ROADMAP session log).
 - **ghidra-decomp upgraded to 1.5.6 (local).** `uv add` with path source for schema v9.
-- **17 new unit tests:** `TestParseStructType` (8), `TestCallerParamType` (7),
-  `TestCheckUnguardedStoresCallerType` (2).
 
-**Test status:** 487 unit (was 463), all pass. E2e: 9 PASS + 1 partial + 1 xfail + 1 skipped.
+**Test status:** 492 unit (was 463), all pass. 15 CVEs: 12 PASS + 1 partial + 1 xfail + 1 skipped.
 
-**Files created:**
-- `src/binprobe/pcode/analysis/caller_types.py` (110 lines)
-
-**Files modified:**
-- `src/binprobe/pcode/solving/unguarded_stores.py` (282 lines — highvar fallback, primitive
-  filtering, caller_ctx param, arg_types fallback in _recover_capacity)
-- `src/binprobe/pcode/checkers/__init__.py` (126 lines — caller_ctx field)
-- `src/binprobe/pcode/checkers/unguarded_stores.py` (22 lines — pass caller_ctx)
-- `src/binprobe/pcode/detector.py` (272 lines — pass caller_ctx to base_ctx)
-- `tests/unit/_pcode_builders.py` (109 lines — calls() arg_types, call_with_addr helper)
-- `tests/unit/solving/test_unguarded_stores.py` (380 lines — 17 new tests)
-- `tests/e2e/cve/CVE-2020-12654/cve.toml` (outcome pass, capacity 230)
-- `pyproject.toml` (uv.sources for local ghidra-decomp 1.5.6)
+**Commits:**
+- `ab9382a` feat: wire schema v9 arg_types into unguarded-stores (CVE-2020-12654 PASS)
+- `919d76f` chore: remove redundant HANDOFF files
+- `2b82c4b` test: CVE-2020-35738 WavPack PASS
+- `320374c` feat: trace MULT under ADD chains in int-overflow checker (CVE-2026-41445 PASS)
+- `8d540cb` test: CVE-2022-27114 HTMLDoc PASS
 
 ### Session 15 — Documentation, new CVE candidates
 

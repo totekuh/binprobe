@@ -26,11 +26,11 @@ compare, command injection), `structural/`, `unguarded/`.
 
 The end-to-end suite also includes CVE rediscovery tests (`tests/e2e/cve/`). Precompiled
 binaries with `cve.toml` metadata are tested against expected findings. Run with `make e2e`
-(set `BINPROBE_CVE=1` to include CVE tests). Currently: 12 CVEs integrated, 8 PASS
+(set `BINPROBE_CVE=1` to include CVE tests). Currently: 15 CVEs integrated, 12 PASS
 (CVE-2017-14491, CVE-2017-14493, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490,
-CVE-2026-36356, CVE-2014-9766, CVE-2026-102805), 1 partial (CVE-2020-8597:
-`eap_response` PASS, `eap_request` xfail), 2 xfail (CVE-2015-5297, CVE-2020-8597
-`eap_request`), 2 skipped (CVE-2020-12653, CVE-2020-12654).
+CVE-2026-36356, CVE-2014-9766, CVE-2026-102805, CVE-2020-12654, CVE-2020-35738,
+CVE-2026-41445, CVE-2022-27114), 1 partial (CVE-2020-8597: `eap_response` PASS,
+`eap_request` xfail), 1 xfail (CVE-2015-5297), 1 skipped (CVE-2020-12653).
 
 ### Requirements
 
