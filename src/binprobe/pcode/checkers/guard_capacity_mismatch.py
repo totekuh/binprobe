@@ -12,8 +12,8 @@ from . import CheckContext, Checker
 log = logging.getLogger(__name__)
 
 # Overflow bytes above this threshold are unsigned-wrap artifacts from the Z3
-# bitvector model, not real overflows.  No real buffer overflow produces 2+ GB.
-_WRAP_ARTIFACT_THRESHOLD = 0x80000000
+# bitvector model, not real overflows.  No real buffer overflow produces 1+ GB.
+_WRAP_ARTIFACT_THRESHOLD = 0x40000000
 
 
 def _addr_int(hexstr):

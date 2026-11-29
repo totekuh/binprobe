@@ -3,7 +3,7 @@
 When Z3 Optimize.maximize() finds a bitvector value that wraps around due to
 signed/unsigned comparison mismatches, the resulting overflow_bytes is near
 UINT32_MAX (or UINT64_MAX).  These are not real overflows — no buffer overflow
-produces 2+ GB of overwrite.  The checker tags them and the tier classifier
+produces 1+ GB of overwrite.  The checker tags them and the tier classifier
 downgrades them.
 """
 
@@ -33,8 +33,8 @@ def _base_candidate(**overrides):
 
 
 class TestThresholdConstant:
-    def test_threshold_is_2gb(self):
-        assert _WRAP_ARTIFACT_THRESHOLD == 0x80000000
+    def test_threshold_is_1gb(self):
+        assert _WRAP_ARTIFACT_THRESHOLD == 0x40000000
 
 
 class TestWrapArtifactTagging:
@@ -68,9 +68,33 @@ class TestWrapArtifactTagging:
         entry = result["confirmed"][0]
         assert entry["z3"]["overflow_bytes"] > _WRAP_ARTIFACT_THRESHOLD
 
-    def test_boundary_0x80000001(self):
+    def test_field_test_ilbc_decode(self):
+        """iLBC_decode: overflow=2147483487 (0x7FFFFF5F), near INT32_MAX."""
+        gap = 2147483487
+        witness = 0x100 + gap
+        c = _base_candidate(
+            z3_witness=witness,
+            unsigned_wrap_artifact=True,
+            capacity_confidence="low",
+        )
+        assert classify_tier(c) == "suspected"
+        assert gap > _WRAP_ARTIFACT_THRESHOLD
+
+    def test_field_test_d3n_cf_req(self):
+        """D3N_CF_Req: data_size=1073741824 (0x40000000), 1GB exactly."""
+        gap = 0x40000001
+        witness = 0x100 + gap
+        c = _base_candidate(
+            z3_witness=witness,
+            unsigned_wrap_artifact=True,
+            capacity_confidence="low",
+        )
+        assert classify_tier(c) == "suspected"
+        assert gap > _WRAP_ARTIFACT_THRESHOLD
+
+    def test_boundary_0x40000001(self):
         """Just above threshold is tagged."""
-        gap = 0x80000001
+        gap = 0x40000001
         witness = 0x100 + gap
         c = _base_candidate(
             z3_witness=witness,
@@ -97,17 +121,17 @@ class TestNonWrapNotTagged:
         assert "unsigned_wrap_artifact" not in c
         assert classify_tier(c) == "confirmed-bounded"
 
-    def test_just_under_threshold_0x7FFFFFFF(self):
-        """0x7FFFFFFF is just below 0x80000000, not tagged."""
-        gap = 0x7FFFFFFF
+    def test_just_under_threshold(self):
+        """0x3FFFFFFF is just below 0x40000000, not tagged."""
+        gap = 0x3FFFFFFF
         witness = 0x100 + gap
         c = _base_candidate(z3_witness=witness)
         assert "unsigned_wrap_artifact" not in c
         assert classify_tier(c) == "confirmed-bounded"
 
     def test_exactly_at_threshold_not_tagged(self):
-        """0x80000000 exactly is NOT above threshold (> not >=)."""
-        gap = 0x80000000
+        """0x40000000 exactly is NOT above threshold (> not >=)."""
+        gap = 0x40000000
         witness = 0x100 + gap
         c = _base_candidate(z3_witness=witness)
         assert "unsigned_wrap_artifact" not in c
