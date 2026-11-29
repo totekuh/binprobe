@@ -205,3 +205,178 @@ class TestUnguardedCopyChecker:
         results = checker.check(ctx)
         assert len(results) == 1
         assert results[0]["guard_type"] == "none"
+
+
+class TestAllocBoundedSuppression:
+    """Alloc-bounded: ptr = malloc(n); memcpy(ptr, src, n) is not a real finding.
+
+    When the variable-sized alloc is the ONLY allocator call, ``find_allocations``
+    returns nothing (it only captures constant-sized allocs) and
+    ``recover_capacity`` yields ``None``, so the detector never reaches the
+    unguarded checker.  Real-world FPs happen when capacity comes from a *second*
+    constant allocation (unlinked fallback) or a stack local, while the
+    variable-sized alloc actually provides the destination buffer.  Each fixture
+    therefore includes a secondary constant-sized malloc to supply capacity.
+    """
+
+    def test_malloc_same_varnode_tagged(self):
+        # malloc(n) → vp, malloc(128) → vp2 (capacity donor), memcpy(vp, src, n).
+        ctx = _make_ctx(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "CALL", out="vp2", addr="1004"),
+                op(2, "CALL", addr="1010"),
+            ],
+            blocks=[blk(0, [], [], [0, 1, 2])],
+            calls=_calls(
+                [
+                    (0, "malloc", [vn("vn", 4)]),
+                    (1, "malloc", [const(128)]),
+                    (2, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        results = checker.check(ctx)
+        assert len(results) == 1
+        c = results[0]
+        assert c.get("alloc_bounded") is True
+        assert c["capacity_confidence"] == "low"
+        assert c["guard_type"] == "none"
+
+    def test_kmalloc_same_varnode_tagged(self):
+        # Same pattern with a kernel allocator (kmalloc).
+        ctx = _make_ctx(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "CALL", out="vp2", addr="1004"),
+                op(2, "CALL", addr="1010"),
+            ],
+            blocks=[blk(0, [], [], [0, 1, 2])],
+            calls=_calls(
+                [
+                    (0, "kmalloc", [vn("vn", 4), const(0x20)]),
+                    (1, "malloc", [const(128)]),
+                    (2, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        results = checker.check(ctx)
+        assert len(results) == 1
+        c = results[0]
+        assert c.get("alloc_bounded") is True
+        assert c["capacity_confidence"] == "low"
+
+    def test_unknown_allocator_tagged(self):
+        # Unknown allocator (name contains "alloc") with same varnode.
+        ctx = _make_ctx(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "CALL", out="vp2", addr="1004"),
+                op(2, "CALL", addr="1010"),
+            ],
+            blocks=[blk(0, [], [], [0, 1, 2])],
+            calls=_calls(
+                [
+                    (0, "amalloc_private", [const(0), vn("vn", 4), const(0)]),
+                    (1, "malloc", [const(128)]),
+                    (2, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        results = checker.check(ctx)
+        assert len(results) == 1
+        c = results[0]
+        assert c.get("alloc_bounded") is True
+        assert c["capacity_confidence"] == "low"
+
+    def test_length_via_zext_tagged(self):
+        # malloc(n) + memcpy(ptr, src, ZEXT(n)) -- length is a zero-extension
+        # of the alloc size arg.  Backward-slice convergence should still match.
+        ctx = _make_ctx(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "CALL", out="vp2", addr="1004"),
+                op(2, "INT_ZEXT", out="vn_ext", ins=[vn("vn")]),
+                op(3, "CALL", addr="1010"),
+            ],
+            blocks=[blk(0, [], [], [0, 1, 2, 3])],
+            calls=_calls(
+                [
+                    (0, "malloc", [vn("vn", 4)]),
+                    (1, "malloc", [const(128)]),
+                    (3, "memcpy", [vn("vp"), vn("vsrc"), vn("vn_ext", 8)]),
+                ]
+            ),
+        )
+        results = checker.check(ctx)
+        assert len(results) == 1
+        c = results[0]
+        assert c.get("alloc_bounded") is True
+        assert c["capacity_confidence"] == "low"
+
+    def test_dest_not_from_alloc_fires_normally(self):
+        # memcpy where dest is a function parameter, not from an allocation.
+        # The checker should fire without alloc_bounded.
+        ctx = _make_ctx(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "CALL", addr="1010"),
+            ],
+            blocks=[blk(0, [], [], [0, 1])],
+            calls=_calls(
+                [
+                    (0, "malloc", [const(64)]),
+                    # dest is "vdest" (a param), not "vp" (malloc return)
+                    (1, "memcpy", [vn("vdest"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        results = checker.check(ctx)
+        assert len(results) == 1
+        c = results[0]
+        assert c.get("alloc_bounded") is None or c.get("alloc_bounded") is False
+
+    def test_different_length_fires_normally(self):
+        # malloc(vn_alloc) + memcpy(ptr, src, vn_copy) -- different varnodes.
+        # Second constant malloc provides capacity for the checker to run.
+        ctx = _make_ctx(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "CALL", out="vp2", addr="1004"),
+                op(2, "CALL", addr="1010"),
+            ],
+            blocks=[blk(0, [], [], [0, 1, 2])],
+            calls=_calls(
+                [
+                    (0, "malloc", [vn("vn_alloc", 4)]),
+                    (1, "malloc", [const(128)]),
+                    (2, "memcpy", [vn("vp"), vn("vsrc"), vn("vn_copy", 4)]),
+                ]
+            ),
+        )
+        results = checker.check(ctx)
+        assert len(results) == 1
+        c = results[0]
+        assert c.get("alloc_bounded") is None or c.get("alloc_bounded") is False
+
+    def test_const_alloc_variable_length_fires_normally(self):
+        # malloc(CONSTANT) + memcpy(ptr, src, variable) -- fixed-size alloc with
+        # variable copy length.  This IS a real unguarded finding.
+        ctx = _make_ctx(
+            ops=[
+                op(0, "CALL", out="vp", addr="1000"),
+                op(1, "CALL", addr="1010"),
+            ],
+            blocks=[blk(0, [], [], [0, 1])],
+            calls=_calls(
+                [
+                    (0, "malloc", [const(64)]),
+                    (1, "memcpy", [vn("vp"), vn("vsrc"), vn("vn", 4)]),
+                ]
+            ),
+        )
+        results = checker.check(ctx)
+        assert len(results) == 1
+        c = results[0]
+        # Constant alloc + variable length is NOT alloc-bounded.
+        assert c.get("alloc_bounded") is None or c.get("alloc_bounded") is False
