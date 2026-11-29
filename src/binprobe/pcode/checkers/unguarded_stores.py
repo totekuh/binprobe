@@ -14,4 +14,9 @@ class UnguardedStoreChecker(Checker):
     scope = "function"
 
     def check(self, ctx: CheckContext) -> list[dict]:
-        return check_unguarded_stores(ctx.func, ctx.struct_map, ctx.global_field_caps)
+        return check_unguarded_stores(
+            ctx.func,
+            ctx.struct_map,
+            ctx.global_field_caps,
+            caller_ctx=ctx.caller_ctx,
+        )

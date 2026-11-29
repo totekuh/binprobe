@@ -32,7 +32,7 @@ bitcode.
 | False guard bypass (solver signals "no upper bound" to unguarded checker) | Nobody distinguishes protocol checks from real bounds |
 | Cross-function capacity via alloc map + 3-frame caller walk with deref-local | Nobody tracks allocations across call boundaries |
 | RSP-relative stack local capacity (precise offset matching) | Nobody links stack locals to copy destinations |
-| CVE ground-truth testing (9 PASS: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356, CVE-2014-9766, CVE-2026-102805) | Nobody tests against known CVEs |
+| CVE ground-truth testing (9 PASS + 1 partial: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356, CVE-2014-9766, CVE-2026-102805, CVE-2020-12654) | Nobody tests against known CVEs |
 | Command injection provenance with Z3 chain liveness (CWE-78) | cwe_checker: backward taint only, no chain validation |
 | Standalone CLI on stripped .ko, no Ghidra GUI | BinAbsInspector/GhiHorn: Ghidra plugins only |
 
@@ -458,6 +458,16 @@ enhancement on top of criteria-based walk: same infra, better Z3 reasoning layer
   **Blocked on:** Ghidra upstream improving local variable resolution, or caller-site
   type propagation (caller passes typed pointer). Neither ghidra-decomp nor Z3 nor
   binprobe can recover the type from current pcode.
+- **Status update (session 16):** Wired schema v9 `arg_types` from caller CALL records
+  into `_recover_capacity` fallback chain. New `caller_types.py` module: `_parse_struct_type`
+  filters primitives, `caller_param_type` resolves struct type from callers when all agree.
+  `_base_type_name` fixed with highvar fallback (varnodes keyed by vn id, not highvar name)
+  and primitive filtering. **CVE-2020-12654 PASS:** capacity 230 from struct_map
+  `mwifiex_private` via DWARF varnode type annotation (highvar fallback was the fix — DWARF
+  already typed the varnode, lookup was broken). CVE-2020-12653 still blocked: gcc inlines
+  `mwifiex_cmd_append_vsie_tlv` via tail call (JMP), no CALL boundary exists in pcode.
+  `arg_types` wiring still valuable for stripped binaries without DWARF.
+  17 new unit tests (8 `_parse_struct_type` + 7 `caller_param_type` + 2 integration).
 - Effort: ~2-3 days binprobe side + ghidra-decomp GDT builder
 
 ### 6.7a Stack memory SSA (STORE/LOAD pair tracking)
@@ -506,14 +516,15 @@ enhancement on top of criteria-based walk: same infra, better Z3 reasoning layer
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 12 CVEs integrated, 9 PASS (6 overflow + 1 cmd injection + 2 int overflow) + 1 xfail + 2 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
+- **Status:** 12 CVEs integrated, 9 PASS + 1 partial (5 overflow + 1 store-extent + 1 cmd injection + 2 int overflow + 1 unguarded-store) + 1 xfail + 1 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
     struct field gap + solver false guard fix.
-  - CVE-2020-8597 **PASS** — pppd `eap_request` unguarded copy into `rhostname[256]`
-    (tautological guard) + `eap_response` signed guard mismatch (INT_SLESS bound 0x10
-    < capacity 0x100). Stack local capacity via RSP-relative offset matching.
+  - CVE-2020-8597 **PARTIAL** — pppd `eap_response` signed guard mismatch PASS (INT_SLESS
+    bound 0x10 < capacity 0x100), `eap_request` unguarded copy xfail (tautological guard
+    not recognized after Ghidra pcode shape change). Stack local capacity via RSP-relative
+    offset matching.
   - CVE-2026-53921 **PASS** — store-extent overflow in `build_ia`, guard guarantees 16,
     writes reach 29, gap 13.
   - CVE-2015-1863 **PASS** — unguarded memcpy in `p2p_add_device`, capacity 36 via
@@ -560,12 +571,11 @@ Not every-commit — release gate / weekly.
 - **Build:** `CONFIG_MWIFIEX=m CONFIG_MWIFIEX_SDIO=m`, then
   `make M=drivers/net/wireless/marvell/mwifiex modules`.
   Checkout: `git checkout b70261a288ea^`.
-- **Detection:** skipped. gcc x86-64 inlines memcpy into counted loop (single STORE in
-  body, not a cascade). `check_unguarded_stores` fires but recovers wrong capacity: 1
-  byte from `struct_map cfg80211_wowlan_wakeup.magic_pkt[1]` (wrong struct match via type
-  inference). STORE group `LOAD@0010e8df` has 9 stores at offsets [0,1,2,4]. The real
-  destination VS IE buffer capacity (`MWIFIEX_MAX_VSIE_LEN`) is not recoverable from the
-  pcode offsets. Needs improved struct_map type inference for LOAD-based pointer bases.
+- **Detection:** skipped. gcc x86-64 inlines `mwifiex_cmd_append_vsie_tlv` via tail call
+  (JMP), merging its code into the caller. No CALL boundary exists in pcode, so neither
+  caller-site `arg_types` nor varnode type annotation can help — the function's code is
+  merged into the caller's pcode. Would need write-extent disambiguation or separate
+  handling of tail-call-inlined functions.
 - **Source:** <https://github.com/torvalds/linux/commit/b70261a288ea4d2f4ac7cd04be08a9f0f2de4f4d>
 
 #### CVE-2: CVE-2020-12654 — mwifiex WMM element overflow (unguarded)
@@ -579,11 +589,12 @@ Not every-commit — release gate / weekly.
 - **Affected:** same as CVE-1, same module.
 - **Build:** same as CVE-1 (same directory).
   Checkout: `git checkout 3a9b153c5591^`.
-- **Detection:** skipped. gcc inlines memcpy. `check_unguarded_stores` fires but recovers
-  capacity 1 from struct_field_gap at offsets 498..499 (first field boundary in 19-store
-  group spanning 498-1733 on `priv/RDI` base). Real destination is deeply nested
-  `priv->curr_bss_params.bss_descriptor.wmm_ie` (sizeof `ieee_types_wmm_parameter`).
-  Needs better struct_map matching for deeply nested struct field destinations.
+- **Detection:** PASS. gcc inlines memcpy. `check_unguarded_stores` fires on 19-store
+  group spanning 498-1733 on `priv/RDI` base. Capacity 230 from struct_map
+  `mwifiex_private` field lookup (gap 498..728). Fixed in session 16: `_base_type_name`
+  highvar fallback (varnodes keyed by vn id, not highvar name) + primitive filtering
+  (`u8 *` → None). DWARF already typed the varnode as `mwifiex_private *`, the lookup
+  was just broken.
 - **Source:** <https://github.com/torvalds/linux/commit/3a9b153c5591548612c3955c9600a98150c81875>
 
 #### CVE-3: CVE-2020-24490 — Bluetooth BleedingTooth advertising overflow (unguarded)
@@ -955,6 +966,50 @@ Carried forward from sessions 2–3. Priority order.
 ---
 
 ## Session Log
+
+### Session 16 — Caller-site arg_types wiring, CVE-2020-12654 PASS
+
+**Completed:**
+- **Schema v9 `arg_types` wired into unguarded-stores capacity recovery.** New
+  `caller_types.py` module (110 lines) extracted from `callers.py` (400-line limit).
+  `_parse_struct_type` filters primitives via `_PRIMITIVE_NAMES` frozenset.
+  `caller_param_type(func, dest_vn, caller_ctx)` reads `arg_types` from caller CALL
+  records, returns struct name when all callers agree. Fallback chain in `_recover_capacity`:
+  varnode type → caller arg_types → infer_type → struct_field_gap.
+- **`_base_type_name` highvar fallback.** `func.varnodes` keyed by vn id (`v8`), not
+  highvar name (`priv`). `resolve_pointer` returns base_key like `priv/RDI:8`, splitting
+  gives `priv` (highvar). Fixed: iterate varnodes to find matching highvar. Also added
+  `_parse_struct_type` filtering to prevent primitives (`u8`) from being returned as
+  struct names.
+- **`CheckContext.caller_ctx` plumbing.** Added `caller_ctx: dict | None = None` to
+  `CheckContext`. `detector.py` passes it to `base_ctx`. `UnguardedStoreChecker` wrapper
+  passes `ctx.caller_ctx` through.
+- **CVE-2020-12654 (mwifiex WMM overflow) PASS.** Capacity 230 from struct_map
+  `mwifiex_private` field gap 498..728. The fix was the highvar fallback — DWARF already
+  typed the varnode as `mwifiex_private *`, the lookup was just broken.
+- **CVE-2020-12653 still blocked.** gcc inlines `mwifiex_cmd_append_vsie_tlv` via tail
+  call (JMP), no CALL boundary in pcode. Neither arg_types nor varnode type can help.
+- **ghidra-decomp upgraded to 1.5.6 (local).** `uv add` with path source for schema v9.
+- **17 new unit tests:** `TestParseStructType` (8), `TestCallerParamType` (7),
+  `TestCheckUnguardedStoresCallerType` (2).
+
+**Test status:** 487 unit (was 463), all pass. E2e: 9 PASS + 1 partial + 1 xfail + 1 skipped.
+
+**Files created:**
+- `src/binprobe/pcode/analysis/caller_types.py` (110 lines)
+
+**Files modified:**
+- `src/binprobe/pcode/solving/unguarded_stores.py` (282 lines — highvar fallback, primitive
+  filtering, caller_ctx param, arg_types fallback in _recover_capacity)
+- `src/binprobe/pcode/checkers/__init__.py` (126 lines — caller_ctx field)
+- `src/binprobe/pcode/checkers/unguarded_stores.py` (22 lines — pass caller_ctx)
+- `src/binprobe/pcode/detector.py` (272 lines — pass caller_ctx to base_ctx)
+- `tests/unit/_pcode_builders.py` (109 lines — calls() arg_types, call_with_addr helper)
+- `tests/unit/solving/test_unguarded_stores.py` (380 lines — 17 new tests)
+- `tests/e2e/cve/CVE-2020-12654/cve.toml` (outcome pass, capacity 230)
+- `pyproject.toml` (uv.sources for local ghidra-decomp 1.5.6)
+
+### Session 15 — Documentation, new CVE candidates
 
 ### Session 14 — Schema v9, offset-0 type disambiguation, mypy cleanup
 

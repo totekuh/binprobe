@@ -67,3 +67,6 @@ packages = ["src/binprobe"]
 
 [tool.hatch.version]
 path = "src/binprobe/__init__.py"
+
+[tool.uv.sources]
+ghidra-decomp = { path = "/home/witchtape/tools/ghidra-decomp" }

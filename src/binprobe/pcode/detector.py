@@ -107,6 +107,7 @@ def detect_in_func(
         compare_list=cmp_list,
         struct_map=struct_map,
         global_field_caps=global_field_caps,
+        caller_ctx=caller_ctx,
     )
 
     out = []

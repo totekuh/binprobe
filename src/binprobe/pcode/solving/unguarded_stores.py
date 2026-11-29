@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 
+from ..analysis.caller_types import _parse_struct_type, caller_param_type
 from ..analysis.dataflow import SliceTooLarge, backward_slice
 from ..analysis.pointers import resolve_pointer
 from ..analysis.struct_fields import struct_field_capacity
@@ -86,18 +87,21 @@ def _base_type_name(func, store_group):
     base_vn_id = base_key.split("/")[0] if "/" in base_key else base_key
     vn_info = func.varnodes.get(base_vn_id)
     if vn_info is None:
+        for info in func.varnodes.values():
+            if info.get("highvar") == base_vn_id:
+                vn_info = info
+                break
+    if vn_info is None:
         return None
-    vn_type = vn_info.get("type", "")
-    if not vn_type or vn_type == "undefined" or "*" not in vn_type:
-        return None
-    return vn_type.replace("*", "").strip()
+    return _parse_struct_type(vn_info.get("type", ""))
 
 
-def _recover_capacity(func, store_group, struct_map, global_field_caps):
+def _recover_capacity(func, store_group, struct_map, global_field_caps, caller_ctx=None):
     """Recover destination capacity for a STORE group.
 
-    Tries varnode type annotation first (direct struct name), then offset-based
-    type inference, then struct_field_gap.
+    Tries varnode type annotation first (direct struct name), then caller-site
+    ``arg_types`` (schema v9), then offset-based type inference, then
+    struct_field_gap.
     Returns ``(capacity, detail)`` or ``(None, None)``.
     """
     nonzero = [(off, sz, seq, dvn) for off, sz, seq, dvn in store_group if off > 0]
@@ -110,6 +114,9 @@ def _recover_capacity(func, store_group, struct_map, global_field_caps):
 
     if struct_map is not None:
         type_name = _base_type_name(func, nonzero)
+        if type_name is None and caller_ctx is not None:
+            _, _, _, sample_vn = nonzero[0]
+            type_name = caller_param_type(func, sample_vn, caller_ctx)
         if type_name is None:
             _, _, _, sample_vn = nonzero[0]
             base_key, _ = resolve_pointer(func, sample_vn)
@@ -197,7 +204,12 @@ def _addr_int(hexstr):
         return 0
 
 
-def check_unguarded_stores(func, struct_map=None, global_field_caps=None) -> list[dict]:
+def check_unguarded_stores(
+    func,
+    struct_map=None,
+    global_field_caps=None,
+    caller_ctx=None,
+) -> list[dict]:
     """Detect unguarded inlined copies (STORE-based, no CALL sink).
 
     Returns a list of candidate dicts, or empty list.
@@ -217,7 +229,13 @@ def check_unguarded_stores(func, struct_map=None, global_field_caps=None) -> lis
         if not length_vns:
             continue
 
-        capacity, cap_detail = _recover_capacity(func, store_group, struct_map, global_field_caps)
+        capacity, cap_detail = _recover_capacity(
+            func,
+            store_group,
+            struct_map,
+            global_field_caps,
+            caller_ctx=caller_ctx,
+        )
         if capacity is None:
             continue
 

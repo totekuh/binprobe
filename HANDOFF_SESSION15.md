@@ -39,4 +39,4 @@
 ## Test Status
 - **Unit:** 470 passed, 0 failed
 - **E2e:** 1258 passed, 214 skipped (110 RISC-V + 104 gcc-O0), 0 failed
-- **CVE:** 12 integrated (9 PASS + 1 xfail + 2 skipped), 3 new candidates roadmapped
+- **CVE:** 12 integrated (8 PASS + 1 partial + 1 xfail + 2 skipped), 3 new candidates roadmapped

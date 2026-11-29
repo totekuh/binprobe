@@ -35,6 +35,7 @@ class CheckContext:
     compare_list: list = field(default_factory=list)
     struct_map: object = None
     global_field_caps: dict | None = None
+    caller_ctx: dict | None = None
     # Sink-level (None for function-level checkers)
     sink: object = None
     capacity: int | None = None

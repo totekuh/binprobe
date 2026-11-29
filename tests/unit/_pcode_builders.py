@@ -89,5 +89,21 @@ def func_dict(name, ops=(), blocks=(), calls=(), varnodes=(), locals_=(), entry=
 
 
 def calls(specs):
-    """specs: list of (seq, callee, [args]) -> calls list."""
-    return [{"seq": s, "callee": c, "args": a} for s, c, a in specs]
+    """specs: list of (seq, callee, [args]) or (seq, callee, [args], [arg_types])."""
+    out = []
+    for item in specs:
+        if len(item) == 4:
+            s, c, a, at = item
+            out.append({"seq": s, "callee": c, "args": a, "arg_types": at})
+        else:
+            s, c, a = item
+            out.append({"seq": s, "callee": c, "args": a})
+    return out
+
+
+def call_with_addr(seq, callee, args, callee_addr, arg_types=None):
+    """Single call dict with callee_addr (for interprocedural tests)."""
+    d = {"seq": seq, "callee": callee, "args": args, "callee_addr": callee_addr}
+    if arg_types is not None:
+        d["arg_types"] = arg_types
+    return d

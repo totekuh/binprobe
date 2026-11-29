@@ -94,8 +94,8 @@ orchestrator:
   (output vn → defining seq), `block_of_seq`, `varnodes`, `rodata` (addr → value).
   `from_dict` validates loudly: `schema_version` in `{7, 8, 9}`, `ops` key present,
   `ops[i].seq == i`. Schema 8 adds pointer markers to varnode type annotations. Schema 9
-  (ghidra-decomp ≥1.5.6) adds `arg_types` and `return_type` to CALL records; not yet
-  consumed by the detector but accepted by the loader.
+  (ghidra-decomp ≥1.5.6) adds `arg_types` and `return_type` to CALL records. `arg_types`
+  consumed by `caller_types.py` for struct type recovery in unguarded-stores capacity.
 - `cfg.py` — iterative dominator sets from `succ`/`pred` (dominance is NOT in the JSON),
   iterated in reverse-postorder; `Dominators.dominates(a, b)`. `_entry_block` roots at the
   block whose start == `func.entry`.
@@ -111,7 +111,11 @@ orchestrator:
   constant factor when one of the two product args is constant (both-variable → skip).
   Dest is arg 0 unless overridden in `SINK_DEST` (`copy_to_user` → arg 1: the bounded
   buffer is its kernel source, not the user destination; also includes I/O sinks: `recv`,
-  `read`, `write`, `send`, `sendto`, `pread`, `pread64`, `recvfrom`). Wide-char sinks
+  `read`, `write`, `send`, `sendto`, `pread`, `pread64`, `recvfrom`). Core copy sinks:
+  `memcpy`, `memmove`, `memset`, `strncpy`, `strncat`, `strlcpy`, `strlcat`, `snprintf`,
+  `vsnprintf`, `sprintf`, `vsprintf`, `fgets`, `stpcpy`, `stpncpy`, `strcat`, `strcpy`,
+  `strscpy`, `copy_from_user`, `copy_to_user`. Underscore-prefixed variants:
+  `__memcpy`, `__memmove`, `_memcpy`, `_memmove`, `_copy_from_user`. Wide-char sinks
   (`wmemcpy`, `wmemmove`, `wmemset`, `wcsncpy`, `wcsncat`) and NUL-terminated variants
   (`wcscpy`, `wcscat`, `gets`, `realpath`, `getwd`) are also tracked. Comparison sinks
   (`memcmp`, `strncmp`, `strncasecmp`, `bcmp`) detect read-OOB (CWE-125) using the same
@@ -147,6 +151,13 @@ orchestrator:
   cycle-safe). `_resolve_deref_local` bridges `&tracking_ptr` → pointed-to value for
   double-pointer patterns (`func(buf, ..., &pos)`). `base_varnode` follows transparent
   ops to the root varnode, with early-out for param vns (avoids SSA phi/indirect cycles).
+- `caller_types.py` — caller-site `arg_types` (schema v9) struct type recovery. Reads
+  `arg_types` from caller CALL records to recover the struct type of a callee's parameter
+  when the callee's own varnode type annotation is too generic (e.g. `u8 *`).
+  `_parse_struct_type` extracts struct name from pointer type, filtering primitives via
+  `_PRIMITIVE_NAMES` frozenset. `caller_param_type(func, dest_vn, caller_ctx)` walks
+  callers and returns struct name when all callers agree. Used by `_recover_capacity` in
+  `unguarded_stores.py` as a fallback between varnode type and offset-based inference.
 - `checkers.py` — backward-compat re-export stub. Real checker base moved to
   `pcode/checkers/` subpackage (see below).
 - `struct_map.py` — loads `struct_map.json` from ghidra-decomp `--struct-map`. Indexes
@@ -184,12 +195,14 @@ orchestrator:
   sibling size parameters via Z3 `Optimize.minimize`. Returns candidate dicts with
   `guard_type == "store_extent"`. Self-contained (builds own Dominators, branches,
   compare ops). V1 handles param-based destinations only (not struct-field pointers).
-- `unguarded_stores.py` — `check_unguarded_stores(func, struct_map, global_field_caps)`:
-  STORE-based unguarded copy detection for functions where gcc inlines memcpy into direct
-  STORE ops (zero CALL sinks). Groups STOREs by base pointer, computes write extent per
-  group, recovers capacity from struct_map or struct_field_gap. Returns candidates with
-  `guard_type == "unguarded_store"`. This is how CVE-2020-24490 (BleedingTooth) is detected:
-  37 STOREs on `hdev` base, extent exceeds `HCI_MAX_AD_LENGTH` (31 bytes).
+- `unguarded_stores.py` — `check_unguarded_stores(func, struct_map, global_field_caps,
+  caller_ctx=None)`: STORE-based unguarded copy detection for functions where gcc inlines
+  memcpy into direct STORE ops (zero CALL sinks). Groups STOREs by base pointer, computes
+  write extent per group. `_recover_capacity` fallback chain: varnode type annotation →
+  caller-site `arg_types` (schema v9, via `caller_param_type`) → offset-based `infer_type`
+  → `struct_field_gap`. Returns candidates with `guard_type == "unguarded_store"`. This is
+  how CVE-2020-24490 (BleedingTooth, capacity 31 from struct_map) and CVE-2020-12654
+  (mwifiex WMM overflow, capacity 230 from struct_map via varnode type) are detected.
 - `cmd_injection.py` — `check_cmd_injection(func)`: command injection provenance checker
   (CWE-78). Backward-slices the command argument of `system`/`popen`/`execve`/etc. and
   classifies non-constant origins (param, call_return, load). For stack buffers written by
@@ -229,7 +242,8 @@ orchestrator:
 **`pcode/checkers/` — checker subpackage**
 
 - `__init__.py` — `CheckContext` dataclass (single flat context with optional sink-level
-  fields), `Checker` base class with `name`/`scope`/`check()`, registry functions
+  fields; includes `caller_ctx: dict | None` for interprocedural type recovery),
+  `Checker` base class with `name`/`scope`/`check()`, registry functions
   (`sink_checkers`, `function_checkers`, `all_checkers`, `checker_names`). Lazy init avoids
   circular imports. `require_sink_fields()` validates and returns narrowed sink-level fields
   (`dom`, `sliced`, `capacity`, `len_vns`, `width_bytes`) or raises `ValueError`; sink
@@ -241,7 +255,8 @@ orchestrator:
 - `store_extent.py` — `StoreExtentChecker` (name="store-extent", scope="function"). Thin
   wrapper around solving/store_extent.py.
 - `unguarded_stores.py` — `UnguardedStoreChecker` (name="unguarded-store",
-  scope="function"). Thin wrapper around solving/unguarded_stores.py.
+  scope="function"). Thin wrapper around solving/unguarded_stores.py. Passes
+  `ctx.caller_ctx` through for schema v9 `arg_types` struct type recovery.
 - `cmd_injection.py` — `CmdInjectionChecker` (name="cmd", scope="function"). Thin wrapper
   around solving/cmd_injection.py.
 - `int_overflow.py` — `IntOverflowChecker` (name="int-overflow", scope="function"). Thin
@@ -495,7 +510,7 @@ make help           # list available targets
 - **CVE ground truth** (`tests/e2e/cve/`) — precompiled real-world binaries with `cve.toml`
   metadata. `test_cve.py` calls `run_scan()` and checks results against expected findings.
   SHA-256 hash verification on each binary before decomp (catches corrupt/overwritten
-  test binaries). 12 CVEs: 8 PASS + 1 partial + 1 xfail + 2 skipped.
+  test binaries). 12 CVEs: 9 PASS + 1 partial + 1 xfail + 1 skipped.
   CVE-2017-14491 (dnsmasq `add_resource_record` heap overflow) PASS,
   CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) PASS,
   CVE-2026-53921 (odhcpd `build_ia` store-extent overflow) PASS,
@@ -506,8 +521,8 @@ make help           # list available targets
   CVE-2014-9766 (pixman `_pixman_bits_image_init` both-variable int overflow in malloc size) PASS,
   CVE-2026-102805 (stb_image_write `stbi_write_png_to_mem` allocation size wrap) PASS,
   CVE-2015-5297 (pixman `general_composite_rect` pointer arithmetic wrap) xfail (not CWE-190, 32-bit only),
-  CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (inlined memcpy detected but capacity=1 from wrong struct_map match),
-  CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) skipped (inlined memcpy detected but capacity=1 from struct_field_gap on adjacent offsets).
+  CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (gcc inlines memcpy via tail call JMP, no CALL boundary in pcode),
+  CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) PASS (capacity 230 from struct_map `mwifiex_private` via varnode type + highvar fallback).
   Runs under `make e2e` with `BINPROBE_CVE=1`.
 
 The real driver is checked only **manually, outside the suite**: run the installed CLI
@@ -519,11 +534,11 @@ against the external `.ko` and confirm the known highs still surface.
   crossing it. Current largest is `int_overflow.py` (~399), `test_pcode_allocs.py` (~394),
   `test_pcode_alloc_map.py` (~383), `test_pcode_detect.py` (~375),
   `test_pcode_capacity.py` (~372), `test_cache.py` (~364),
-  `store_extent.py` (~356), `capacity.py` (~365), `callers.py` (~338).
+  `store_extent.py` (~356), `capacity.py` (~369), `callers.py` (~338).
   The `cli.py` -> `cli/` package split, the `pcode/` ->
   `pcode/{ir,analysis,solving}/` subpackage splits, the `test_solver_multiplier.py`
-  split, the `test_cache_gdt.py` split, and the `test_int_overflow_parts.py`
-  split were driven by this rule.
+  split, the `test_cache_gdt.py` split, the `test_int_overflow_parts.py`
+  split, and the `caller_types.py` extraction from `callers.py` were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).
 - Add new sinks in `pcode/analysis/sinks.py:SINK_SPECS` (callee → arg index for simple
   sinks, or `{"count": N, "size": M}` dict for product sinks) and allocators in
