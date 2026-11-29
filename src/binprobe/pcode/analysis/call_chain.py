@@ -12,8 +12,29 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 
+def _norm_addr(s: str) -> str:
+    """Normalize a hex address: strip ``0x`` prefix and leading zeros.
+
+    This bridges the format gap between callgraph.json (zero-padded, e.g.
+    ``"00102400"``) and finding ``func_addr_hex`` (``"0x102400"`` or
+    ``"102400"``).
+    """
+    s = s.removeprefix("0x").removeprefix("0X")
+    return s.lstrip("0") or "0"
+
+
+def _normalize_callgraph(
+    cg: dict[str, list[str]],
+) -> dict[str, list[str]]:
+    """Normalize all addresses in a callgraph dict."""
+    return {_norm_addr(k): [_norm_addr(v) for v in vs] for k, vs in cg.items()}
+
+
 def load_function_names(decomp_dir) -> dict[str, str]:
-    """Load ``{address: function_name}`` from callgraph.json."""
+    """Load ``{address: function_name}`` from callgraph.json.
+
+    Keys are normalized hex addresses (no leading zeros, no ``0x`` prefix).
+    """
     path = Path(decomp_dir) / "callgraph.json"
     if not path.exists():
         log.warning("callgraph.json not found in %s", decomp_dir)
@@ -27,7 +48,7 @@ def load_function_names(decomp_dir) -> dict[str, str]:
         addr = entry.get("address")
         name = entry.get("name", "")
         if addr and name:
-            names[addr] = name
+            names[_norm_addr(addr)] = name
     return names
 
 
@@ -43,10 +64,14 @@ def build_call_chain(
     ``[{"address": "...", "name": "main"}, ..., {"address": "...", "name": "vuln_func"}]``.
     When multiple callers exist, picks the first reachable path. Returns
     empty list when no callgraph or the function has no callers.
+
+    Addresses in *callgraph* and *names* should be pre-normalized (see
+    :func:`_norm_addr`).  *func_addr* is normalized internally.
     """
     if not callgraph:
         return []
 
+    func_addr = _norm_addr(func_addr)
     chain = [func_addr]
     visited = {func_addr}
     current = func_addr
@@ -79,10 +104,10 @@ def enrich_candidates(candidates, callgraph, decomp_dir, names=None):
     if not names:
         log.warning("no function names loaded, skipping call chain enrichment")
         return
+    # Normalize callgraph addresses once for all candidates.
+    norm_cg = _normalize_callgraph(callgraph)
     for cand in candidates:
         func_addr = cand.get("func_addr_hex", "")
-        if func_addr.startswith("0x"):
-            func_addr = func_addr[2:]
-        chain = build_call_chain(func_addr, callgraph, names)
+        chain = build_call_chain(func_addr, norm_cg, names)
         if chain:
             cand["call_chain"] = chain

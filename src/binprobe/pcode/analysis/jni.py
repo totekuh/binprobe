@@ -73,3 +73,22 @@ def annotate_jni_candidates(candidates: list[dict], jni_binary: bool) -> None:
         cand["jni_binary"] = True
         if is_jni_function(cand["function"]):
             cand["jni_boundary"] = True
+
+
+def propagate_jni_boundary(candidates: list[dict]) -> None:
+    """Propagate ``jni_boundary`` to internal functions reachable from JNI exports.
+
+    After call-chain enrichment, internal functions called (within 1+ hops)
+    from ``Java_*`` exports should be tagged ``jni_boundary=True`` so that
+    :func:`~binprobe.pcode.analysis.finding_tier.classify_tier` assigns them
+    ``needs-context`` tier.  Must run after :func:`enrich_candidates` populates
+    ``call_chain`` and after :func:`annotate_jni_candidates`.
+    """
+    for cand in candidates:
+        if cand.get("jni_boundary"):
+            continue  # already tagged (direct Java_* export)
+        chain = cand.get("call_chain", [])
+        for entry in chain:
+            if is_jni_function(entry.get("name", "")):
+                cand["jni_boundary"] = True
+                break
