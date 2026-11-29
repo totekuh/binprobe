@@ -50,7 +50,7 @@ def _z3_result(candidate):
 
     # Integer overflow in allocation size: wrapping arithmetic.
     if status == "sat" and candidate.get("guard_type") == "int_overflow":
-        return {
+        result = {
             "status": "sat",
             "model": "int_overflow",
             "data_size": witness or 0,
@@ -60,6 +60,10 @@ def _z3_result(candidate):
             "signed_guard": False,
             "gap": None,
         }
+        mtv = candidate.get("min_trigger_value")
+        if mtv is not None:
+            result["min_trigger_value"] = mtv
+        return result
 
     # Store-extent overflow: aggregate writes exceed guard guarantee.
     if status == "sat" and candidate.get("guard_type") == "store_extent":
