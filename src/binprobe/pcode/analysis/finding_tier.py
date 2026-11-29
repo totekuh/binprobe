@@ -12,6 +12,9 @@ def classify_tier(candidate: dict) -> str:
     estimated = candidate.get("allocation_estimated", False)
     jni_boundary = candidate.get("jni_boundary", False)
 
+    if candidate.get("lut_pattern", False):
+        return "suspected"
+
     if jni_boundary:
         return "needs-context"
 

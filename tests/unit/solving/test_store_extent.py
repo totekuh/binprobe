@@ -8,9 +8,11 @@ guarantee of a dominating guard on a sibling size parameter.
 from _pcode_builders import blk, const, mkfunc, op, vn
 from _pcode_builders import calls as _calls
 
+from binprobe.pcode.analysis.finding_tier import classify_tier
 from binprobe.pcode.solving.store_extent import (
     _collect_writes,
     _find_param_varnodes,
+    _is_lut_pattern,
     _max_extent,
     check_store_extent,
 )
@@ -259,3 +261,111 @@ class TestCheckStoreExtent:
         assert len(cands) == 1
         assert cands[0]["gap"] == 2
         assert cands[0]["alloc_size"] == 20
+
+
+def _lut_fixture(guard_const, store_size=4):
+    """LUT pattern: byte-range guard on true edge, small constant STORE."""
+    return mkfunc(
+        ops=[
+            op(0, "INT_LESS", out="v_cmp", ins=[vn("v_buflen"), const(guard_const)], addr="1000"),
+            op(1, "CBRANCH", ins=[vn("v_target"), vn("v_cmp")], addr="1004"),
+            # Block 1 (false edge): return 0 — buflen >= guard_const
+            op(2, "COPY", out="v_ret", ins=[const(0)], addr="1008"),
+            # Block 2 (true edge): writes — buflen < guard_const
+            op(
+                3,
+                "STORE",
+                ins=[vn("v_space"), vn("v_buf"), {"const": 0xDEAD, "size": store_size}],
+                addr="100c",
+            ),
+        ],
+        blocks=[
+            blk(0, [], [1, 2], [0, 1]),
+            blk(1, [0], [], [2]),
+            blk(2, [0], [], [3]),
+        ],
+        varnodes=[BUF_VN, BUFLEN_VN],
+    )
+
+
+class TestIsLutPattern:
+    """Unit tests for the _is_lut_pattern predicate."""
+
+    def test_classic_lut(self):
+        assert _is_lut_pattern(256, 4) is True
+
+    def test_guard_128_extent_1(self):
+        assert _is_lut_pattern(128, 1) is True
+
+    def test_guard_too_small(self):
+        assert _is_lut_pattern(64, 4) is False
+
+    def test_guard_too_large(self):
+        assert _is_lut_pattern(1024, 4) is False
+
+    def test_extent_too_large(self):
+        assert _is_lut_pattern(256, 32) is False
+
+    def test_extent_equals_guard(self):
+        # extent must be strictly less than guard
+        assert _is_lut_pattern(16, 16) is False
+
+    def test_extent_exceeds_guard(self):
+        assert _is_lut_pattern(128, 200) is False
+
+
+def _make_guard(guard_const, sink_on_true=True):
+    """Synthetic guard dict for _build_candidate tests."""
+    cmp = dict(seq=0, op="INT_LESS", addr="1000")
+    cmp["inputs"] = [vn("v_buflen"), const(guard_const)]
+    return dict(
+        cmp_op=cmp,
+        len_idx=0,
+        cond_vn="v_cmp",
+        sink_on_true=sink_on_true,
+        sibling_param="param_2",
+        width=32,
+    )
+
+
+class TestLutPatternSuppression:
+    """LUT tagging (defense-in-depth) and tier classification."""
+
+    def test_build_candidate_lut_tagged(self):
+        from binprobe.pcode.solving.store_extent import _build_candidate
+
+        f = _lut_fixture(256, store_size=4)
+        wl = [(0, 4, 3, "store", "v_buf")]
+        cand = _build_candidate(f, _make_guard(256), 4, 1, 3, wl, lut_pattern=True)
+        assert cand["lut_pattern"] is True
+        assert cand["capacity_confidence"] == "low"
+
+    def test_build_candidate_no_lut(self):
+        from binprobe.pcode.solving.store_extent import _build_candidate
+
+        f = _cve_fixture(16)
+        wl = [(0, 16, 4, "call", "v_buf"), (16, 6, 3, "call", "v_buf16")]
+        cand = _build_candidate(f, _make_guard(16, False), 22, 16, 6, wl)
+        assert "lut_pattern" not in cand
+        assert cand["capacity_confidence"] == "high"
+
+    def test_lut_tier_suspected(self):
+        cand = {"guard_type": "store_extent", "capacity_confidence": "high", "lut_pattern": True}
+        assert classify_tier(cand) == "suspected"
+
+    def test_no_lut_tier_confirmed(self):
+        cand = {"guard_type": "store_extent", "capacity_confidence": "high"}
+        assert classify_tier(cand) == "confirmed-bounded"
+
+    def test_normal_overflow_no_lut_e2e(self):
+        f = _cve_fixture(16)
+        cands = check_store_extent(f)
+        assert len(cands) == 1
+        assert not cands[0].get("lut_pattern", False)
+        assert cands[0]["capacity_confidence"] == "high"
+        assert classify_tier(cands[0]) == "confirmed-bounded"
+
+    def test_lut_solver_already_suppresses(self):
+        """Guard=256 + extent=4 → solver sees no overflow, no finding fires."""
+        f = _lut_fixture(256, store_size=4)
+        assert check_store_extent(f) == []
