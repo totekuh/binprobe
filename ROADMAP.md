@@ -32,7 +32,7 @@ bitcode.
 | False guard bypass (solver signals "no upper bound" to unguarded checker) | Nobody distinguishes protocol checks from real bounds |
 | Cross-function capacity via alloc map + 3-frame caller walk with deref-local | Nobody tracks allocations across call boundaries |
 | RSP-relative stack local capacity (precise offset matching) | Nobody links stack locals to copy destinations |
-| CVE ground-truth testing (11 PASS + 1 partial: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356, CVE-2014-9766, CVE-2026-102805, CVE-2020-12654, CVE-2020-35738, CVE-2026-41445) | Nobody tests against known CVEs |
+| CVE ground-truth testing (12 PASS + 1 partial: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356, CVE-2014-9766, CVE-2026-102805, CVE-2020-12654, CVE-2020-35738, CVE-2026-41445, CVE-2022-27114) | Nobody tests against known CVEs |
 | Command injection provenance with Z3 chain liveness (CWE-78) | cwe_checker: backward taint only, no chain validation |
 | Standalone CLI on stripped .ko, no Ghidra GUI | BinAbsInspector/GhiHorn: Ghidra plugins only |
 
@@ -516,7 +516,7 @@ enhancement on top of criteria-based walk: same infra, better Z3 reasoning layer
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 14 CVEs integrated, 11 PASS + 1 partial (5 overflow + 1 store-extent + 1 cmd injection + 4 int overflow + 1 unguarded-store) + 1 xfail + 1 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
+- **Status:** 15 CVEs integrated, 12 PASS + 1 partial (5 overflow + 1 store-extent + 1 cmd injection + 5 int overflow + 1 unguarded-store) + 1 xfail + 1 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
@@ -876,8 +876,9 @@ Not every-commit — release gate / weekly.
   dimension checks to BMP/GIF/JPEG/PNG loaders.
 - **Build:** easy. Autotools, needs libjpeg + libpng + zlib.
   `git clone https://github.com/michaelrsweet/htmldoc.git && git checkout v1.9.16`.
-- **Detection:** int-overflow checker, three-term product (new pattern — exercises
-  multi-variable path beyond the two-variable pixman case).
+- **Detection:** PASS (both JPEG and PNG loaders). Three-term `width * height * depth`
+  product. gcc preserves 32-bit int multiplication in x86-64 pcode. `image_load_jpeg`
+  at medium confidence (both-variable), `image_load_png` at high confidence.
 - **Source:** <https://github.com/michaelrsweet/htmldoc/commit/31f780487e5ddc426888638786cdc47631687275>
 
 ### 6.11 Multi-binary linking
