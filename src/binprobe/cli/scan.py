@@ -81,6 +81,9 @@ def _print_report(results):
         if chain and len(chain) > 1:
             path = " → ".join(e["name"] for e in chain)
             typer.echo(f"    call path:  {path}")
+        conf = c.get("confidence")
+        if conf:
+            typer.echo(f"    confidence: {conf}")
         tier = c.get("finding_tier")
         if tier:
             typer.echo(f"    tier:       {tier}")

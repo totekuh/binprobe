@@ -27,7 +27,7 @@ from .analysis.call_chain import enrich_candidates, load_function_names
 from .analysis.callers import load_callgraph
 from .analysis.capacity import recover_capacity
 from .analysis.dataflow import SliceTooLarge, backward_slice
-from .analysis.finding_tier import enrich_tiers
+from .analysis.finding_tier import enrich_confidence, enrich_tiers
 from .analysis.jni import annotate_jni_candidates, is_jni_binary, propagate_jni_boundary
 from .analysis.noreturn import noreturn_blocks
 from .analysis.sinks import find_sinks
@@ -285,4 +285,5 @@ def detect(decomp_dir, jobs=1, enabled_checkers=None):
     annotate_jni_candidates(candidates, jni_binary)
     propagate_jni_boundary(candidates)
     enrich_tiers(candidates)
+    enrich_confidence(candidates)
     return candidates, n_funcs, n_sinks, failures

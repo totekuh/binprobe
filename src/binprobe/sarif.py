@@ -215,6 +215,7 @@ _PROPERTY_KEYS = (
     "width_bits",
     "capacity_source",
     "capacity_confidence",
+    "confidence",
     "allocation_estimated",
     "call_chain",
     "finding_tier",

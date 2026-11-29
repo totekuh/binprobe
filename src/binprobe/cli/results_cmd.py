@@ -221,4 +221,7 @@ def _print_verified(verified, confidence=None, total_confirmed=None):
         )
         if z.get("signed_guard"):
             typer.echo("    note:       signed guard — a negative length wraps to a huge copy")
+        conf = c.get("confidence")
+        if conf:
+            typer.echo(f"    confidence: {conf}")
         typer.echo("    z3:         sat")
