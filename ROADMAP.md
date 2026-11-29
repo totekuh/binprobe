@@ -528,14 +528,14 @@ enhancement on top of criteria-based walk: same infra, better Z3 reasoning layer
     offsets 2718-2767). Capacity 31 from struct_map `hci_dev` field lookup. Session 9.
 - Effort: ~1 day infrastructure (done) + ongoing per-CVE work
 
-**Candidate CVEs (10 total, source-verified against upstream patches).**
+**Candidate CVEs (13 total, source-verified against upstream patches).**
 
 Expected outcomes: 3 expected miss (CVE-2022-37434: unsigned underflow in length
 ternary, multi-call state machine; CVE-2022-25315: integer overflow in size calc;
 CVE-2023-0179: arithmetic sign error). 1 parked (U-Boot DHCPv6: blocked on
-capacity recovery + comparison dual-buffer).
-Next PASS requires improved struct_map capacity recovery (unblocks mwifiex x2 +
-U-Boot) or new userspace CVE candidates with simpler capacity patterns.
+capacity recovery + comparison dual-buffer). 3 new int-overflow candidates
+(CVE-2026-41445 KissFFT, CVE-2020-35738 WavPack, CVE-2022-27114 HTMLDoc) —
+all userspace, easy builds, direct malloc calls.
 
 Build approach: checkout vulnerable version, compile module/binary, decomp with Ghidra,
 cache pcode, pin expected findings. Detection runs without Ghidra on cached pcode.
@@ -819,6 +819,53 @@ Not every-commit — release gate / weekly.
   is stack buffer but length is derived. A miss tells us whether we need
   integer-underflow-in-length detection.
 - **Source:** <https://github.com/torvalds/linux/commit/696e1a48b1a1b01edad542a1ef293665864a4dd0>
+
+#### CVE-11: CVE-2026-41445 — KissFFT integer overflow in allocation size
+
+- **File:** `kiss_fftndr.c`
+- **Function:** `kiss_fftndr_alloc()`
+- **Sink:** `KISS_FFT_MALLOC(memneeded)` where `memneeded` includes
+  `dimOther*(dimReal+2)*sizeof(kiss_fft_scalar)`, computed in 32-bit `int`.
+- **Bug:** both-variable multiplication wraps 32-bit int before widening to `size_t`,
+  producing an undersized malloc. Same pattern as CVE-2014-9766 (pixman).
+- **Fix:** `8a8e66e33d692bad1376fe7904d87d767730537f` — casts operands to `size_t`,
+  adds overflow check.
+- **Build:** trivial. Tiny C library, Makefile, zero deps.
+  `git clone https://github.com/mborgerding/kissfft.git && git checkout 8a8e66e^`.
+- **Detection:** int-overflow checker, both-variable multiplication.
+  `KISS_FFT_MALLOC` is a macro expanding to `malloc` by default.
+- **Source:** <https://github.com/mborgerding/kissfft/commit/8a8e66e33d692bad1376fe7904d87d767730537f>
+
+#### CVE-12: CVE-2020-35738 — WavPack integer overflow in sample buffer allocation
+
+- **File:** `src/pack_utils.c`
+- **Function:** `WavpackPackInit()`
+- **Sink:** `malloc(wpc->max_samples * (flags & MONO_FLAG ? 4 : 8))` where
+  `max_samples = block_samples + (block_samples >> 1)`.
+- **Bug:** var*const multiplication wraps, producing undersized buffer. Subsequent
+  `WavpackPackSamples` overflows it.
+- **Fix:** `89df160596132e3bd666322e1c20b2ebd4b92cd0` — casts to `int64_t`, bounds
+  `num_chans`.
+- **Build:** easy. Autotools or CMake, zero required deps.
+  `git clone https://github.com/dbry/WavPack.git && git checkout 89df160^`.
+- **Detection:** int-overflow checker, var*const pattern.
+- **Source:** <https://github.com/dbry/WavPack/commit/89df160596132e3bd666322e1c20b2ebd4b92cd0>
+
+#### CVE-13: CVE-2022-27114 — HTMLDoc integer overflow in image allocation
+
+- **File:** `htmldoc/image.cxx`
+- **Function:** `image_load_jpeg()`, `image_load_png()`
+- **Sink:** `malloc((size_t)(img->width * img->height * img->depth))` — 32-bit int
+  product of three terms widened to `size_t`.
+- **Bug:** `width*height*depth` wraps 32-bit, undersized malloc, subsequent write
+  overflows. Sister bug in PNG loader uses `calloc`.
+- **Fix:** `31f780487e5ddc426888638786cdc47631687275` — adds `IMAGE_MAX_DIM` (37837)
+  dimension checks to BMP/GIF/JPEG/PNG loaders.
+- **Build:** easy. Autotools, needs libjpeg + libpng + zlib.
+  `git clone https://github.com/michaelrsweet/htmldoc.git && git checkout v1.9.16`.
+- **Detection:** int-overflow checker, three-term product (new pattern — exercises
+  multi-variable path beyond the two-variable pixman case).
+- **Source:** <https://github.com/michaelrsweet/htmldoc/commit/31f780487e5ddc426888638786cdc47631687275>
 
 ### 6.11 Multi-binary linking
 - Karonte's border-binary concept: identify binaries that parse external input via string
