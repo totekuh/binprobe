@@ -13,11 +13,11 @@ import logging
 
 from z3 import BitVec, Not, Optimize
 
-from ..analysis.dataflow import SliceTooLarge, backward_slice
 from ..analysis.pointers import resolve_pointer
 from ..analysis.sinks import SINK_DEST, SINK_SPECS
 from ..ir.cfg import Dominators
-from ..ir.model import input_const, input_vn
+from ..ir.model import input_const, input_vn, op_output_vn
+from .helpers import build_branches, make_slice_cache
 from .solver import (
     _build_condition,
     compare_ops,
@@ -27,15 +27,11 @@ from .solver import (
 log = logging.getLogger(__name__)
 
 _MAX_OFFSET = 0x100000
+_GUARD_EXTENT_RATIO = 16
 
 
 def _find_param_varnodes(func):
-    """Map each function-input highvar to its set of varnode ids.
-
-    A function parameter is a register-kind varnode with no defining op
-    (SSA input). Named params (``buf``, ``buflen``) and generic ones
-    (``param_1``, ``param_2``) are both captured.
-    """
+    """Map each function-input highvar to its set of varnode ids."""
     params = {}
     for vn_id, vinfo in func.varnodes.items():
         storage = vinfo.get("storage") or {}
@@ -61,13 +57,12 @@ def _is_param_base(base, param_names):
 def _collect_writes(func, param_names):
     """Collect constant-sized writes grouped by param-based destination.
 
-    Returns ``{base_key: [(offset, size, seq), ...]}``.  Covers two shapes:
-    (1) CALL to a known copy sink with a constant length argument, and
-    (2) raw STORE ops whose dest traces to a function parameter.
+    Returns ``{base_key: [(offset, size, seq, source, dest_vn), ...]}``.
+    ``source`` is ``"call"`` for copy-sink CALLs, ``"store"`` for raw STOREs.
+    ``dest_vn`` is the destination address varnode id for dataflow checks.
     """
-    writes = {}
+    writes: dict[str, list] = {}
 
-    # Shape 1: constant-length copy CALLs.
     for call in func.calls:
         callee = call.get("callee", "")
         spec = SINK_SPECS.get(callee)
@@ -90,9 +85,10 @@ def _collect_writes(func, param_names):
             continue
         if offset < 0 or offset > _MAX_OFFSET:
             continue
-        writes.setdefault(base, []).append((offset, length_const, call["seq"]))
+        writes.setdefault(base, []).append(
+            (offset, length_const, call["seq"], "call", dest_vn_id)
+        )
 
-    # Shape 2: raw STORE ops.
     for o in func.ops:
         if o.get("op") != "STORE":
             continue
@@ -110,7 +106,9 @@ def _collect_writes(func, param_names):
             continue
         if offset < 0 or offset > _MAX_OFFSET:
             continue
-        writes.setdefault(base, []).append((offset, store_size, o["seq"]))
+        writes.setdefault(base, []).append(
+            (offset, store_size, o["seq"], "store", dest_vn_id)
+        )
 
     return writes
 
@@ -119,7 +117,7 @@ def _max_extent(write_list):
     """Max byte offset reached by any write in the list."""
     if not write_list:
         return 0
-    return max(off + sz for off, sz, _ in write_list)
+    return max(off + sz for off, sz, *_ in write_list)
 
 
 def _param_name(base_key):
@@ -127,52 +125,33 @@ def _param_name(base_key):
     return base_key.split("/")[0]
 
 
-def _build_branches(func):
-    """Extract CBRANCH info tuples from the function."""
-    branches = []
-    for o in func.ops:
-        if o.get("op") != "CBRANCH":
-            continue
-        cbr_block = func.block_of_seq.get(o["seq"])
-        if cbr_block is None:
-            continue
-        inputs = o.get("inputs", [])
-        if len(inputs) < 2:
-            continue
-        cv = input_vn(inputs[1])
-        if cv is None:
-            continue
-        succ = func.blocks_by_id.get(cbr_block, {}).get("succ", [])
-        if len(succ) != 2:
-            continue
-        branches.append((cbr_block, succ[0], succ[1], cv))
-    return branches
+def _struct_contains_extent(struct_map, write_list, extent):
+    """Check if writes fall within a known struct's bounds."""
+    if struct_map is None:
+        return None, None
+    offsets = {off for off, *_ in write_list}
+    type_name, _score = struct_map.infer_type(offsets)
+    if type_name is None:
+        return None, None
+    struct_size = struct_map.struct_size(type_name)
+    if struct_size is not None and extent <= struct_size:
+        return type_name, struct_size
+    return None, None
 
 
-def _make_slice_cache(func):
-    """Build a memoizing backward-slice function."""
-    cache = {}
-
-    def sliced(start):
-        key = start if isinstance(start, str) else tuple(start)
-        hit = cache.get(key)
-        if hit is None:
-            try:
-                hit, _ = backward_slice(func, start)
-            except SliceTooLarge:
-                hit = set()
-            cache[key] = hit
-        return hit
-
-    return sliced
+def _guard_reaches_writes(sliced, guard_param_vns, write_list):
+    """True if the guarded param's varnodes appear in any write dest's slice."""
+    for *_, dest_vn in write_list:
+        if dest_vn is None:
+            continue
+        dest_slice = sliced(dest_vn)
+        if dest_slice & guard_param_vns:
+            return True
+    return False
 
 
 def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, write_blocks):
-    """Find dominating guards that reference a sibling size parameter.
-
-    Returns a list of guard info dicts with keys: ``cmp_op``, ``len_idx``,
-    ``cond_vn``, ``sink_on_true``, ``sibling_param``, ``width``.
-    """
+    """Find dominating guards that reference a sibling size parameter."""
     buf_param = _param_name(buf_base)
     guards = []
 
@@ -180,7 +159,6 @@ def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, wri
         dominated = any(dom.dominates(cbr_block, wb) for wb in write_blocks)
         if not dominated:
             continue
-        # Determine which edge the writes are on.
         writes_on_true = any(dom.dominates(true_block, wb) for wb in write_blocks)
         writes_on_false = any(dom.dominates(false_block, wb) for wb in write_blocks)
         if not writes_on_true and not writes_on_false:
@@ -195,8 +173,6 @@ def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, wri
             if not (sib_vns & cond_slice):
                 continue
             for cmp_op in cmp_list:
-                from ..ir.model import op_output_vn
-
                 if op_output_vn(cmp_op) not in cond_slice:
                     continue
                 cmp_inputs = cmp_op.get("inputs", [])
@@ -224,10 +200,7 @@ def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, wri
 
 
 def _prove_overflow(func, guard, extent):
-    """Z3 SAT check: guard passes AND buflen < extent.
-
-    Returns ``(guard_min, gap)`` or ``None`` if no overflow.
-    """
+    """Z3 SAT check: guard passes AND buflen < extent."""
     cmp_op = guard["cmp_op"]
     li = guard["len_idx"]
     width = guard["width"]
@@ -244,7 +217,7 @@ def _prove_overflow(func, guard, extent):
     opt = Optimize()
     opt.add(branch_expr)
     opt.minimize(buflen_bv)
-    if opt.check().r != 1:  # not sat
+    if opt.check().r != 1:
         return None
 
     guard_min = opt.model()[buflen_bv].as_long()
@@ -263,8 +236,10 @@ def _build_candidate(func, guard, extent, guard_min, gap, write_list):
     cmp_op = guard["cmp_op"]
     opcode = cmp_op.get("op", "?")
     cmp_addr = cmp_op.get("addr", "0")
-    max_seq = max(seq for _, _, seq in write_list)
+    max_seq = max(seq for _, _, seq, *_ in write_list)
     max_op = func.op(max_seq) if max_seq < len(func.ops) else {}
+    has_call = any(len(w) >= 4 and w[3] == "call" for w in write_list)
+    sink_type = "copy_call" if has_call else "store_group"
 
     return {
         "function": func.name,
@@ -292,39 +267,61 @@ def _build_candidate(func, guard, extent, guard_min, gap, write_list):
         "capacity_source": "param_guard",
         "capacity_confidence": "high",
         "guard_type": "store_extent",
+        "sink_type": sink_type,
         "z3_status": "sat",
         "z3_witness": guard_min,
     }
 
 
-def check_store_extent(func) -> list[dict]:
+def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
     """Detect store-extent overflows in ``func``.
 
-    Returns a list of candidate dicts, or an empty list.
+    When *struct_map* is provided, findings where all writes fall within a
+    known struct's total size are suppressed (field access, not overflow).
+
+    For functions with 3+ parameters, a dataflow check verifies that the
+    guarded parameter's varnodes appear in the backward slice of at least
+    one write destination. If the guard is irrelevant to the writes (e.g.
+    guard on input length, writes to output struct at constant offsets),
+    the guard is skipped.
     """
     param_vns = _find_param_varnodes(func)
     if len(param_vns) < 2:
         return []
 
-    writes_by_base = _collect_writes(func, set(param_vns.keys()))
+    param_name_set = set(param_vns.keys())
+    writes_by_base = _collect_writes(func, param_name_set)
     if not writes_by_base:
         return []
 
-    dom = Dominators(func)
+    if dom is None:
+        log.warning("dom not provided, noreturn blocks not modeled")
+        dom = Dominators(func)
     cmp_list = compare_ops(func)
     if not cmp_list:
         return []
-    branches = _build_branches(func)
+    branches = build_branches(func)
     if not branches:
         return []
-    sliced = _make_slice_cache(func)
+    sliced = make_slice_cache(func)
 
     candidates = []
     for base_key, write_list in writes_by_base.items():
         extent = _max_extent(write_list)
         if extent <= 0:
             continue
-        write_blocks = {func.block_of_seq.get(seq) for _, _, seq in write_list}
+
+        sname, ssize = _struct_contains_extent(struct_map, write_list, extent)
+        if sname is not None:
+            log.debug(
+                "%s: writes within struct %s (%d bytes), suppressed",
+                func.name,
+                sname,
+                ssize,
+            )
+            continue
+
+        write_blocks = {func.block_of_seq.get(seq) for _, _, seq, *_ in write_list}
         write_blocks.discard(None)
         if not write_blocks:
             continue
@@ -339,12 +336,21 @@ def check_store_extent(func) -> list[dict]:
             sliced,
             write_blocks,
         )
+        has_copy = any(len(w) >= 4 and w[3] == "call" for w in write_list)
         best = None
         for g in guards:
+            if len(param_vns) >= 3 and not has_copy:
+                if not _guard_reaches_writes(
+                    sliced, param_vns[g["sibling_param"]], write_list
+                ):
+                    continue
             result = _prove_overflow(func, g, extent)
             if result is None:
                 continue
             guard_min, gap = result
+            if len(param_vns) >= 3 and has_copy:
+                if extent > guard_min * _GUARD_EXTENT_RATIO:
+                    continue
             if best is None or gap > best[1]:
                 best = (guard_min, gap, g)
 

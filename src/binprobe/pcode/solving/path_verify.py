@@ -17,6 +17,7 @@ import logging
 from z3 import UGT, And, BitVec, BitVecVal, Not, Optimize, Or, sat
 
 from ..analysis.dataflow import backward_slice
+from ..analysis.noreturn import noreturn_blocks
 from ..ir.cfg import Dominators
 from ..ir.model import input_vn, op_output_vn
 from .solver import (
@@ -115,7 +116,8 @@ def verify_path(func, sink, capacity, width_bits):
     if sink_block is None:
         return None
 
-    dom = Dominators(func)
+    dead = noreturn_blocks(func)
+    dom = Dominators(func, dead_preds=dead or None)
     len_vns, _ = backward_slice(func, sink.length_vn)
     all_cmp = [op for op in func.ops if op.get("op") in _ALL_CMP]
     width = width_bits
@@ -160,10 +162,8 @@ def verify_path(func, sink, capacity, width_bits):
                 continue
             in0 = input_vn(cmp_inputs[0])
             in1 = input_vn(cmp_inputs[1])
-            s0, _ = backward_slice(func, in0) if in0 else (set(), set())
-            s1, _ = backward_slice(func, in1) if in1 else (set(), set())
-            hit0 = bool(s0 & len_vns)
-            hit1 = bool(s1 & len_vns)
+            hit0 = in0 in len_vns if in0 else False
+            hit1 = in1 in len_vns if in1 else False
             if hit0 == hit1:
                 continue
             len_idx_map[(cmp_op["seq"], 0 if hit0 else 1)] = True

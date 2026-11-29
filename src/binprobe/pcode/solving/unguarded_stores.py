@@ -21,6 +21,14 @@ from ..analysis.struct_fields import struct_field_capacity
 from ..ir.cfg import Dominators
 from ..ir.model import input_const, input_vn
 
+
+def _addr_int(hexstr):
+    try:
+        return int(hexstr, 16)
+    except (TypeError, ValueError):
+        return 0
+
+
 log = logging.getLogger(__name__)
 
 _MAX_OFFSET = 0x100000
@@ -197,29 +205,23 @@ def _is_guarded(func, length_vns, write_blocks, dom):
     return False
 
 
-def _addr_int(hexstr):
-    try:
-        return int(hexstr, 16)
-    except (TypeError, ValueError):
-        return 0
-
-
 def check_unguarded_stores(
     func,
     struct_map=None,
     global_field_caps=None,
     caller_ctx=None,
+    dom=None,
 ) -> list[dict]:
     """Detect unguarded inlined copies (STORE-based, no CALL sink).
 
     Returns a list of candidate dicts, or empty list.
+    ``dom`` is an optional precomputed :class:`Dominators` (e.g. noreturn-aware).
     """
     groups = _collect_store_groups(func)
     if not groups:
         return []
 
     candidates = []
-    dom = None
 
     for _base_key, store_group in groups.items():
         if len(store_group) < _MIN_STORES:
@@ -240,6 +242,7 @@ def check_unguarded_stores(
             continue
 
         if dom is None:
+            log.warning("dom not provided, noreturn blocks not modeled")
             dom = Dominators(func)
 
         wb = _write_blocks(func, store_group)
@@ -272,6 +275,7 @@ def check_unguarded_stores(
                 "capacity_source": "struct",
                 "capacity_confidence": "medium",
                 "guard_type": "none",
+                "sink_type": "store_group",
                 "z3_status": "not_applicable",
                 "z3_witness": None,
             }

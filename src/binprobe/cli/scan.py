@@ -62,9 +62,10 @@ def _print_report(results):
         guarded = c.get("guard_type") != "none"
         typer.echo(f"{c['function']} @ {Path(c['file']).name}")
         typer.echo(f"    sink:       {c.get('sink', '?')}")
+        est = " (estimated)" if c.get("allocation_estimated") else ""
         typer.echo(
             f"    capacity:   {c['alloc_hex']} ({c['alloc_size']} bytes) via {c['alloc_call']}"
-            f" [{c.get('capacity_confidence', '?')} confidence]"
+            f" [{c.get('capacity_confidence', '?')} confidence{est}]"
         )
         typer.echo(f"    guard:      {c['guard_check']}")
         if guarded:
@@ -76,6 +77,16 @@ def _print_report(results):
         )
         if z.get("signed_guard"):
             typer.echo("    note:       signed guard — a negative length wraps to a huge copy")
+        chain = c.get("call_chain")
+        if chain and len(chain) > 1:
+            path = " → ".join(e["name"] for e in chain)
+            typer.echo(f"    call path:  {path}")
+        tier = c.get("finding_tier")
+        if tier:
+            typer.echo(f"    tier:       {tier}")
+        min_trig = c.get("min_trigger_value")
+        if min_trig is not None:
+            typer.echo(f"    min trigger: {hex(min_trig)} ({min_trig})")
         typer.echo("    z3:         sat")
 
 

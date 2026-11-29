@@ -88,6 +88,14 @@ class StructMap:
                 return tail, f"struct_map {type_name} tail {offset}..{struct_size}"
         return None, None
 
+    def struct_size(self, type_name: str) -> int | None:
+        """Total size of *type_name* in bytes, or None if unknown."""
+        info = self._structs.get(type_name)
+        if info is None:
+            return None
+        size = info.get("size")
+        return int(size) if size is not None else None
+
     def infer_type(self, accessed_offsets):
         """Score each struct by matching field offsets. Return best match.
 

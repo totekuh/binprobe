@@ -118,7 +118,7 @@ class TestCollectWrites:
         assert len(writes) == 1
         base = list(writes.keys())[0]
         assert base.startswith("param_1")
-        extents = {(off, sz) for off, sz, _ in writes[base]}
+        extents = {(off, sz) for off, sz, *_ in writes[base]}
         assert (16, 6) in extents
         assert (0, 16) in extents
 

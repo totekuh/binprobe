@@ -23,9 +23,13 @@ from pathlib import Path
 from ..confidence import Confidence
 from .analysis.alloc_map import load_field_caps
 from .analysis.allocs import find_allocations
+from .analysis.call_chain import enrich_candidates, load_function_names
 from .analysis.callers import load_callgraph
 from .analysis.capacity import recover_capacity
 from .analysis.dataflow import SliceTooLarge, backward_slice
+from .analysis.finding_tier import enrich_tiers
+from .analysis.jni import annotate_jni_candidates, is_jni_binary
+from .analysis.noreturn import noreturn_blocks
 from .analysis.sinks import find_sinks
 from .checkers import (
     CheckContext,
@@ -84,7 +88,8 @@ def detect_in_func(
 
     allocs = find_allocations(func) if sinks else []
     alloc_line = _addr_int(func.op(allocs[0]["seq"]).get("addr")) if allocs else 0
-    dom = Dominators(func)
+    dead = noreturn_blocks(func)
+    dom = Dominators(func, dead_preds=dead or None)
     cmp_list = compare_ops(func)
 
     slice_cache = {}
@@ -159,12 +164,15 @@ def detect_in_func(
 
         active = [c for c in sink_checkers() if not enabled_checkers or c.name in enabled_checkers]
         candidates = run_sink_checkers(active, ctx)
+        estimated = cap_conf is not None and cap_conf != Confidence.high
         for cand in candidates:
             pv = verify_path(func, sink, capacity, width_bytes * 8)
             if pv is False:
                 log.debug("path verify UNSAT, dropping %s/%s", func.name, sink.callee)
                 continue
             cand["path_verified"] = pv is True
+            cand["allocation_estimated"] = estimated
+            cand.setdefault("sink_type", "copy_call")
             out.append(cand)
 
     return out
@@ -269,4 +277,11 @@ def detect(decomp_dir, jobs=1, enabled_checkers=None):
         n_sinks += file_sinks
         candidates.extend(file_cands)
 
-    return _dedup_sort(candidates), n_funcs, n_sinks, failures
+    candidates = _dedup_sort(candidates)
+    names_map = load_function_names(str(decomp_dir))
+    enrich_candidates(candidates, callgraph, str(decomp_dir), names=names_map)
+    func_names = list(names_map.values())
+    jni_binary = is_jni_binary(func_names)
+    annotate_jni_candidates(candidates, jni_binary)
+    enrich_tiers(candidates)
+    return candidates, n_funcs, n_sinks, failures

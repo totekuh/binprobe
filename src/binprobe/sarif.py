@@ -196,6 +196,48 @@ def _rule_id(c):
     return RULE_ID
 
 
+_PROPERTY_KEYS = (
+    "function",
+    "sink",
+    "sink_addr",
+    "alloc_size",
+    "alloc_hex",
+    "alloc_call",
+    "guard_const",
+    "guard_hex",
+    "guard_check",
+    "guard_line",
+    "alloc_line",
+    "gap",
+    "cmp_op",
+    "signed",
+    "inclusive",
+    "width_bits",
+    "capacity_source",
+    "capacity_confidence",
+    "allocation_estimated",
+    "call_chain",
+    "finding_tier",
+    "sink_type",
+    "min_trigger_value",
+    "func_addr_hex",
+    "z3",
+)
+
+
+def _build_properties(c):
+    props = {}
+    if c.get("file"):
+        props["pcode_file"] = c["file"]
+    for k in _PROPERTY_KEYS:
+        if k in c:
+            v = c[k]
+            if k == "min_trigger_value" and isinstance(v, int):
+                v = hex(v)
+            props[k] = v
+    return props
+
+
 def _result(c, artifact_uri=None):
     # The analyzed artifact (the binary) when known; otherwise the per-function
     # pcode sidecar. The sidecar path is always kept in properties["pcode_file"].
@@ -220,35 +262,7 @@ def _result(c, artifact_uri=None):
                 ],
             }
         ],
-        "properties": {
-            **({"pcode_file": c["file"]} if c.get("file") else {}),
-            **{
-                k: c[k]
-                for k in (
-                    "function",
-                    "sink",
-                    "sink_addr",
-                    "alloc_size",
-                    "alloc_hex",
-                    "alloc_call",
-                    "guard_const",
-                    "guard_hex",
-                    "guard_check",
-                    "guard_line",
-                    "alloc_line",
-                    "gap",
-                    "cmp_op",
-                    "signed",
-                    "inclusive",
-                    "width_bits",
-                    "capacity_source",
-                    "capacity_confidence",
-                    "func_addr_hex",
-                    "z3",
-                )
-                if k in c
-            },
-        },
+        "properties": _build_properties(c),
     }
 
 

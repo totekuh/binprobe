@@ -45,8 +45,5 @@ def make_slice_cache(func):
 
 
 def addr_int(hex_str):
-    """Parse a hex address string to int, defaulting to 0."""
-    try:
-        return int(hex_str, 16)
-    except (ValueError, TypeError):
-        return 0
+    """Parse a hex address string to int."""
+    return int(hex_str, 16)

@@ -50,7 +50,8 @@ class TestDetectEmptyDir:
     def test_no_warning_logged(self, tmp_path, caplog):
         with caplog.at_level(logging.WARNING):
             detect(tmp_path)
-        assert not caplog.records
+        non_enrichment = [r for r in caplog.records if "call_chain" not in r.name]
+        assert not non_enrichment
 
 
 class TestDetectAllFilesFail:

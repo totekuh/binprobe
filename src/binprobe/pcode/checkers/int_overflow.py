@@ -14,4 +14,4 @@ class IntOverflowChecker(Checker):
     scope = "function"
 
     def check(self, ctx: CheckContext) -> list[dict]:
-        return check_int_overflow(ctx.func)
+        return check_int_overflow(ctx.func, dom=ctx.dom)

@@ -11,6 +11,9 @@ opt="${OPT:--O1}"
 mkdir -p "$build"
 lib="$build/cases.so"
 
+# Catch duplicate function names before the linker does.
+bash "$here/check_duplicates.sh"
+
 # Build a shared object: the exported case functions are retained and named
 # without needing a main(). -fno-builtin keeps memcpy/memset/memmove as real
 # calls (the sinks); OPT controls the optimization level (default -O1 keeps

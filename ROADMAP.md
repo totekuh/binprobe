@@ -54,7 +54,7 @@ Z3 engine, new sink specs or CWE rules). Multi-binary and full interprocedural a
 different paradigms — competing there means building a different tool. Our moat is
 proof depth, not CWE breadth.
 
-**Three easy parity wins (P-1 through P-3):**
+**Priority wins:**
 
 - **P-1: Read-OOB sinks — DONE.** `memcmp`/`strncmp`/`strncasecmp`/`bcmp` in
   `SINK_SPECS`. SARIF rule `read-oob` (CWE-125). Also reclassified `write`/`send`/
@@ -1410,3 +1410,82 @@ Address-pinned assertions break on recompilation. Compiling from source is stric
 ### cwe_checker's checker registration macro — NO VALUE
 Manually maintained `vec![]` same as our `CHECKERS` list. `cwe_module!` is Rust boilerplate
 reduction, not an architectural pattern.
+
+---
+
+## Property-Based Testing (Hypothesis)
+
+Fuzz every layer of binprobe with randomly generated pcode inputs. Each property is an
+invariant that must hold for ALL valid inputs — Hypothesis generates thousands of random
+cases and shrinks failures to minimal reproductions. Integrated into `make test`.
+
+Dependency: `hypothesis` (add to dev deps). Core deliverable: a `@composite` strategy
+in `tests/unit/_pcode_strategies.py` that generates valid `Func` dicts with controllable
+properties (num params, sink types, guard shapes, block topology).
+
+### Tier A — IR Foundation (crash resistance)
+
+| # | Property | Module | Input strategy |
+|---|----------|--------|----------------|
+| A1 | `Func.from_dict` on any valid pcode dict doesn't crash | `ir/model.py` | Random ops, blocks, calls, varnodes with valid schema shape |
+| A2 | `input_vn`/`input_const` mutual exclusion | `ir/model.py` | Random `{"vn":...}` or `{"const":...}` dicts |
+| A3 | Block 0 dominates all reachable blocks | `ir/cfg.py` | Random block graphs with valid pred/succ |
+| A4 | `dead_preds` never adds dominance the live graph doesn't have | `ir/cfg.py` | Random graphs + random dead_preds subsets |
+| A5 | `backward_slice` always terminates | `analysis/dataflow.py` | Random op chains with MULTIEQUAL cycles |
+| A6 | `resolve_pointer` — same structural path, same result | `analysis/pointers.py` | Random PTRADD/INT_ADD chains |
+
+### Tier B — Discovery (correct identification)
+
+| # | Property | Module | Input strategy |
+|---|----------|--------|----------------|
+| B1 | Every returned sink has callee in SINK_SPECS | `analysis/sinks.py` | Random funcs with mixed known/unknown callees |
+| B2 | Every returned alloc satisfies allocator heuristic | `analysis/allocs.py` | Random funcs |
+| B3 | `noreturn_blocks` only marks blocks with NORETURN_FUNCTIONS | `analysis/noreturn.py` | Random call lists |
+| B4 | `classify_sink_type` matches rules exactly | `solving/store_extent.py` | Random write tuples |
+| B5 | `_dedup_sort` is idempotent | `detector.py` | Random candidate lists with duplicates |
+| B6 | `plausible_guard(v)` matches `0 < v <= 0x1000000` | `solving/bounds.py` | Random ints |
+| B7 | `bound_operand_const` folded constant matches naive eval | `solving/bounds.py` | Random arithmetic chains |
+| B8 | `find_sinks` + `find_allocations` consistent | `analysis/` | Random funcs with known/unknown callees |
+
+### Tier C — Solver (mathematical correctness)
+
+| # | Property | Module | Input strategy |
+|---|----------|--------|----------------|
+| C1 | Guard < capacity with valid guard → UNSAT | `solving/solver.py` | Random cap/guard where guard < cap |
+| C2 | `_min_trigger` result in [2, 2^width), matches formula | `solving/int_overflow_prove.py` | Random (kind, factor, width) |
+| C3 | `_prove_wrap` with const_factor <= 1 for MULT → None | `solving/int_overflow_prove.py` | Edge-case factors |
+| C4 | Overwrite between writer and sink kills chain liveness | `solving/chain_liveness.py` | Random writer/overwrite/sink sequences |
+| C5 | `struct_field_capacity` = min gap between adjacent offsets | `analysis/struct_fields.py` | Random offset patterns |
+
+### Tier D — Integration (detector invariants)
+
+| # | Property | Module | Input strategy |
+|---|----------|--------|----------------|
+| D1 | No CALL sinks + no STOREs → zero candidates | `detector.py` | Random funcs with only arithmetic ops |
+| D2 | 3+ params, raw STOREs only, no copy sinks → suppressed | `solving/store_extent.py` | Random 3-param functions |
+| D3 | Guard == capacity (exact fit) → no overflow | `detector.py` | Random exact-fit functions |
+
+### Crash paths to fuzz
+
+These are specific inputs known to reach unchecked code:
+
+- `BitVec("x", 0)` from `size=0` varnodes → Z3 crash
+- `struct_map.infer_type({})` → division by zero on empty offsets
+- `_build_condition` with deep non-cyclic chains → stack overflow
+- `helpers.py:build_branches` on CBRANCH with != 2 successors → IndexError
+- `struct_fields.py:47` — empty `higher` list → IndexError
+- `int_overflow_prove.py` — `const_factor=0` for MULT → division by zero
+- `solver.py:_build_condition` — negative or zero varnode size → negative BitVec width
+
+### mkfunc strategy gaps (must cover in Hypothesis)
+
+Current `mkfunc` builder always produces:
+- schema_version 7 only (never 8/9 — no `arg_types`, no pointer markers)
+- No `rodata` entries
+- No `storage`/`highvar` on varnodes unless explicit
+- No `loop_header` or `back_edges` in blocks
+- Fixed function name "t", entry "00001000"
+- Single-function only (no callgraph/caller context)
+
+The Hypothesis strategy must generate all schema versions and optional fields to cover
+real-world pcode shapes that hand-crafted tests miss.

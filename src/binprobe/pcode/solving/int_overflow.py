@@ -1,24 +1,26 @@
 """Integer overflow in allocation size detection (CWE-190).
 
-Finds allocator calls whose size argument contains unchecked arithmetic
-(multiplication, addition, shift) that can wrap, producing an undersized
-buffer.  Z3 proves wrapping; guard checking suppresses bounded cases.
-Function-level pass, independent of the per-sink capacity pipeline.
+Finds allocator calls where the size argument contains an unchecked
+multiplication or addition that can wrap the bitvector width, producing an
+undersized buffer.  For each candidate, Z3 proves that an input exists which
+causes the wrap AND any dominating guard is insufficient to prevent it.
+
+This is a function-level pass: it runs once per function from the checker
+dispatch in ``detect_in_func``, independent of the per-sink capacity pipeline.
 """
 
 import logging
 
-from z3 import UGT, ULT, BitVec, BitVecVal, Not, Optimize, sat
+from z3 import UGT, BitVec, BitVecVal, Not, Optimize, sat
 
 from ..analysis.allocs import ALLOC_SPECS, KNOWN_ALLOCATORS, SKIP_ALLOCATORS
 from ..ir.cfg import Dominators
 from ..ir.model import input_const, input_vn, op_output_vn
-from .helpers import addr_int, build_branches, make_slice_cache
+from .helpers import build_branches, make_slice_cache
+from .int_overflow_prove import _prove_wrap, build_candidate
 from .solver import _build_condition, compare_ops
 
 log = logging.getLogger(__name__)
-
-WRAP_THRESHOLD = 256
 
 _ARITH_OPS = {"INT_MULT", "INT_ADD", "INT_LEFT"}
 _TRANSPARENT = {"COPY", "CAST", "INT_ZEXT", "INT_SEXT", "SUBPIECE"}
@@ -180,69 +182,6 @@ def _find_alloc_with_arith(func):
     return results
 
 
-_BOTH_VAR_MIN = 256
-
-
-def _prove_wrap(arith_kind, const_factor, width):
-    """Z3: prove wrapping is possible, return witness or None."""
-    if const_factor is None:
-        return _prove_wrap_both_var(width)
-    if arith_kind == "INT_MULT" and const_factor <= 1:
-        return None
-    if arith_kind == "INT_ADD" and const_factor == 0:
-        return None
-
-    factor = BitVec("factor", width)
-    const_bv = BitVecVal(const_factor, width)
-    threshold_bv = BitVecVal(WRAP_THRESHOLD, width)
-
-    if arith_kind == "INT_MULT":
-        wrapped = factor * const_bv
-        safe_max = (1 << width) // const_factor
-        overflow_cond = UGT(factor, BitVecVal(safe_max, width))
-    else:
-        wrapped = factor + const_bv
-        wrap_floor = (1 << width) - const_factor
-        overflow_cond = UGT(factor, BitVecVal(wrap_floor & ((1 << width) - 1), width))
-
-    opt = Optimize()
-    opt.add(ULT(wrapped, threshold_bv))
-    opt.add(overflow_cond)
-    opt.minimize(wrapped)
-
-    if opt.check() != sat:
-        return None
-    m = opt.model()
-    return {
-        "witness_input": m[factor].as_long(),
-        "wrapped_size": m.eval(wrapped).as_long(),
-    }
-
-
-def _prove_wrap_both_var(width):
-    """Z3: prove two variable operands can multiply to wrap."""
-    a = BitVec("a", width)
-    b = BitVec("b", width)
-    wrapped = a * b
-    threshold_bv = BitVecVal(WRAP_THRESHOLD, width)
-    min_bv = BitVecVal(_BOTH_VAR_MIN, width)
-
-    opt = Optimize()
-    opt.add(ULT(wrapped, threshold_bv))
-    opt.add(UGT(a, min_bv))
-    opt.add(UGT(b, min_bv))
-    opt.minimize(wrapped)
-
-    if opt.check() != sat:
-        return None
-    m = opt.model()
-    return {
-        "witness_input": m[a].as_long(),
-        "witness_input2": m[b].as_long(),
-        "wrapped_size": m.eval(wrapped).as_long(),
-    }
-
-
 def _guard_prevents_wrap(func, info, dom, branches, cmp_list, sliced):
     """Check if any dominating guard prevents the variable(s) from wrapping."""
     alloc_block = func.block_of_seq.get(info["seq"])
@@ -262,10 +201,6 @@ def _guard_prevents_wrap(func, info, dom, branches, cmp_list, sliced):
             func, info["var_vn"], safe_max, width, alloc_block, dom, branches, cmp_list, sliced
         )
 
-    # Both-variable: guard must constrain at least one operand tightly enough
-    # that the product of two bounded values cannot wrap.
-    # Check each variable independently: if either is bounded below sqrt(2^w),
-    # the product is bounded below 2^w regardless of the other.
     sqrt_max = int((1 << width) ** 0.5)
     a_guarded = _check_guard_on_var(
         func, info["var_vn"], sqrt_max, width, alloc_block, dom, branches, cmp_list, sliced
@@ -324,55 +259,7 @@ def _check_guard_on_var(
     return False
 
 
-def _build_candidate(func, info, proof):
-    callee = info["callee"]
-    arith_kind = info["arith_kind"]
-    const_factor = info["const_factor"]
-    witness = proof["witness_input"]
-    wrapped = proof["wrapped_size"]
-    w = info["width"]
-    addr = info["addr"]
-
-    if const_factor is None:
-        witness2 = proof.get("witness_input2", 0)
-        desc = f"{witness} * {witness2} = {wrapped} (mod 2^{w})"
-    elif arith_kind == "INT_MULT":
-        desc = f"{witness} * {const_factor} = {wrapped} (mod 2^{w})"
-    else:
-        desc = f"{witness} + {const_factor} = {wrapped} (mod 2^{w})"
-
-    return {
-        "function": func.name,
-        "file": func.path,
-        "func_addr_hex": hex(addr_int(func.entry)),
-        "sink": callee,
-        "sink_addr": addr_int(addr),
-        "guard_type": "int_overflow",
-        "z3_status": "sat",
-        "z3_witness": witness,
-        "alloc_size": wrapped,
-        "alloc_hex": hex(wrapped),
-        "guard_const": None,
-        "guard_hex": None,
-        "gap": None,
-        "alloc_call": f"{callee}({arith_kind.lower()} wraps)",
-        "alloc_line": addr_int(addr),
-        "guard_line": None,
-        "guard_check": f"{arith_kind} wraps: {desc}",
-        "cmp_op": None,
-        "signed": False,
-        "inclusive": False,
-        "width_bits": w,
-        "capacity_source": "arithmetic_wrap",
-        "capacity_confidence": "high" if const_factor is not None else "medium",
-        "arith_kind": arith_kind,
-        "const_factor": const_factor,
-        "wrapped_size": wrapped,
-        "path_verified": True,
-    }
-
-
-def check_int_overflow(func) -> list[dict]:
+def check_int_overflow(func, dom=None) -> list[dict]:
     """Detect integer overflow in allocation sizes.
 
     Returns a list of candidate dicts, or an empty list.
@@ -381,7 +268,9 @@ def check_int_overflow(func) -> list[dict]:
     if not alloc_infos:
         return []
 
-    dom = Dominators(func)
+    if dom is None:
+        log.warning("dom not provided, noreturn blocks not modeled")
+        dom = Dominators(func)
     cmp_list = compare_ops(func)
     branches = build_branches(func)
     sliced = make_slice_cache(func)
@@ -394,5 +283,5 @@ def check_int_overflow(func) -> list[dict]:
         if branches and cmp_list:
             if _guard_prevents_wrap(func, info, dom, branches, cmp_list, sliced):
                 continue
-        candidates.append(_build_candidate(func, info, proof))
+        candidates.append(build_candidate(func, info, proof))
     return candidates

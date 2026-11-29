@@ -57,10 +57,14 @@ def _reverse_postorder(func, entry):
     return order
 
 
-def compute_dominators(func):
+def compute_dominators(func, dead_preds=None):
     """Return ``{block_id: set(block_ids that dominate it)}``.
 
     ``d in dom[b]`` means every path from the entry to ``b`` passes through ``d``.
+
+    ``dead_preds`` is an optional set of block IDs whose outgoing edges are
+    dead (e.g. blocks containing noreturn calls).  Successor blocks ignore
+    these as predecessors, so dominance reflects only live control flow.
     """
     ids = list(func.blocks_by_id)
     if not ids:
@@ -79,6 +83,8 @@ def compute_dominators(func):
             if b == entry:
                 continue
             preds = func.blocks_by_id[b].get("pred", [])
+            if dead_preds:
+                preds = [p for p in preds if p not in dead_preds]
             if preds:
                 new = set(all_ids)
                 for p in preds:
@@ -97,8 +103,8 @@ def compute_dominators(func):
 class Dominators:
     """Precomputed dominator sets with a cheap ``dominates`` query."""
 
-    def __init__(self, func):
-        self._dom = compute_dominators(func)
+    def __init__(self, func, dead_preds=None):
+        self._dom = compute_dominators(func, dead_preds=dead_preds)
 
     def dominates(self, a, b):
         """True if block ``a`` dominates block ``b`` (a == b counts)."""

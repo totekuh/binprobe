@@ -14,4 +14,4 @@ class StoreExtentChecker(Checker):
     scope = "function"
 
     def check(self, ctx: CheckContext) -> list[dict]:
-        return check_store_extent(ctx.func)
+        return check_store_extent(ctx.func, dom=ctx.dom, struct_map=ctx.struct_map)

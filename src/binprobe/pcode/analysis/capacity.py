@@ -300,14 +300,24 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
                 f"alloc({size}) @field [{len(matched)} disagree]",
             )
 
-    # 2b. Struct field gap: dest is PTRADD/PTRSUB(param, N, ...) and another
-    #     field-access op on the same param at a higher offset reveals the field
-    #     boundary. Medium confidence — a direct structural observation from the
-    #     function's own pcode. Runs before the cross-func alloc_map (2c) which
-    #     can hit unrelated structs that happen to share the same field offset.
-    field_gap_cap, field_gap_detail = struct_field_capacity(func, sink.dest_vn)
-    if field_gap_cap is not None:
-        return field_gap_cap, "struct", Confidence.medium, field_gap_detail
+    # 2b. Stack locals get their own tier before struct field gap — stack locals
+    #     have known sizes from func.locals, while struct_field_capacity uses
+    #     offset gaps between adjacent accesses which misidentifies adjacent
+    #     stack variables as struct fields (e.g. rhostname[256] next to
+    #     mdContext gets gap=112 instead of size=256).
+    is_stack = sink.dest_vn is not None and _is_stack_dest(func, sink.dest_vn)
+    if is_stack:
+        local_cap, local_detail = _stack_local_capacity(func, sink.dest_vn)
+        if local_cap is not None:
+            return local_cap, "stack", Confidence.medium, local_detail
+
+    # 2b'. Struct field gap: dest is PTRADD/PTRSUB(param, N, ...) and another
+    #      field-access op on the same param at a higher offset reveals the field
+    #      boundary. Medium confidence. Skipped for stack dests (handled above).
+    if not is_stack:
+        field_gap_cap, field_gap_detail = struct_field_capacity(func, sink.dest_vn)
+        if field_gap_cap is not None:
+            return field_gap_cap, "struct", Confidence.medium, field_gap_detail
 
     # 2c. Cross-function field-matched: an allocation in ANOTHER function stored
     #     into a field the destination buffer is loaded from (via alloc_map.json).
@@ -352,15 +362,9 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
         detail = f"{a['callee']}({a['size']}) [min of {len(allocs)}, unlinked]"
         return a["size"], "heap", Confidence.low, detail
 
-    # 4. Stack — applied only when the destination is actually based on a stack
-    #    slot. A param/global/heap destination with an unrelated scratch local
-    #    must not borrow that local's size as capacity.
-    #    4a. Specific local match by pointer offset (medium confidence).
-    #    4b. Largest local fallback (low confidence).
-    if sink.dest_vn is not None and _is_stack_dest(func, sink.dest_vn):
-        local_cap, local_detail = _stack_local_capacity(func, sink.dest_vn)
-        if local_cap is not None:
-            return local_cap, "stack", Confidence.medium, local_detail
+    # 4. Stack extent fallback (low confidence). Specific local match (4a) is
+    #    handled at tier 2b for stack dests. This is 4b only: largest local.
+    if is_stack:
         stack = _stack_capacity(func)
         if stack is not None:
             return stack, "stack", Confidence.low, f"stack extent {stack}"

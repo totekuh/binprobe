@@ -19,4 +19,5 @@ class UnguardedStoreChecker(Checker):
             ctx.struct_map,
             ctx.global_field_caps,
             caller_ctx=ctx.caller_ctx,
+            dom=ctx.dom,
         )
