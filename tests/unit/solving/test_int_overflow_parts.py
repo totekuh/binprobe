@@ -113,6 +113,51 @@ class TestTraceArith:
         assert arith is not None
         assert arith["op"] == "INT_LEFT"
 
+    def test_mult_under_add(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_MULT", out="v_prod", ins=[vn("v_count"), const(16)]),
+                op(1, "INT_ADD", out="v_size", ins=[vn("v_src"), vn("v_prod")]),
+                op(2, "CALL", out="v_buf", addr="1000"),
+            ],
+            blocks=[blk(0, [], [], [0, 1, 2], start="00001000")],
+            calls=_calls([(2, "malloc", [vn("v_size")])]),
+            varnodes=[COUNT_VN, SRC_VN],
+        )
+        arith, _ = _trace_arith(f, "v_size")
+        assert arith is not None
+        assert arith["op"] == "INT_MULT"
+
+    def test_mult_under_nested_add(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_MULT", out="v_prod", ins=[vn("v_count"), const(4)]),
+                op(1, "INT_ADD", out="v_inner", ins=[vn("v_src"), vn("v_prod")]),
+                op(2, "INT_ADD", out="v_size", ins=[vn("v_src"), vn("v_inner")]),
+                op(3, "CALL", out="v_buf", addr="1000"),
+            ],
+            blocks=[blk(0, [], [], [0, 1, 2, 3], start="00001000")],
+            calls=_calls([(3, "malloc", [vn("v_size")])]),
+            varnodes=[COUNT_VN, SRC_VN],
+        )
+        arith, _ = _trace_arith(f, "v_size")
+        assert arith is not None
+        assert arith["op"] == "INT_MULT"
+
+    def test_add_var_const_still_returns_add(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_ADD", out="v_size", ins=[vn("v_count"), const(264)]),
+                op(1, "CALL", out="v_buf", addr="1000"),
+            ],
+            blocks=[blk(0, [], [], [0, 1], start="00001000")],
+            calls=_calls([(1, "malloc", [vn("v_size")])]),
+            varnodes=[COUNT_VN],
+        )
+        arith, _ = _trace_arith(f, "v_size")
+        assert arith is not None
+        assert arith["op"] == "INT_ADD"
+
 
 class TestExtractOperands:
     def test_one_const_one_var(self):

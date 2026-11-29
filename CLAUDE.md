@@ -510,7 +510,7 @@ make help           # list available targets
 - **CVE ground truth** (`tests/e2e/cve/`) — precompiled real-world binaries with `cve.toml`
   metadata. `test_cve.py` calls `run_scan()` and checks results against expected findings.
   SHA-256 hash verification on each binary before decomp (catches corrupt/overwritten
-  test binaries). 14 CVEs: 10 PASS + 1 partial + 2 xfail + 1 skipped.
+  test binaries). 14 CVEs: 11 PASS + 1 partial + 1 xfail + 1 skipped.
   CVE-2017-14491 (dnsmasq `add_resource_record` heap overflow) PASS,
   CVE-2017-14493 (dnsmasq `dhcp6_maybe_relay` stack overflow) PASS,
   CVE-2026-53921 (odhcpd `build_ia` store-extent overflow) PASS,
@@ -522,7 +522,7 @@ make help           # list available targets
   CVE-2026-102805 (stb_image_write `stbi_write_png_to_mem` allocation size wrap) PASS,
   CVE-2015-5297 (pixman `general_composite_rect` pointer arithmetic wrap) xfail (not CWE-190, 32-bit only),
   CVE-2020-35738 (WavPack `pack_init` var*const int overflow in malloc size) PASS,
-  CVE-2026-41445 (KissFFT `kiss_fftndr_alloc` both-variable int overflow) xfail (MULT buried under ADD chain in size arg),
+  CVE-2026-41445 (KissFFT `kiss_fftndr_alloc` both-variable int overflow, 32-bit binary) PASS,
   CVE-2020-12653 (mwifiex `mwifiex_cmd_append_vsie_tlv`) skipped (gcc inlines memcpy via tail call JMP, no CALL boundary in pcode),
   CVE-2020-12654 (mwifiex `mwifiex_ret_wmm_get_status`) PASS (capacity 230 from struct_map `mwifiex_private` via varnode type + highvar fallback).
   Runs under `make e2e` with `BINPROBE_CVE=1`.

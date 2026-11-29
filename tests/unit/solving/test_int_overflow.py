@@ -229,3 +229,42 @@ class TestCheckIntOverflow:
             "path_verified",
         }
         assert required.issubset(set(c.keys()))
+
+
+class TestMultUnderAdd:
+    def test_mult_under_add_fires(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_MULT", out="v_prod", ins=[vn("v_count"), const(16)]),
+                op(1, "INT_ADD", out="v_size", ins=[vn("v_src"), vn("v_prod")]),
+                op(2, "CALL", out="v_buf", addr="1000"),
+            ],
+            blocks=[blk(0, [], [], [0, 1, 2], start="00001000")],
+            calls=_calls([(2, "malloc", [vn("v_size")])]),
+            varnodes=[COUNT_VN, SRC_VN],
+        )
+        cands = check_int_overflow(f)
+        assert len(cands) == 1
+        assert cands[0]["arith_kind"] == "INT_MULT"
+        assert cands[0]["const_factor"] == 16
+
+    def test_mult_under_add_guarded(self):
+        f = mkfunc(
+            ops=[
+                op(0, "INT_LESS", out="v_cmp", ins=[vn("v_count"), const(0x1000)]),
+                op(1, "CBRANCH", ins=[vn("v_target"), vn("v_cmp")]),
+                op(2, "INT_MULT", out="v_prod", ins=[vn("v_count"), const(16)]),
+                op(3, "INT_ADD", out="v_size", ins=[vn("v_src"), vn("v_prod")]),
+                op(4, "CALL", out="v_buf", addr="1000"),
+                op(5, "COPY", out="v_ret", ins=[const(0)]),
+            ],
+            blocks=[
+                blk(0, [], [2, 1], [0, 1], start="00001000"),
+                blk(1, [0], [], [2, 3, 4]),
+                blk(2, [0], [], [5]),
+            ],
+            calls=_calls([(4, "malloc", [vn("v_size")])]),
+            varnodes=[COUNT_VN, SRC_VN],
+        )
+        cands = check_int_overflow(f)
+        assert cands == []

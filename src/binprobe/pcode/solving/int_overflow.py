@@ -1,12 +1,9 @@
 """Integer overflow in allocation size detection (CWE-190).
 
-Finds allocator calls where the size argument contains an unchecked
-multiplication or addition that can wrap the bitvector width, producing an
-undersized buffer.  For each candidate, Z3 proves that an input exists which
-causes the wrap AND any dominating guard is insufficient to prevent it.
-
-This is a function-level pass: it runs once per function from the checker
-dispatch in ``detect_in_func``, independent of the per-sink capacity pipeline.
+Finds allocator calls whose size argument contains unchecked arithmetic
+(multiplication, addition, shift) that can wrap, producing an undersized
+buffer.  Z3 proves wrapping; guard checking suppresses bounded cases.
+Function-level pass, independent of the per-sink capacity pipeline.
 """
 
 import logging
@@ -33,12 +30,7 @@ def _is_allocator(callee):
 
 
 def _trace_arith(func, vn_id, depth=0):
-    """Walk backward through transparent ops to find arithmetic.
-
-    Returns ``(arith_op_dict, arith_vn)`` where *arith_op_dict* is the
-    INT_MULT/INT_ADD/INT_LEFT op and *arith_vn* is its output varnode, or
-    ``(None, None)`` when no arithmetic is found within *_MAX_TRACE* steps.
-    """
+    """Walk backward through transparent ops to find wrapping arithmetic."""
     if vn_id is None or depth > _MAX_TRACE:
         return None, None
     dop = func.def_op(vn_id)
@@ -46,6 +38,13 @@ def _trace_arith(func, vn_id, depth=0):
         return None, None
     opcode = dop.get("op")
     if opcode in _ARITH_OPS:
+        if opcode == "INT_ADD":
+            inps = dop.get("inputs", [])
+            if len(inps) >= 2 and input_const(inps[0]) is None and input_const(inps[1]) is None:
+                for i in inps:
+                    h, hv = _trace_arith(func, input_vn(i), depth + 1)
+                    if h is not None and h.get("op") != "INT_ADD":
+                        return h, hv
         return dop, vn_id
     if opcode in _TRANSPARENT:
         dinputs = dop.get("inputs", [])

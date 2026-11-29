@@ -32,7 +32,7 @@ bitcode.
 | False guard bypass (solver signals "no upper bound" to unguarded checker) | Nobody distinguishes protocol checks from real bounds |
 | Cross-function capacity via alloc map + 3-frame caller walk with deref-local | Nobody tracks allocations across call boundaries |
 | RSP-relative stack local capacity (precise offset matching) | Nobody links stack locals to copy destinations |
-| CVE ground-truth testing (10 PASS + 1 partial: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356, CVE-2014-9766, CVE-2026-102805, CVE-2020-12654, CVE-2020-35738) | Nobody tests against known CVEs |
+| CVE ground-truth testing (11 PASS + 1 partial: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356, CVE-2014-9766, CVE-2026-102805, CVE-2020-12654, CVE-2020-35738, CVE-2026-41445) | Nobody tests against known CVEs |
 | Command injection provenance with Z3 chain liveness (CWE-78) | cwe_checker: backward taint only, no chain validation |
 | Standalone CLI on stripped .ko, no Ghidra GUI | BinAbsInspector/GhiHorn: Ghidra plugins only |
 
@@ -516,7 +516,7 @@ enhancement on top of criteria-based walk: same infra, better Z3 reasoning layer
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 14 CVEs integrated, 10 PASS + 1 partial (5 overflow + 1 store-extent + 1 cmd injection + 3 int overflow + 1 unguarded-store) + 2 xfail + 1 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
+- **Status:** 14 CVEs integrated, 11 PASS + 1 partial (5 overflow + 1 store-extent + 1 cmd injection + 4 int overflow + 1 unguarded-store) + 1 xfail + 1 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
@@ -843,11 +843,9 @@ Not every-commit — release gate / weekly.
   adds overflow check.
 - **Build:** trivial. Tiny C library, Makefile, zero deps.
   `git clone https://github.com/mborgerding/kissfft.git && git checkout 8a8e66e^`.
-- **Detection:** xfail (32-bit binary). The wrapping `INT_MULT` (`dimOther * (dimReal+2)`)
-  is buried under an `INT_ADD` chain in the allocator size argument. The int-overflow
-  checker traces the top-level op (ADD) but does not find wrapping MULT as a sub-term
-  of a sum. 4 other int-overflow findings confirmed in the library. Needs checker
-  enhancement to walk through ADD operands looking for wrapping sub-expressions.
+- **Detection:** PASS (32-bit binary). `_trace_arith` follows through both-variable
+  `INT_ADD` operands to find the wrapping `INT_MULT` underneath. Z3 witness:
+  `3221225472 * 4 = 0 (mod 2^32)`. 4 other int-overflow findings also confirmed.
 - **Source:** <https://github.com/mborgerding/kissfft/commit/8a8e66e33d692bad1376fe7904d87d767730537f>
 
 #### CVE-12: CVE-2020-35738 — WavPack integer overflow in sample buffer allocation
