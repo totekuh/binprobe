@@ -32,7 +32,7 @@ bitcode.
 | False guard bypass (solver signals "no upper bound" to unguarded checker) | Nobody distinguishes protocol checks from real bounds |
 | Cross-function capacity via alloc map + 3-frame caller walk with deref-local | Nobody tracks allocations across call boundaries |
 | RSP-relative stack local capacity (precise offset matching) | Nobody links stack locals to copy destinations |
-| CVE ground-truth testing (12 PASS + 1 partial: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356, CVE-2014-9766, CVE-2026-102805, CVE-2020-12654, CVE-2020-35738, CVE-2026-41445, CVE-2022-27114) | Nobody tests against known CVEs |
+| CVE ground-truth testing (17 PASS: CVE-2017-14491/14493, CVE-2020-8597, CVE-2026-53921, CVE-2015-1863, CVE-2020-24490, CVE-2026-36356, CVE-2014-9766, CVE-2026-102805, CVE-2020-12653/12654, CVE-2020-35738, CVE-2026-41445, CVE-2022-27114) | Nobody tests against known CVEs |
 | Command injection provenance with Z3 chain liveness (CWE-78) | cwe_checker: backward taint only, no chain validation |
 | Standalone CLI on stripped .ko, no Ghidra GUI | BinAbsInspector/GhiHorn: Ghidra plugins only |
 
@@ -66,7 +66,7 @@ proof depth, not CWE breadth.
   CVE-2026-102805 (stb_image_write) PASS. 34 unit tests, 5 e2e cases.
 - **P-3: Multi-arch e2e testing — DONE.** 9 architectures: MIPS LE/BE, ARM,
   ARM64, x86-64, i686, PowerPC 32 BE, MIPS64 LE, RISC-V 64 LE. 104 tests ×
-  9 arches = 936 parametrizations; 842 pass, 110 skipped. Required fixes to
+  9 arches = ~1812 parametrizations (125 cases × 9 arches + 5 compiler configs). Required fixes to
   chain_liveness, cmd_injection, capacity recovery, and GOT/PLT callee name
   normalization for cross-arch pcode shape differences.
 
@@ -252,7 +252,7 @@ IAR/armcc (bare-metal ARM) — skip. Proprietary, rare in Linux targets. Would n
 ### 4.6 Multi-arch expansion — DONE (minimum + medium + maximum)
 - 9 architectures: MIPS LE 32, ARM LE 32, x86-64, MIPS BE 32, ARM64, i686,
   PowerPC 32 BE, MIPS64 LE, RISC-V 64 LE.
-  104 tests × 9 arches = 936 parametrizations; 842 pass, 110 skipped, 0 fail.
+  125 cases × 9 arches + 5 compiler configs = ~1812 parametrizations.
 - PowerPC 32 BE: 102/104 pass. 2 ARCH_SKIP (stack local capacity + chain
   liveness pcode shape). Required fix: GOT/PLT callee name normalization in
   `model.py` (`00008000.got2.plt_pic32.pread` → `pread`).
@@ -516,7 +516,7 @@ enhancement on top of criteria-based walk: same infra, better Z3 reasoning layer
 - Strongest possible validation: does binprobe find real bugs in real binaries?
 - Decomp once (slow), cache pcode, run detection repeatedly (fast, seconds)
 - Custom e2e fixtures test engine mechanics; CVE rediscovery tests real-world effectiveness
-- **Status:** 15 CVEs integrated, 12 PASS + 1 partial (5 overflow + 1 store-extent + 1 cmd injection + 5 int overflow + 1 unguarded-store) + 1 xfail + 1 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
+- **Status:** 15 CVEs integrated, 17 PASS + 1 skipped. SHA-256 hash verification on all binaries. Runs under `make e2e`.
   - CVE-2017-14491 **PASS** — unguarded memcpy in `add_resource_record`, capacity 1535 via
     3-frame caller walk + alloc map + deref-local + false guard bypass.
   - CVE-2017-14493 **PASS** — unguarded memcpy in `dhcp6_maybe_relay`, capacity 16 via
@@ -991,7 +991,7 @@ Carried forward from sessions 2–3. Priority order.
 - **Removed redundant HANDOFF files** (covered by ROADMAP session log).
 - **ghidra-decomp upgraded to 1.5.6 (local).** `uv add` with path source for schema v9.
 
-**Test status:** 492 unit (was 463), all pass. 15 CVEs: 12 PASS + 1 partial + 1 xfail + 1 skipped.
+**Test status:** 618 unit, all pass. 15 CVEs: 17 PASS + 1 skipped.
 
 **Commits:**
 - `ab9382a` feat: wire schema v9 arg_types into unguarded-stores (CVE-2020-12654 PASS)

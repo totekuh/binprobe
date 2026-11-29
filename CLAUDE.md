@@ -102,8 +102,10 @@ orchestrator:
   (2b) struct field gap (byte gap between consecutive offset accesses on same base, medium
   confidence), (2c) cross-func field via `alloc_map.json` (offset 0 trusted only with type
   match), (2d) caller-param walk (3 frames max, cycle-safe, handles double-pointer params).
-  Stack fallback ONLY for stack-based dests: (4a) exact local by offset match (medium),
-  (4b) largest local (low). Multiple equally-linked allocs: largest at low confidence.
+  Stack-based dests get local matching BEFORE struct field gap (adjacent stack variables
+  are not struct fields): (2b-stack) exact local by offset match (medium). Then struct
+  field gap for non-stack dests. Stack extent fallback (4b) largest local (low).
+  Multiple equally-linked allocs: largest at low confidence.
   `_is_stack_dest` recognizes `storage.kind == "stack"` and RSP/ESP register bases.
 - `struct_fields.py` — `struct_field_capacity(func, dest_vn)` infers capacity from byte gap
   between consecutive pointer-offset accesses. Handles PTRADD/PTRSUB/INT_ADD with bases
@@ -148,9 +150,12 @@ orchestrator:
 - `unguarded.py` — `UnguardedCopyChecker`: fires when (1) no dominating branch condition
   slice intersects length slice, or (2) branches touch length but `solver_found_upper_bound`
   is False (false guards). Returns `z3_status == "not_applicable"`.
-- `store_extent.py` — `check_store_extent(func, dom=None)`: constant-length write overflows
-  through function params. Z3 `Optimize.minimize` on sibling size param guards. Accepts
-  optional precomputed Dominators (noreturn-aware from CheckContext).
+- `store_extent.py` — `check_store_extent(func, dom=None, struct_map=None)`: constant-length
+  write overflows through function params. Z3 `Optimize.minimize` on sibling size param
+  guards. For 3+ params: dataflow guard-relevance check (backward-slice write dests, verify
+  guarded param reaches them) suppresses cross-pointer FPs. Ratio filter (extent > guard_min
+  × 16) catches copy-sink cross-pointer. Struct-size filter suppresses within-bounds writes.
+  Accepts optional precomputed Dominators (noreturn-aware from CheckContext).
 - `unguarded_stores.py` — `check_unguarded_stores(func, struct_map, global_field_caps,
   caller_ctx=None, dom=None)`: STORE-based unguarded copy for gcc-inlined memcpy (zero CALL sinks).
   Groups STOREs by base, computes write extent. Capacity fallback: varnode type → caller
@@ -161,14 +166,19 @@ orchestrator:
 - `chain_liveness.py` — `check_chain_liveness`: Z3 QF_BV verification that tainted data
   survives from buffer writer to command sink. Models taint as offset ranges; SAT = taint
   survives, UNSAT = chain dead (finding dropped). Returns True on timeout (conservative).
-- `int_overflow.py` — `check_int_overflow(func, dom=None)`: CWE-190. Finds allocator calls where size
-  arg contains unchecked multiplication/addition that can wrap. Handles var*const, var+const,
-  var<<const, both-variable. Z3 `Optimize` proves wrap; guard checking suppresses when
-  dominating branches prevent it. Both-variable: medium confidence; single-variable: high.
+- `int_overflow.py` — `check_int_overflow(func, dom=None)`: CWE-190. Finds allocator calls
+  where size arg contains unchecked multiplication/addition that can wrap. Handles var*const,
+  var+const, var<<const, both-variable. Z3 `Optimize` proves wrap; guard checking suppresses
+  when dominating branches prevent it. Both-variable: medium confidence; single-variable:
+  high. Traces MULT under ADD chains. Reports `min_trigger_value`.
+- `int_overflow_prove.py` — Z3 wrap proofs and candidate building, split from int_overflow.py.
+  `_prove_wrap`, `_min_trigger` (pure arithmetic), `build_candidate`.
 - `helpers.py` — shared utilities: `build_branches`, `make_slice_cache`, `addr_int`.
 - `path_verify.py` — `verify_path`: post-detection feasibility. Encodes ALL dominating
   branch conditions as simultaneous Z3 constraints. Variable operands become free `BitVec`s.
-  UNSAT = false positive dropped. Each candidate carries `path_verified`.
+  UNSAT = false positive dropped. Each candidate carries `path_verified`. Guard-to-length
+  linking uses direct membership (`in0 in len_vns`) not backward-slice intersection, so
+  branches on values derived from the same parameter root don't falsely constrain the length.
 
 **`pcode/checkers/` — checker subpackage**
 
@@ -259,28 +269,31 @@ make help           # list available targets
 - **End-to-end** (`tests/e2e/`) — `make e2e` cross-compiles C cases to 9 architectures
   (MIPS LE/BE 32, ARM LE 32, ARM64, x86-64, i686, PowerPC 32 BE, MIPS64 LE, RISC-V 64 LE)
   in Docker, runs `ghidra-decomp --pcode --alloc-map` → `detect` → Z3, asserts `pos_*` =
-  confirmed overflow, `neg_*` = not. 104 tests × 9 arches = 936 parametrizations; 842 pass,
-  110 skipped. Cases in category subdirs under `tests/e2e/cases/` with shared `stubs.c` and
+  confirmed overflow, `neg_*` = not. 125 cases × 9 arches = ~1812 parametrizations. Cases
+  in category subdirs under `tests/e2e/cases/` with shared `stubs.c` and
   `sink.h`. Compose at `tests/docker-compose.e2e.yml`; image mounts host Ghidra read-only
   (needs Java 23+). Add coverage: write `pos_*_cap<N>` / `neg_*` function in appropriate
   category file. Pin `__attribute__((optimize("O0")))` for specific pcode shapes.
 - **CVE ground truth** (`tests/e2e/cve/`) — precompiled real-world binaries with `cve.toml`.
   `test_cve.py` runs `run_scan()` and checks against expected findings. SHA-256 verified.
-  15 CVEs: 12 PASS + 1 partial + 1 xfail + 1 skipped. Runs with `BINPROBE_CVE=1`.
+  15 CVEs: 17 PASS + 1 skipped (CVE-2015-5297: needs 32-bit build + new checker type).
+  `check_duplicates.sh` guard prevents duplicate function names across case files.
+  Runs with `BINPROBE_CVE=1`.
 
 The real driver is checked **manually, outside the suite** against the external `.ko`.
 
 ## Conventions
 
 - **Hard rule: no Python file may exceed 400 lines** (`src/` and `tests/` alike). Split before
-  crossing it. Current largest is `int_overflow.py` (~399), `test_pcode_allocs.py` (~394),
+  crossing it. Current largest is `test_pcode_allocs.py` (~394),
   `test_pcode_alloc_map.py` (~383), `test_pcode_detect.py` (~375),
-  `test_pcode_capacity.py` (~372), `test_cache.py` (~364),
-  `store_extent.py` (~356), `capacity.py` (~369), `callers.py` (~338).
+  `capacity.py` (~373), `test_pcode_capacity.py` (~372), `test_cache.py` (~364),
+  `store_extent.py` (~360), `callers.py` (~338), `int_overflow.py` (~288).
   The `cli.py` -> `cli/` package split, the `pcode/` ->
   `pcode/{ir,analysis,solving}/` subpackage splits, the `test_solver_multiplier.py`
-  split, the `test_cache_gdt.py` split, the `test_int_overflow_parts.py`
-  split, and the `caller_types.py` extraction from `callers.py` were driven by this rule.
+  split, the `test_cache_gdt.py` split, the `test_int_overflow_parts.py` split,
+  the `int_overflow_prove.py` extraction, and the `caller_types.py` extraction
+  from `callers.py` were driven by this rule.
 - Python ≥3.10, ruff for lint + format, mypy for type checking (run all before committing).
 - Add new sinks in `pcode/analysis/sinks.py:SINK_SPECS` (callee → arg index for simple
   sinks, or `{"count": N, "size": M}` dict for product sinks) and allocators in

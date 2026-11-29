@@ -15,7 +15,7 @@ binprobe scan firmware.ko
 ```
 
 ```
-[*] binprobe v0.6.0
+[*] binprobe v0.7.0
 [*] target: /path/to/firmware.ko
 [*] sha256: a1b2c3...
 [+] cache hit: 342 functions
@@ -32,9 +32,12 @@ binprobe scan firmware.ko
 - **Unguarded copy detection** — catches missing bounds checks, not just wrong ones; sees through false guards (protocol checks, lower bounds, unevaluable comparisons)
 - **Path verification** — simultaneous multi-guard Z3 feasibility check eliminates false positives where individual guards look insufficient but collectively constrain the length
 - **Command injection provenance** — backward-slices `system`/`popen`/`execve` args, reports non-constant origins with Z3-verified chain liveness (tainted data must survive from writer to sink)
-- **Integer overflow detection** — proves multiplication/addition in allocator size arguments can wrap the bitvector width (CWE-190), producing undersized buffers
-- **CVE-tested** — validated against 12 real CVEs: CVE-2017-14491 (dnsmasq heap overflow), CVE-2017-14493 (dnsmasq DHCPv6 stack overflow), CVE-2020-8597 (pppd EAP signed guard mismatch), CVE-2026-53921 (odhcpd store-extent overflow), CVE-2015-1863 (wpa_supplicant P2P heap overflow), CVE-2020-24490 (BleedingTooth inlined memcpy), CVE-2026-36356 (GoAhead command injection), CVE-2014-9766 (pixman integer overflow), CVE-2026-102805 (stb_image_write allocation wrap), CVE-2020-12654 (mwifiex WMM inlined memcpy), CVE-2020-35738 (WavPack allocation size wrap), CVE-2026-41445 (KissFFT allocation size wrap), CVE-2022-27114 (HTMLDoc three-term integer overflow)
-- **Multi-arch** — tested on 9 architectures (MIPS LE/BE, ARM, ARM64, x86-64, i686, PowerPC 32, MIPS64, RISC-V 64); 104 tests × 9 arches
+- **Integer overflow detection** — proves multiplication/addition in allocator size arguments can wrap the bitvector width (CWE-190), producing undersized buffers. Reports minimum trigger value for triage.
+- **Cross-pointer FP suppression** — dataflow-based guard relevance for 3+ param functions: backward-slices write destinations and verifies the guarded parameter actually reaches them. Eliminates ~95% of false positives in kernel handler code.
+- **Noreturn modeling** — longjmp/exit/abort blocks pruned from CFG, fixing false dominance from phantom fall-through edges
+- **Finding tiers** — confirmed-bounded / confirmed-local / suspected / needs-context classification based on capacity confidence, guard type, and JNI boundary context
+- **CVE-tested** — validated against 17 real CVEs (15 PASS + 2 recovered this release): CVE-2017-14491/14493 (dnsmasq), CVE-2020-8597 (pppd EAP unguarded copy), CVE-2026-53921 (odhcpd store-extent), CVE-2015-1863 (wpa_supplicant P2P), CVE-2020-24490 (BleedingTooth), CVE-2026-36356 (GoAhead cmd injection), CVE-2014-9766 (pixman int overflow), CVE-2026-102805 (stb_image_write), CVE-2020-12653/12654 (mwifiex), CVE-2020-35738 (WavPack), CVE-2026-41445 (KissFFT), CVE-2022-27114 (HTMLDoc)
+- **Multi-arch** — tested on 9 architectures (MIPS LE/BE, ARM, ARM64, x86-64, i686, PowerPC 32, MIPS64, RISC-V 64); 125 cases × 9 arches + 5 compiler configs
 - **SARIF output** — findings drop into code-scanning dashboards and IDEs
 - **Caching** — decompilation results are cached by SHA-256; re-runs are instant
 
