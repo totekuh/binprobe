@@ -17,6 +17,7 @@ from ..analysis.pointers import resolve_pointer
 from ..analysis.sinks import SINK_DEST, SINK_SPECS
 from ..ir.cfg import Dominators
 from ..ir.model import input_const, input_vn, op_output_vn
+from .bounds import bound_operand_const
 from .helpers import build_branches, make_slice_cache
 from .solver import (
     _build_condition,
@@ -28,6 +29,24 @@ log = logging.getLogger(__name__)
 
 _MAX_OFFSET = 0x100000
 _GUARD_EXTENT_RATIO = 16
+
+# LUT / palette pattern thresholds: a byte-range guard (128-256) with a small
+# write extent (<=16 bytes, e.g. a 4-byte ARGB pixel into a 256-entry table)
+# is a lookup-table index, not a buffer overflow.
+_LUT_GUARD_MIN = 128
+_LUT_GUARD_MAX = 256
+_LUT_EXTENT_MAX = 16
+
+
+def _is_lut_pattern(bound_const: int | None, extent: int) -> bool:
+    """True when guard bound is a byte-range LUT size and extent is a single entry."""
+    if bound_const is None:
+        return False
+    return (
+        _LUT_GUARD_MIN <= bound_const <= _LUT_GUARD_MAX
+        and 1 <= extent <= _LUT_EXTENT_MAX
+        and extent < bound_const
+    )
 
 
 def _find_param_varnodes(func):
@@ -85,9 +104,7 @@ def _collect_writes(func, param_names):
             continue
         if offset < 0 or offset > _MAX_OFFSET:
             continue
-        writes.setdefault(base, []).append(
-            (offset, length_const, call["seq"], "call", dest_vn_id)
-        )
+        writes.setdefault(base, []).append((offset, length_const, call["seq"], "call", dest_vn_id))
 
     for o in func.ops:
         if o.get("op") != "STORE":
@@ -106,9 +123,7 @@ def _collect_writes(func, param_names):
             continue
         if offset < 0 or offset > _MAX_OFFSET:
             continue
-        writes.setdefault(base, []).append(
-            (offset, store_size, o["seq"], "store", dest_vn_id)
-        )
+        writes.setdefault(base, []).append((offset, store_size, o["seq"], "store", dest_vn_id))
 
     return writes
 
@@ -231,7 +246,7 @@ def _prove_overflow(func, guard, extent):
     return (guard_min, extent - guard_min)
 
 
-def _build_candidate(func, guard, extent, guard_min, gap, write_list):
+def _build_candidate(func, guard, extent, guard_min, gap, write_list, *, lut_pattern=False):
     """Build a candidate dict compatible with the existing pipeline."""
     cmp_op = guard["cmp_op"]
     opcode = cmp_op.get("op", "?")
@@ -241,7 +256,7 @@ def _build_candidate(func, guard, extent, guard_min, gap, write_list):
     has_call = any(len(w) >= 4 and w[3] == "call" for w in write_list)
     sink_type = "copy_call" if has_call else "store_group"
 
-    return {
+    cand = {
         "function": func.name,
         "alloc_size": guard_min,
         "alloc_hex": hex(guard_min),
@@ -271,6 +286,10 @@ def _build_candidate(func, guard, extent, guard_min, gap, write_list):
         "z3_status": "sat",
         "z3_witness": guard_min,
     }
+    if lut_pattern:
+        cand["lut_pattern"] = True
+        cand["capacity_confidence"] = "low"
+    return cand
 
 
 def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
@@ -340,9 +359,7 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
         best = None
         for g in guards:
             if len(param_vns) >= 3 and not has_copy:
-                if not _guard_reaches_writes(
-                    sliced, param_vns[g["sibling_param"]], write_list
-                ):
+                if not _guard_reaches_writes(sliced, param_vns[g["sibling_param"]], write_list):
                     continue
             result = _prove_overflow(func, g, extent)
             if result is None:
@@ -356,7 +373,17 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
 
         if best is not None:
             guard_min, gap, g = best
-            cand = _build_candidate(func, g, extent, guard_min, gap, write_list)
+            bound_idx = 1 - g["len_idx"]
+            bc = bound_operand_const(func, g["cmp_op"], bound_idx)
+            lut = _is_lut_pattern(bc, extent)
+            if lut:
+                log.debug(
+                    "%s: LUT pattern (bound=%s, extent=%d), de-prioritized",
+                    func.name,
+                    bc,
+                    extent,
+                )
+            cand = _build_candidate(func, g, extent, guard_min, gap, write_list, lut_pattern=lut)
             candidates.append(cand)
 
     return candidates
