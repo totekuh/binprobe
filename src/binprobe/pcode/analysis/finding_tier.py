@@ -18,6 +18,11 @@ def classify_tier(candidate: dict) -> str:
     if guard_type == "cmd_injection":
         return "needs-context"
 
+    # Unsigned-wrap artifacts from Z3 bitvector maximisation are not real
+    # overflows — the gap is near UINT_MAX, not a plausible byte count.
+    if candidate.get("unsigned_wrap_artifact"):
+        return "suspected"
+
     if estimated or cap_conf == "low":
         return "suspected"
 

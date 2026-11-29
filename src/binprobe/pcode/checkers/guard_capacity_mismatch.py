@@ -3,9 +3,17 @@
 Z3-based: a guard exists but admits more bytes than the buffer holds.
 """
 
+import logging
+
 from ..ir.model import input_vn, op_output_vn
 from ..solving.solver import check_guard_overflow
 from . import CheckContext, Checker
+
+log = logging.getLogger(__name__)
+
+# Overflow bytes above this threshold are unsigned-wrap artifacts from the Z3
+# bitvector model, not real overflows.  No real buffer overflow produces 2+ GB.
+_WRAP_ARTIFACT_THRESHOLD = 0x80000000
 
 
 def _addr_int(hexstr):
@@ -20,13 +28,29 @@ def _solver_candidate(ctx, cmp_op, result, capacity: int, width_bytes: int):
     max_len = result["max_len"]
     signed = result["signed"]
     inclusive = result["inclusive"]
-    return {
+    gap = max_len - capacity
+    cap_conf = ctx.cap_conf.name
+
+    # Detect unsigned-wrap artifacts: when the Z3-maximised length wraps the
+    # bitvector, the gap is astronomically large (near UINT_MAX).  These are
+    # signed/unsigned comparison mismatches, not real overflows.
+    wrap_artifact = gap > _WRAP_ARTIFACT_THRESHOLD
+    if wrap_artifact:
+        cap_conf = "low"
+        log.debug(
+            "unsigned wrap artifact in %s: gap=%d (0x%x)",
+            ctx.func.name,
+            gap,
+            gap,
+        )
+
+    cand = {
         "function": ctx.func.name,
         "alloc_size": capacity,
         "alloc_hex": hex(capacity),
         "guard_const": guard_const,
         "guard_hex": hex(guard_const),
-        "gap": max_len - capacity,
+        "gap": gap,
         "alloc_line": ctx.alloc_line,
         "guard_line": _addr_int(cmp_op.get("addr")),
         "alloc_call": ctx.cap_detail,
@@ -43,11 +67,14 @@ def _solver_candidate(ctx, cmp_op, result, capacity: int, width_bytes: int):
         "inclusive": inclusive,
         "width_bits": width_bytes * 8,
         "capacity_source": ctx.cap_source,
-        "capacity_confidence": ctx.cap_conf.name,
+        "capacity_confidence": cap_conf,
         "guard_type": "wrong_bound",
         "z3_status": "sat",
         "z3_witness": result["witness"],
     }
+    if wrap_artifact:
+        cand["unsigned_wrap_artifact"] = True
+    return cand
 
 
 class GuardCapacityMismatchChecker(Checker):
