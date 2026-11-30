@@ -1145,6 +1145,52 @@ helpers for cmd-injection and int-overflow types in `_print_verified`.
 
 ---
 
+### 8.9a-pre: E2E Gap Analysis (Session 19)
+
+48 e2e failures remaining after session 19 fixes. 5 unique cases, root-caused
+by fork agents reading cached pcode. All are engine detection gaps, not test
+bugs.
+
+**E2E-1: `pos_int_overflow_add_large` (11 failures, all arches)**
+Ghidra normalizes `x + 0xFFFFF000` to `INT_SUB(x, 4096)`. `_ARITH_OPS` only
+has INT_MULT/INT_ADD/INT_LEFT — no INT_SUB. Checker never sees the arithmetic.
+**Fix:** Add INT_SUB to `_ARITH_OPS` and `_extract_operands`. Z3 proves
+`x - c` wraps when `x < c` (unsigned underflow → oversized alloc). ~30 min.
+**Files:** `int_overflow.py`, `int_overflow_prove.py`.
+
+**E2E-2: `pos_store_extent_memcpy_sink_cap64` (12 failures, all arches + i686)**
+`alloc_size = guard_min` (32) instead of buffer capacity (64). Store_extent
+reports guard floor, not actual buffer size. Dest is struct field `out->header`
+(64 bytes from struct layout).
+**Fix:** Call `struct_field_capacity` on write dest base, use as `alloc_size`.
+Fall back to `guard_min` when recovery fails. ~2 hours.
+**Files:** `store_extent.py:340-380`, `struct_fields.py`.
+
+**E2E-3: `pos_store_extent_store_group_cap32` (12 failures, most arches)**
+Cross-pointer: guard on `len`, writes through `out`. `guard_reaches_writes`
+correctly suppresses (guard param not in write dest slices). But the guard
+DOES control whether writes execute (branch dominance).
+**Fix:** When `guard_reaches_writes` returns False, accept guard if its CBRANCH
+dominates all write blocks AND buffer base is a function parameter. ~30 min.
+**Files:** `store_extent.py:355-357`.
+
+**E2E-4: `pos_store_extent_beyond_struct_cap256` (12 failures, most arches)**
+Same cross-pointer suppression. Writes at offsets 0/32/64/256 through `ctx`
+(64-byte struct). Write at 256 is 192 bytes OOB.
+**Fix:** When cross-pointer suppression fires, check struct_map for write base.
+If `max_extent > struct_size`, emit finding with `capacity_source="struct_map"`.
+~30 min.
+**Files:** `store_extent.py` (suppression fallback path).
+
+**E2E-5: `pos_store_extent_same_param_cap64` (1 failure, PowerPC only)**
+Phase 8 bug 8.1a: `resolve_pointer` returns unsigned 64-bit offset
+(`0xFFFFFFFF_FFFFFF58` = `-88`) not sign-extended. `_is_stack_dest` rejects it,
+stack capacity recovery never runs.
+**Fix:** Sign-normalize offset in `resolve_pointer` or `_is_stack_dest`. ~30 min.
+**Files:** `pointers.py` or `capacity.py`.
+
+---
+
 ### 8.9 Risks — Solver / Z3
 
 **8.9a** `solver.py:241` — Signed lower-bound guard `(int)len > 5` admits
