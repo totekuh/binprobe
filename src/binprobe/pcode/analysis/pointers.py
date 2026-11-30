@@ -31,8 +31,8 @@ _TRANSPARENT = {
     "SUBPIECE",
     "INDIRECT",
 }
-_ADD = {"INT_ADD", "PTRADD"}
-_SUB = {"INT_SUB", "PTRSUB"}
+_ADD = {"INT_ADD", "PTRADD", "PTRSUB"}
+_SUB = {"INT_SUB"}
 
 
 def _sign_extend_const(value, byte_size):

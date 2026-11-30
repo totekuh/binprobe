@@ -192,12 +192,12 @@ class TestPointers:
         )
         assert resolve_pointer(f, "vf") == ("param_1/a0:4", -16)
 
-    def test_ptrsub_negates_displacement(self):
+    def test_ptrsub_positive_displacement(self):
         f = mkfunc(
             ops=[op(0, "PTRSUB", out="vf", ins=[vn("a0"), const(0x20)])],
             varnodes=[A0],
         )
-        assert resolve_pointer(f, "vf") == ("param_1/a0:4", -32)
+        assert resolve_pointer(f, "vf") == ("param_1/a0:4", 32)
 
     def test_swapped_operands_const_first(self):
         f = mkfunc(

@@ -24,10 +24,8 @@ def struct_field_capacity(func, dest_vn):
         return None, None
 
     base_key, dest_offset = resolve_pointer(func, dest_vn)
-    if base_key is None or dest_offset == 0:
+    if base_key is None or dest_offset <= 0:
         return None, None
-
-    dest_abs = abs(dest_offset)
 
     offsets: set[int] = set()
     for op in func.ops:
@@ -37,18 +35,18 @@ def struct_field_capacity(func, dest_vn):
         if out_vn is None:
             continue
         op_base, op_off = resolve_pointer(func, out_vn)
-        if op_base == base_key and op_off != 0:
-            offsets.add(abs(op_off))
+        if op_base == base_key and op_off > 0:
+            offsets.add(op_off)
 
-    higher = sorted(o for o in offsets if o > dest_abs)
+    higher = sorted(o for o in offsets if o > dest_offset)
     if not higher:
         return None, None
 
-    gap = higher[0] - dest_abs
+    gap = higher[0] - dest_offset
     if gap <= 0:
         return None, None
 
-    return gap, f"struct field gap {dest_abs}..{higher[0]}"
+    return gap, f"struct field gap {dest_offset}..{higher[0]}"
 
 
 def field_gap_at_offset(func, base_key, min_offset):

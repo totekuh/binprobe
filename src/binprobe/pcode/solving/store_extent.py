@@ -73,8 +73,7 @@ def _collect_writes(func, param_names):
         base, offset = resolve_pointer(func, dest_vn_id)
         if not _is_param_base(base, param_names):
             continue
-        offset = abs(offset)
-        if offset > _MAX_OFFSET:
+        if offset < 0 or offset > _MAX_OFFSET:
             continue
         writes.setdefault(base, []).append((offset, length_const, call["seq"], "call", dest_vn_id))
 
@@ -93,8 +92,7 @@ def _collect_writes(func, param_names):
         base, offset = resolve_pointer(func, dest_vn_id)
         if not _is_param_base(base, param_names):
             continue
-        offset = abs(offset)
-        if offset > _MAX_OFFSET:
+        if offset < 0 or offset > _MAX_OFFSET:
             continue
         writes.setdefault(base, []).append((offset, store_size, o["seq"], "store", dest_vn_id))
 
@@ -175,7 +173,6 @@ def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, wri
                         "sink_on_true": sink_on_true,
                         "sibling_param": sib_name,
                         "width": width,
-                        "cbr_block": cbr_block,
                     }
                 )
     return guards
@@ -343,10 +340,7 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
         for g in guards:
             if not has_copy:
                 if not guard_reaches_writes(sliced, param_vns[g["sibling_param"]], write_list):
-                    if len(write_list) < 3:
-                        continue
-                    if not all(dom.dominates(g["cbr_block"], wb) for wb in write_blocks):
-                        continue
+                    continue
             result = _prove_overflow(func, g, extent)
             if result is None:
                 continue
