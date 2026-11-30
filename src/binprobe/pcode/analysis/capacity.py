@@ -179,9 +179,6 @@ def _stack_local_capacity(func, dest_vn):
     base_key, ptr_offset = resolve_pointer(func, dest_vn)
     if base_key is None or ptr_offset == 0:
         return None, None
-    width = _ptr_width(func)
-    if width < 64:
-        ptr_offset = _sign_extend(ptr_offset, width)
     ptr_offset = abs(ptr_offset)
     for loc in func.locals:
         so = loc.get("storage", {}).get("stack_offset")
@@ -191,7 +188,6 @@ def _stack_local_capacity(func, dest_vn):
         size = _local_size(loc)
         if size is None:
             continue
-        # Exact start or write offset into this local
         if local_start == ptr_offset:
             name = loc.get("name", f"local@{so}")
             return size, f"stack local {name}[{size}]"

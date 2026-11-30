@@ -1,12 +1,5 @@
-"""Store-extent overflow detection.
-
-Finds overflows where aggregate constant-sized writes through a function
-parameter exceed the guarantee of a dominating guard on a sibling size
-parameter. Handles both constant-length copy CALLs (memcpy with a literal
-size) and raw STORE ops through parameter pointers.
-
-This is a function-level pass, not a per-sink checker: it runs once per
-function from ``detect_in_func`` after the per-sink loop.
+"""Store-extent overflow: constant-sized writes through a param exceed the
+sibling size-param guard. Handles copy CALLs and raw STOREs.
 """
 
 import logging
@@ -15,6 +8,7 @@ from z3 import BitVec, Not, Optimize
 
 from ..analysis.pointers import resolve_pointer
 from ..analysis.sinks import SINK_DEST, SINK_SPECS
+from ..analysis.struct_fields import field_gap_at_offset
 from ..ir.cfg import Dominators
 from ..ir.model import input_const, input_vn, op_output_vn
 from .bounds import bound_operand_const
@@ -31,9 +25,6 @@ log = logging.getLogger(__name__)
 _MAX_OFFSET = 0x100000
 _GUARD_EXTENT_RATIO = 16
 
-# LUT / palette pattern thresholds: a byte-range guard (128-256) with a small
-# write extent (<=16 bytes, e.g. a 4-byte ARGB pixel into a 256-entry table)
-# is a lookup-table index, not a buffer overflow.
 _LUT_GUARD_MIN = 128
 _LUT_GUARD_MAX = 256
 _LUT_EXTENT_MAX = 16
@@ -59,12 +50,7 @@ def _is_param_base(base, param_names):
 
 
 def _collect_writes(func, param_names):
-    """Collect constant-sized writes grouped by param-based destination.
-
-    Returns ``{base_key: [(offset, size, seq, source, dest_vn), ...]}``.
-    ``source`` is ``"call"`` for copy-sink CALLs, ``"store"`` for raw STOREs.
-    ``dest_vn`` is the destination address varnode id for dataflow checks.
-    """
+    """Collect constant-sized writes grouped by param-based destination."""
     writes: dict[str, list] = {}
 
     for call in func.calls:
@@ -187,6 +173,7 @@ def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, wri
                         "sink_on_true": sink_on_true,
                         "sibling_param": sib_name,
                         "width": width,
+                        "cbr_block": cbr_block,
                     }
                 )
     return guards
@@ -240,7 +227,17 @@ def _prove_overflow(func, guard, extent):
     return (guard_max, extent - guard_max)
 
 
-def _build_candidate(func, guard, extent, guard_min, gap, write_list, *, lut_pattern=False):
+def _build_candidate(
+    func,
+    guard,
+    extent,
+    guard_min,
+    gap,
+    write_list,
+    *,
+    lut_pattern=False,
+    capacity_source="param_guard",
+):
     """Build a candidate dict compatible with the existing pipeline."""
     cmp_op = guard["cmp_op"]
     opcode = cmp_op.get("op", "?")
@@ -273,7 +270,7 @@ def _build_candidate(func, guard, extent, guard_min, gap, write_list, *, lut_pat
         "signed": False,
         "inclusive": False,
         "width_bits": guard["width"],
-        "capacity_source": "param_guard",
+        "capacity_source": capacity_source,
         "capacity_confidence": "high",
         "guard_type": "store_extent",
         "sink_type": sink_type,
@@ -354,7 +351,8 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
         for g in guards:
             if not has_copy:
                 if not guard_reaches_writes(sliced, param_vns[g["sibling_param"]], write_list):
-                    continue
+                    if not all(dom.dominates(g["cbr_block"], wb) for wb in write_blocks):
+                        continue
             result = _prove_overflow(func, g, extent)
             if result is None:
                 continue
@@ -371,13 +369,31 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
             bc = bound_operand_const(func, g["cmp_op"], bound_idx)
             lut = _is_lut_pattern(bc, extent)
             if lut:
-                log.debug(
-                    "%s: LUT pattern (bound=%s, extent=%d), de-prioritized",
-                    func.name,
-                    bc,
-                    extent,
-                )
-            cand = _build_candidate(func, g, extent, guard_min, gap, write_list, lut_pattern=lut)
+                log.debug("%s: LUT pattern (bound=%s, extent=%d)", func.name, bc, extent)
+            alloc_size = guard_min
+            cap_source = "param_guard"
+            min_off = min(off for off, *_ in write_list)
+            max_off = max(off for off, *_ in write_list)
+            field_cap = field_gap_at_offset(func, base_key, min_off)
+            if field_cap is not None and field_cap > guard_min and field_cap < extent:
+                alloc_size = field_cap
+                cap_source = "struct_field"
+                gap = extent - alloc_size
+            if struct_map is not None and max_off > alloc_size:
+                tname, _ = struct_map.infer_type({off for off, *_ in write_list})
+                ssz = struct_map.struct_size(tname) if tname else None
+                if ssz is not None and max_off > ssz:
+                    alloc_size, cap_source, gap = max_off, "struct_map", extent - max_off
+            cand = _build_candidate(
+                func,
+                g,
+                extent,
+                alloc_size,
+                gap,
+                write_list,
+                lut_pattern=lut,
+                capacity_source=cap_source,
+            )
             candidates.append(cand)
 
     return candidates

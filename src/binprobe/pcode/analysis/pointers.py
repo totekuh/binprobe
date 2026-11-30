@@ -35,14 +35,29 @@ _ADD = {"INT_ADD", "PTRADD"}
 _SUB = {"INT_SUB", "PTRSUB"}
 
 
-def _displacement(opcode, consts, const_idx):
+def _sign_extend_const(value, byte_size):
+    """Sign-extend a pcode constant to a Python signed int."""
+    if byte_size is None or byte_size <= 0:
+        return value
+    bits = byte_size * 8
+    mask = (1 << bits) - 1
+    value = value & mask
+    if value & (1 << (bits - 1)):
+        value -= 1 << bits
+    return value
+
+
+def _displacement(opcode, consts, const_idx, inputs=None):
     """Byte displacement of an add/sub operand, scaling PTRADD by its step.
 
     ``PTRADD(base, 106, 8)`` addresses ``base + 848`` bytes: the third const
     input is the element size. Folding the raw index (106) would never match
     the exporter's byte field offsets in ``alloc_map.json``.
     """
-    disp = consts[const_idx] if opcode in _ADD else -consts[const_idx]
+    raw = consts[const_idx]
+    if inputs is not None and const_idx < len(inputs):
+        raw = _sign_extend_const(raw, inputs[const_idx].get("size"))
+    disp = raw if opcode in _ADD else -raw
     if opcode == "PTRADD" and len(consts) > 2 and consts[2] is not None:
         disp *= consts[2]
     return disp
@@ -94,23 +109,16 @@ def resolve_pointer(func, vn, _depth=0, _loads_left=1, _visited=None):
             return resolve_pointer(func, first, _depth + 1, _loads_left, _visited)
 
     if opcode in _ADD or opcode in _SUB:
-        # NOTE: constant displacements are folded as-is (unsigned). A negative
-        # stack offset such as 0xffffffcc therefore folds to a large positive
-        # number rather than -0x34. Field *identity* still matches (the same slot
-        # always yields the same key), so struct-field linking is unaffected; it
-        # only makes a stack-slot offset unreadable as a signed number. Out-param
-        # linking keys on INDIRECT call addresses, not on this value, so it does
-        # not rely on the sign here.
         vns = [input_vn(i) for i in inputs]
         consts = [input_const(i) for i in inputs]
         # one varnode base + one constant displacement
         if len(inputs) >= 2 and vns[0] is not None and consts[1] is not None:
             base, off = resolve_pointer(func, vns[0], _depth + 1, _loads_left, _visited)
-            disp = _displacement(opcode, consts, 1)
+            disp = _displacement(opcode, consts, 1, inputs)
             return (base, off + disp)
         if len(inputs) >= 2 and vns[1] is not None and consts[0] is not None:
             base, off = resolve_pointer(func, vns[1], _depth + 1, _loads_left, _visited)
-            disp = _displacement(opcode, consts, 0)
+            disp = _displacement(opcode, consts, 0, inputs)
             return (base, off + disp)
         # base + variable index: follow the base operand, offset is non-constant
         if vns[0] is not None:

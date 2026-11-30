@@ -22,7 +22,7 @@ from .solver import _build_condition, compare_ops
 
 log = logging.getLogger(__name__)
 
-_ARITH_OPS = {"INT_MULT", "INT_ADD", "INT_LEFT"}
+_ARITH_OPS = {"INT_MULT", "INT_ADD", "INT_LEFT", "INT_SUB"}
 _TRANSPARENT = {"COPY", "CAST", "INT_ZEXT", "INT_SEXT", "SUBPIECE"}
 _MAX_TRACE = 16
 
@@ -89,6 +89,21 @@ def _extract_operands(func, arith_op):
 
     if var_vn is None:
         return None
+
+    if opcode == "INT_SUB":
+        # INT_SUB(var, const): Ghidra normalizes x + 0xFFFFF000 to
+        # INT_SUB(x, 0x1000). Convert to equivalent INT_ADD addend.
+        if c1 is None or c1 == 0:
+            return None
+        var_vn = v0
+        if var_vn is None:
+            return None
+        var_width = inputs[0].get("size", 4) * 8
+        full = 1 << var_width
+        const_val = (full - c1) & (full - 1)
+        if const_val == 0 or const_val > full - 256:
+            return None
+        return var_vn, const_val, None, "INT_ADD"
 
     if opcode == "INT_LEFT":
         # Reject shifts >= bitvector width: pcode yields 0 (not a wrap),

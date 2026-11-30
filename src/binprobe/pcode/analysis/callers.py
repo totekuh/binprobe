@@ -178,7 +178,17 @@ def _resolve_deref_local(caller, arg_vn):
         return []
     inputs = op.get("inputs", [])
     neg_off = input_const(inputs[1]) if len(inputs) > 1 else None
-    if neg_off is None or neg_off >= 0:
+    if neg_off is None:
+        return []
+    # Sign-extend: on 32-bit targets, Ghidra encodes negative stack offsets
+    # as unsigned (e.g. 0xFFFFFFCC for -52). Sign-extend to recover the sign.
+    byte_size = inputs[1].get("size", 4) if len(inputs) > 1 else 4
+    bits = byte_size * 8
+    mask = (1 << bits) - 1
+    neg_off = neg_off & mask
+    if neg_off & (1 << (bits - 1)):
+        neg_off -= 1 << bits
+    if neg_off >= 0:
         return []
     stack_off = neg_off
     sources = []
@@ -292,7 +302,25 @@ def _is_stack_arg(caller, arg_vn):
 def _arg_capacity(caller, arg_vn, write_off, idx, field_caps, decomp_dir):
     """Capacity behind one caller argument: stack local or alloc-map field."""
     arg_slice, arg_consts = backward_slice(caller, arg_vn)
-    stack_offset = next((c for c in arg_consts if isinstance(c, int) and c < 0), None)
+    # Sign-extend constants: on 32-bit targets, negative stack offsets appear
+    # as unsigned (e.g. 0xFFFFFFD0 for -48). Use arch pointer width.
+    ptr_w = 32
+    for part in caller.arch.split(":"):
+        if part.isdigit():
+            ptr_w = int(part)
+            break
+    sign_bit = 1 << (ptr_w - 1)
+    full = 1 << ptr_w
+
+    def _signed(c):
+        if c >= sign_bit and c < full:
+            return c - full
+        return c
+
+    stack_offset = next(
+        (_signed(c) for c in arg_consts if isinstance(c, int) and _signed(c) < 0),
+        None,
+    )
     if stack_offset is not None and _is_stack_arg(caller, arg_vn):
         for loc in caller.locals:
             stor = loc.get("storage", {})
