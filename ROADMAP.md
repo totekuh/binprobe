@@ -912,6 +912,911 @@ Not every-commit — release gate / weekly.
 
 ---
 
+## Phase 8: Code Quality Audit (Session 17)
+
+10-agent parallel code review across the full codebase. 33 bugs, 112 risks,
+19 questions, 19 nits. No changes made — findings only. Organized by root cause
+cluster, severity-ranked within each. Every finding includes file:line and
+concrete failure scenario.
+
+### Systemic Root Causes
+
+Three patterns account for ~60% of bugs:
+
+1. **Sign handling.** `abs()`, unsigned constants, and missing sign-extension
+   appear in 5 modules. Stack offsets and pointer arithmetic silently produce
+   wrong values. Affects: `callers.py`, `unguarded_stores.py`, `capacity.py`,
+   `struct_fields.py`, `int_overflow.py`.
+
+2. **Silent drops.** Failed encoding, oversized slices, implausible bounds, and
+   unencodable conditions are dropped as None/empty-set instead of propagated as
+   "unknown". Under negation or absence checks, this flips the analysis
+   direction. Affects: `solver.py`, `path_verify.py`, `helpers.py`, `bounds.py`.
+
+3. **backward_slice over-reach.** Default `backward_slice` follows LOAD address
+   inputs, crossing object boundaries. Capacity, field matching, and
+   suspect-unknown filtering all inherit false links. Affects: `capacity.py`
+   (3 bugs), `pointers.py` (1 bug).
+
+---
+
+### 8.1 Bugs — Sign/Unsigned Constant Handling
+
+**8.1a** `callers.py:181,295` — Unsigned stack constants kill deref-local tier.
+`neg_off >= 0` always true when offsets are unsigned (e.g. `0xffffffcc` not
+`-0x34`). Same root at L295 (`c < 0` never matches). Deref-local and
+stack-local tiers are dead code for unsigned encodings.
+**Impact:** FN — interprocedural capacity recovery silently fails.
+**Fix:** Sign-normalize to pointer width before comparing. Verify with fixture.
+
+**8.1b** `unguarded_stores.py:61` — `abs(offset)` erases sign. Write at
+`base-8` grouped as `base+8`. `field_capacity` queried at wrong offset,
+`_recover_capacity` gets wrong capacity.
+**Impact:** FP or FN depending on struct layout.
+**Fix:** Keep signed offset, reject negatives or handle separately.
+
+**8.1c** `caller_types.py:62` — `replace("*", "")` strips ALL stars. `T **`
+parses as `T`. Double-pointer param typed as struct pointer. Wrong struct drives
+wrong field capacity. Also `struct T *` and `const T *` produce names that never
+match a struct_map key (silent miss).
+**Impact:** FP — wrong capacity from wrong struct.
+**Fix:** Return only when exactly one `*`. Strip `struct `/`const ` prefixes.
+
+**8.1d** `int_overflow.py:98` + `int_overflow_prove.py:36,64` — High-bit
+constant (e.g. `0xFFFFFFFC` = `-4`) treated as additive wrap, not subtraction.
+`alloc(len - 4)` flagged as overflow for `len` in [5, 259] at high confidence.
+**Impact:** FP — every subtraction-in-alloc misclassified as integer overflow.
+**Fix:** Treat negative constants as subtraction. Prove underflow (`x < c`),
+not wrap (`x > 2^w - c`). Or skip when high bit set.
+
+**8.1e** `capacity.py:195` — `abs()` on both sides of stack offset comparison.
+`+0x10` and `-0x10` alias. Write at positive offset +0x10 matches local at
+negative offset -0x10 (exact match, medium confidence returned).
+**Impact:** FP — wrong capacity from wrong stack local.
+**Fix:** Compare signed offsets with sign-extended `ptr_offset`.
+
+**8.1f** `struct_fields.py:41` — `abs()` applied to signed offsets. `-8` and
+`+8` collapse to same value. `higher` comparison wrong across sign boundary.
+**Impact:** FP — wrong struct field gap capacity.
+**Fix:** Compare signed values; use abs only for returned gap.
+
+---
+
+### 8.2 Bugs — backward_slice Over-Reach
+
+**8.2a** `capacity.py:257` — Direct tier dest slice uses default
+`backward_slice(func, sink.dest_vn)` which crosses LOAD addresses.
+`f = kzalloc(sizeof *f); f->buf = dst; memcpy(f->buf, src, n)` makes dest
+slice reach `kzalloc` return. Struct size reported as buffer capacity at HIGH
+confidence.
+**Impact:** FP — struct allocation size confused with field capacity.
+**Fix:** `backward_slice(func, sink.dest_vn, opaque={"LOAD"})`.
+
+**8.2b** `capacity.py:230` — `_drop_suspect_unknown` slices length with default
+`backward_slice`. Context-pointer pattern `p = acme_alloc(ctx, 2048);
+memcpy(p, src, ctx->len)` puts `ctx` in `len_slice`, real 2048-byte alloc
+dropped. Suspect/non-suspect misclassification inverted.
+**Impact:** FN — real alloc dropped, falls to weaker tier.
+**Fix:** `backward_slice(func, sink.length_vn, opaque={"LOAD"})`.
+
+**8.2c** `capacity.py:268` — Direct tier ignores dest offset from alloc return.
+`p = kmalloc(64); memcpy(p + 32, src, 40)` reports capacity 64 at HIGH. Real
+capacity is 64-32 = 32, so 8-byte overflow missed.
+**Impact:** FN — overflow missed when dest is offset from alloc base.
+**Fix:** `base, off = resolve_pointer(func, sink.dest_vn)`. Capacity =
+`size - off`. Drop if <= 0. Same fix needed at out-param L279.
+
+---
+
+### 8.3 Bugs — Condition Tree / Slice Silent Drops
+
+**8.3a** `solver.py:106` — None sub-terms silently dropped from AND/OR in
+`_build_condition`. Under `BOOL_NEGATE`:
+- `Not(AND(A, dropped))` becomes `Not(A)` — too narrow, misses feasible paths (FN)
+- `Not(OR(A, dropped))` becomes `Not(A)` — too wide, admits infeasible paths (FP)
+**Impact:** FP and FN depending on guard topology.
+**Fix:** Propagate "unknown" upward. Return None for whole tree, or encode
+unknown as fresh unconstrained Bool only in positive polarity. Never drop.
+
+**8.3b** `path_verify.py:88` — Same pattern. AND/OR arms that fail to encode
+are dropped (L94-101), and `seen` (L47-48) returns None on revisit. Dropping OR
+arm over-constrains: `if (len<4 || flag) memcpy(buf,src,len)`, cap 8. Encodes
+`len<4 ∧ len>8`, UNSAT. Real overflow dropped.
+**Impact:** FN — real overflows killed by path verification.
+**Fix:** Replace each unencodable arm with fresh unconstrained Bool.
+
+**8.3c** `path_verify.py:186` — Z3 `unknown` (timeout/incomplete) mapped to
+UNSAT (False). Candidate dropped as false positive.
+**Impact:** FN — real findings killed on Z3 timeout.
+**Fix:** `unsat` -> False, `unknown` -> None (keep). Matches chain_liveness
+"True on timeout" convention.
+
+**8.3d** `helpers.py:38` — `SliceTooLarge` returns `set()`. Empty slice reads
+as "branch does not touch length". `unguarded.py:21` fires "no bounds check"
+on functions that have a guard. `guard_capacity_mismatch.py:85-86` silently
+skips the guard.
+**Impact:** FP — false "no bounds check" on large functions.
+**Fix:** Cache sentinel (None). Callers treat unknown as suppress (unguarded)
+or skip candidate (guard-mismatch). Inherited by `checkers/unguarded.py:21`.
+
+---
+
+### 8.4 Bugs — Chain Liveness False Kills (CWE-78)
+
+**8.4a** `chain_liveness.py:83` — Unresolvable dest pointer treated as writing
+at buffer offset 0. Fake kill recorded, live taint chain dropped.
+**Impact:** FN — real command injection chains killed by phantom write.
+**Fix:** `return None` (unknown = no kill, conservative direction).
+
+**8.4b** `chain_liveness.py:89` — Writes collected by seq range only, no
+dominance check. `memset` inside conditional branch that may not execute counts
+as must-kill and drops real chain.
+**Impact:** FN — conditional writes treated as unconditional kills.
+**Fix:** Only count writes whose block dominates the sink (or on all paths).
+
+**8.4c** `chain_liveness.py:122` — CALL write below taint buffer (negative
+offset, same base) clamped to offset 0, counted as killing taint. Same
+false-dead-drop as 8.4a.
+**Impact:** FN — negative offset creates fake kill range.
+**Fix:** `continue` instead of clamping.
+
+**8.4d** `chain_liveness.py:124` — `snprintf`/`vsnprintf`/`strlcpy`/`strscpy`
+modeled as killing exactly `size` bytes. They write *at most* `size` bytes of
+variable length. Kill range over-claimed, chain declared dead.
+**Impact:** FN — variable-length writers treated as exact-length killers.
+**Fix:** Only exact-length writers (memset/memcpy/memmove/strncpy) contribute
+kills. Variable-length writers contribute none.
+
+---
+
+### 8.5 Bugs — Integer Overflow Safe-Max Off-by-One
+
+**8.5a** `int_overflow.py:196` + `int_overflow_prove.py:31` — MULT safe_max is
+`(1<<w)//c`. When c divides 2^w (e.g. `n*16`, 32-bit), `n = 2^28` wraps to 0
+but is treated as safe. Guard `n <= 0x10000000` suppresses real zero-size alloc.
+**Impact:** FN — boundary wrap missed, guard-suppression wrong.
+**Fix:** `safe_max = ((1<<w)-1)//c`. Same fix in `int_overflow_prove.py:31`.
+
+**8.5b** `int_overflow.py:198` + `int_overflow_prove.py:35-36` — ADD safe_max
+is `(1<<w)-c`. Same off-by-one: `x = 2^w - c` wraps to 0, treated as safe.
+**Impact:** FN — boundary wrap missed.
+**Fix:** `safe_max = (1<<w)-c-1`. Same fix in `int_overflow_prove.py:35-36`.
+
+**8.5c** `int_overflow.py:211` — Both-variable multiplication guard check uses
+`a_guarded or b_guarded`. Guard on only one operand (a ≤ 2^(w/2)) doesn't
+prevent wrap when b is unbounded.
+**Impact:** FN — real wraps suppressed by partial guards.
+**Fix:** `a_guarded and b_guarded`.
+
+---
+
+### 8.6 Bugs — Solver Encoding
+
+**8.6a** `solver.py:84` — Length-side operand replaced by bare `len_bv`, def-
+chain discarded. `len+0x10 < 0x100` with cap 0xF0 encoded as `len < 0x100`
+(max 0xFF > 0xF0). Real max is 0xEF (safe).
+**Impact:** FP — guard arithmetic not encoded.
+**Fix:** Encode length-side expression (fold +/- const, handle truncation) or
+return "unencodable" when operand is not bare length varnode.
+
+**8.6b** `bounds.py:64` — When variable part of arithmetic op is opaque (LOAD,
+param, CALL), `_fold_const` sets `base = 0`, returns bare constant. `x + 0x10`
+with unknown `x` folds to `0x10`. Fabricated guard bound passes
+`plausible_guard`.
+**Impact:** FP — phantom guard from fabricated constant.
+**Fix:** Return None when `var_vn` does not fold. Use explicit `None` check
+(0 as real base collides with unknown sentinel).
+
+**8.6c** `int_overflow.py:94` — `INT_LEFT` builds `1 << const_val` as
+unbounded Python int. Large shift count (2^31+) hangs or exhausts memory,
+aborting file detection. Shift >= width also modeled as wrap, but pcode yields
+0 there.
+**Impact:** Crash — single bad shift kills detection for entire file.
+**Fix:** Reject `const_val >= width` before shifting.
+
+---
+
+### 8.7 Bugs — Allocator Misclassification
+
+**8.7a** `allocs.py:124` — Unknown-wrapper fallback reads GFP flag or other
+non-size constant as size. `kmem_cache_alloc(cache_var, 0xcc0)` yields 3264
+bytes. Variable-arg drop rule only fires when length derives from that arg.
+**Impact:** FP — wrong capacity from flag constant.
+**Fix:** Deny-list GFP-taking APIs (`kmem_cache_alloc*`, `alloc_pages*`) or
+give them specs.
+
+**8.7b** `allocs.py:152` — Out-param fallback doesn't exclude
+`SKIP_ALLOCATORS`. `get_free_page(GFP)` / `__get_free_pages(gfp, order)` reads
+flag/order as bytes. Defeats explicit skip.
+**Impact:** FP — phantom alloc from page-order allocators.
+**Fix:** `if callee in SKIP_ALLOCATORS: continue` before fallback.
+
+**8.7c** `capacity.py:283` — Tier 2 calls `allocation_fields(func, all_allocs)`
+bypassing `_drop_suspect_unknown` filter at L252. Suspect unknown-wrapper
+constant gets HIGH-confidence field-matched capacity.
+**Impact:** FP — suspect size leaks into high-confidence tier.
+**Fix:** `allocation_fields(func, allocs)` using filtered list.
+
+---
+
+### 8.8 Bugs — Other
+
+**8.8a** `pointers.py:67` — MULTIEQUAL (phi) only follows `inputs[0]`. Wrong
+base on conditional pointer (`p = c ? &s->a : &s->b`), FN on arm-1 field
+allocs. Recursion to depth 64 on loop back-edge, then `None`.
+**Impact:** FN — wrong pointer base, missed allocation links.
+**Fix:** Resolve every input. Return base only if all arms agree. Add visited
+set for phi cycles.
+
+**8.8b** `sinks.py:44` — Wide-char sinks (`wmemcpy`/`wmemmove`/`wmemset`/
+`wcsncpy`/`wcsncat`) take element counts, not bytes. Length compared to capacity
+in bytes is understated by sizeof(wchar_t) (4 on Linux ELF).
+**Impact:** FN — wide-char overflows missed.
+**Fix:** Add per-entry element-width multiplier (`length_multiplier = 4` or
+arch-derived) for wide sinks.
+
+**8.8c** `detector.py:244` — `_global_*` module globals set in parent, read in
+`_detect_file`. Under `spawn`/`forkserver` start methods (default on Linux
+3.14+, macOS/Windows), workers don't inherit them. `jobs>1`: `_global_field_caps`,
+`_global_struct_map`, `_global_caller_ctx`, `_global_enabled_checkers` are None.
+Capacity tiers, struct-map checks, caller walks silently degrade.
+**Impact:** FN — silent degradation with multiprocessing on modern Python.
+**Fix:** `ProcessPoolExecutor(initializer=..., initargs=...)` or per-call args.
+
+**8.8d** `unguarded_stores.py:203` — `_is_guarded` treats ANY dominating
+CBRANCH whose cond slice touches length and contains any `INT_*LESS*` compare
+against constant >= 16 as a guard. Ignores polarity and whether write sits on
+guarded side. `if (len >= 16) log(); memcpy_inlined(buf, src, len)` suppressed.
+No false-guard handling (CVE-2017-14491 class).
+**Impact:** FN — false guards suppress real findings.
+**Fix:** Require write on edge where compare rejects oversize lengths. Or route
+through same solver bound check as CALL checker.
+
+**8.8e** `alloc_map.py:177` — `INT_SUB` with two constant inputs returns
+`-(c1 + c2)`. `INT_SUB(0x1000, 0x10)` folds to `-0x1010` (should be `0xff0`).
+Nested in `INT_ADD`, produces negative/understated floor.
+**Impact:** FP — wrong constant fold in variable-size expression.
+**Fix:** `result = const_inputs[0] - const_inputs[1]` when both constant.
+
+**8.8f** `scan.py:199` — Per-candidate progress lines go to stdout
+unconditionally, before JSON/SARIF payload at L222-226. `--json-output` and
+`--sarif` produce unparseable output.
+**Impact:** Broken JSON/SARIF output for downstream consumers.
+**Fix:** Send progress to stderr (`err=True`) or gate on
+`not (json_out or sarif_out)`.
+
+**8.8g** `cache_cmd.py:54` — `cache clear` iterates CACHE_DIR including
+`results/` subtree and `rmtree`s it. Deletes all cached scan results while
+help text says "decompilations" only.
+**Impact:** Data loss — scan results destroyed by cache clear.
+**Fix:** Exclude `results` and non-hash names. `results clear` only path for
+result removal.
+
+**8.8h** `results_cmd.py:207` — `_print_verified` has no `cmd_injection`
+branch (scan.py:52-61 does). `guard_type == "cmd_injection"` → `guarded=True`
+→ reads `c['alloc_hex']`/`c['alloc_size']`/`c['alloc_call']`/`c['guard_check']`
+→ KeyError. `results show` on cmd-injection findings crashes.
+**Impact:** Crash — `results show` broken for CWE-78 findings.
+**Fix:** Add same `continue` branch as `scan.py:52-61`.
+
+---
+
+### 8.9 Risks — Solver / Z3
+
+**8.9a** `solver.py:241` — Signed lower-bound guard `(int)len > 5` admits
+`INT_MAX` under unsigned maximize, reported as "bounded". Suppresses unguarded
+path and reports wrong guard class.
+**Fix:** For signed compares, return `"no_upper_bound"` when
+`max_len == 2**(width-1)-1`.
+
+**8.9b** `solver.py:80` — `plausible_guard` cap (16 MiB) gates encodability,
+not just bound quality. Valid guard `len <= 0x2000000` (32 MiB) returns None
+from `_build_condition`. Unguarded checker may fire on bounded copy.
+**Fix:** Scale plausibility cap to width/capacity. Separate from encodability.
+
+**8.9c** `solver.py:82` — `BitVecVal(bound_val, width)` truncates silently
+when `bound_val >= 2**width`. 8/16-bit length with 16 MiB-bounded constant
+encodes `len < 0`, unsat, returns None (FN).
+**Fix:** Check `bound_val < 2**width` before encoding.
+
+**8.9d** `solver.py:193` — Two sources for which operand is length. Early check
+uses `len_idx` (param), `_build_condition` uses `len_idx_map`. If they disagree,
+early check reads length side as bound, may return `"no_upper_bound"` for wrong
+operand.
+**Fix:** Assert `len_idx_map[(cmp_op.seq, len_idx)]` is True on entry.
+
+**8.9e** `solver.py:198` — Return type is `str | dict | None`. `"no_upper_bound"`
+is truthy, so any `if result:` caller treats it as a finding.
+**Fix:** Return typed sentinel or dataclass.
+
+**8.9f** `solver.py:205` — "cond not encodable" (L205), "unsat" (L217), and
+"tight" (L223) all return None. Callers cannot distinguish "guard proves safe"
+from "reasoning gave up".
+**Fix:** Distinct return values for each.
+
+**8.9g** `solver.py:212` — `Optimize()` has no timeout. `opt.check()` returning
+`unknown` collapses to None (L217), silently dropping candidate.
+**Fix:** `opt.set("timeout", ms)`. Return explicit unknown.
+
+**8.9h** `solver.py:230` — `signed`, `guard_const`, `inclusive` derive from
+`cmp_op`, but Z3 solved `cond_vn`. If `cond_vn` is compound tree, reported
+fields describe different compare than the one that bounded `max_len`.
+**Fix:** Derive from compare(s) actually encoded, or assert `cond_vn`'s def
+op is `cmp_op`.
+
+**8.9i** `solver.py:57` — `depth > _MAX_WALK` and `vn_id in seen` return None
+with no signal, same drop path as 8.3a. Deep guard chains (>64) silently
+become "no guard".
+**Fix:** Mark unknown and propagate.
+
+**8.9j** `bounds.py:42` — Transparent ops return source constant unchanged.
+`SUBPIECE(c, k)` ignores byte offset `k`. `INT_SEXT` of negative sub-width
+const not sign-extended.
+**Fix:** Return None for SUBPIECE with nonzero offset and for SEXT, or
+implement truncation/extension.
+
+**8.9k** `bounds.py:53` — When both inputs are constant, loop keeps only last
+const and sets `var_vn=None`. `(c1 + c2)` folds to `c2`.
+**Fix:** Fold both constants, or return None.
+
+**8.9l** `bounds.py:67` — No width masking. INT_MULT/LEFT/SUB use Python big
+ints. `0x80000001 * 2` gives `0x100000002` (should wrap to 2 at 32-bit).
+Wrapped small value accepted.
+**Fix:** Mask to operand width, or return None outside `[0, GUARD_MAX]`.
+
+**8.9m** `path_verify.py:121,139,155` — `backward_slice` raises
+`SliceTooLarge` uncaught. One big function aborts or drops candidate.
+**Fix:** Catch, return None.
+
+**8.9n** `path_verify.py:143` — Unpacks `succ` assuming len 2. Blocks with
+other succ lengths raise ValueError.
+**Fix:** `if len(succ) != 2: continue`.
+
+**8.9o** `path_verify.py:144` — When `true_block == false_block`,
+`sink_on_true` picked arbitrarily, non-constraining branch emits real
+constraint, wrong UNSAT.
+**Fix:** `if true_block == false_block: continue`.
+
+**8.9p** `path_verify.py:180` — No Z3 timeout on `Optimize`. Nonlinear BV can
+hang worker indefinitely.
+**Fix:** `opt.set("timeout", N)`, map timeout to None.
+
+**8.9q** `path_verify.py:183` — `BitVecVal(capacity, width)` silently truncates
+when capacity >= 2^width, giving spurious SAT/UNSAT.
+**Fix:** Return None early if capacity doesn't fit.
+
+**8.9r** `int_overflow.py:138` — `varnode_size(...) or 4` silently assumes
+32-bit when size unknown. On 64-bit targets claims wraps at 2^32 (FP) and gets
+guard boundaries wrong.
+**Fix:** Skip candidate when size unknown.
+
+**8.9s** `int_overflow.py:257` — `opt.check() != sat` treats Z3 `unknown` as
+"guard proves safety", silently suppresses finding. No timeout set.
+**Fix:** Gate on `== unsat`. Set timeout.
+
+---
+
+### 8.10 Risks — IR / Model
+
+**8.10a** `model.py:103` — Missing `blocks` defaults to `[]` silently (unlike
+`ops` which hard-requires). Dominators returns `{}`, all guards invisible,
+spurious unguarded findings.
+**Fix:** Raise ValueError when `blocks` absent (same as `ops`). Same for
+`varnodes` (L102).
+
+**8.10b** `model.py:119-121` — `function`, `entry`, `arch` default to `""`
+silently. Empty `entry` disables entry-block match (cfg.py:18-22). Empty
+`name`/`entry` propagate into callgraph keys and finding addresses.
+**Fix:** Require `function` and `entry` like `ops`, or raise on empty.
+
+**8.10c** `model.py:108-111` — `defmap` keeps last def on duplicate varnode
+output. `def_op` returns arbitrary def for non-SSA input. All downstream
+analysis trusts it.
+**Fix:** Detect duplicates in `from_dict`, raise. Same for duplicate `vn` ids
+(L102) and duplicate `addr` (L105).
+
+**8.10d** `cfg.py:20-25` — Entry-block selection relies on `block["start"]`
+matching `func.entry` exactly. On mismatch (0x prefix, padding, absent key)
+silently falls back to first no-pred block. Wrong dominance root corrupts
+all queries.
+**Fix:** Raise/warn when entry address doesn't match any block start.
+
+**8.10e** `cfg.py:85-96` — When `dead_preds` filters all predecessors of a
+block, `new` becomes `set()`, block treated as unreachable (dom = {self}).
+Such blocks are dead at runtime but no caller marks them dead. Sinks in them
+produce findings for unreachable code.
+**Fix:** Export dead-block set. Let detector/path_verify skip sinks in them.
+
+**8.10f** `cfg.py:91` — `dom.get(p, set(all_ids))` silently ignores a
+predecessor id not in `blocks_by_id`. Dropping real incoming path makes
+dominance too strong, false negatives.
+**Fix:** Raise on dangling pred/succ ids in `from_dict` or
+`compute_dominators`.
+
+---
+
+### 8.11 Risks — Capacity / Allocation
+
+**8.11a** `capacity.py:180` — `ptr_offset == 0` early-return skips stack-local
+match for buffer at frame base. Falls through to heap/largest-local fallbacks.
+**Fix:** Only bail on `base_key is None`.
+
+**8.11b** `capacity.py:279` — Out-param tier returns smallest match at HIGH
+confidence, while other tiers take largest at LOW. Policy inconsistent.
+**Fix:** One policy. Don't return high on min-of-several.
+
+**8.11c** `capacity.py:344` — Cross-func tier checks dest base type only for
+offset 0. For offset != 0, any struct's alloc at that offset is trusted.
+**Fix:** Apply `base_type == dest_type` gate for all offsets.
+
+**8.11d** `capacity.py:357` — Tier 3 (unlinked heap fallback) runs for stack
+destinations before stack extent fallback at L367. Stack buffer gets unrelated
+heap alloc size at low confidence.
+**Fix:** Skip tier 3 when `is_stack`.
+
+**8.11e** `capacity.py:87` — `fields.setdefault(field, a["size"])` makes first
+alloc win silently when several allocs store to one field with different sizes.
+**Fix:** Collect sizes per field, take max at low confidence.
+
+**8.11f** `capacity.py:83` — `allocation_fields` runs unguarded
+`backward_slice` per alloc x store with no `SliceTooLarge` catch.
+**Fix:** `opaque={"LOAD"}`, catch `SliceTooLarge`, hoist slices per store.
+
+**8.11g** `allocs.py:37` — Kernel size-first variants lack ALLOC_SPECS entries:
+`kzalloc_node`, `kcalloc_node`, `kmalloc_array_node`, `kvmalloc_node`,
+`kvmalloc_array`, `krealloc_array`, `vmalloc_user`, `__vmalloc`. Fall to
+lone-constant guessing (can pick wrong arg).
+**Fix:** Add specs with correct size/count positions.
+
+**8.11h** `allocs.py:130` — `_lone_const_size` accepts any constant in
+[1, 0x10000000], including 32-bit global addresses (0x400000-0x10000000 on
+MIPS/ARM). Const pointer arg next to variable size yields address as capacity.
+**Fix:** Exclude constants matching known section/rodata addresses or require
+const in size position.
+
+**8.11i** `allocs.py:146` — `"alloc" in name` matches `dealloc`-family and
+`*_alloc_free`. `dealloc_buf(ctx, 16)` yields 16-byte phantom alloc.
+**Fix:** Exclude names containing `dealloc`, `free`, `unalloc`.
+
+**8.11j** `alloc_map.py:55` — Alloc_map sizes not range-checked. Size of 0 or
+negative reaches `pick_field_cap`, capacity 0, every write flagged.
+**Fix:** `1 <= size <= 0x10000000` at load, drop otherwise.
+
+**8.11k** `alloc_map.py:96` — `pick_field_cap` ignores config-backed siblings.
+Concrete small record wins over larger variable-size allocation, understating
+capacity. `None` base_type excluded from type-disagreement test.
+**Fix:** Return None when variable-size sibling exists. Treat None as own class.
+
+**8.11l** `alloc_map.py:106` — `SUBPIECE` and `INDIRECT` folded as identity.
+`SUBPIECE(x, k)` with k != 0 is not x. Folded floor wrong.
+**Fix:** Remove `SUBPIECE` from `_PASSTHROUGH`, or fold only when offset 0
+and size >= input size.
+
+**8.11m** `alloc_map.py:162` — `_const_fold` recursion has no depth bound. Long
+pcode chains raise `RecursionError` uncaught by `resolve_variable_cap` (only
+catches `SliceTooLarge`).
+**Fix:** Explicit depth/iteration cap returning None.
+
+---
+
+### 8.12 Risks — Pointers / Struct Fields
+
+**8.12a** `pointers.py:85` — `INT_SUB(const, ptr)` (const in input 0) takes
+`vns[1]` branch and folds `disp = -consts[0]`, giving `ptr - c`. Real value
+is `c - ptr`. Wrong key/offset.
+**Fix:** Only fold when constant is operand 1. Otherwise return opaque.
+
+**8.12b** `pointers.py:90` — Base + variable index (`INT_ADD(x, y)` no
+constant) always follows `vns[0]`. Pcode doesn't guarantee operand order.
+Scaled index can be taken as base.
+**Fix:** Resolve both operands. Return base only if exactly one resolves to
+real base.
+
+**8.12c** `pointers.py:104` — Unknown ops (INT_AND alignment masks, PIECE)
+become `"<opcode>@<addr>"`. Same pointer at two op sites never matches. Also
+`addr` may be None, giving `"X@None"` collisions.
+**Fix:** Treat `INT_AND` with constant mask as transparent. Count unhandled
+opcodes.
+
+**8.12d** `pointers.py:139` — `dest_fields` collects field for every LOAD
+anywhere in dest slice, including index/length paths. Over-broad field set
+causes false capacity links.
+**Fix:** Restrict LOAD-field collection to pointer-value path only.
+
+**8.12e** `struct_map.py:36` — Duplicate offsets (unions) overwrite. Last
+member's size used, not max. Undersized capacity on union fields.
+**Fix:** Keep max size per offset or store all members.
+
+**8.12f** `struct_map.py:118` — `"size": null` in JSON makes `.get("size", inf)`
+return None. `None < float` raises TypeError on score tie.
+**Fix:** `or float("inf")`.
+
+**8.12g** `struct_fields.py:43` — Every constant-offset add on same base treated
+as field boundary. Byte-buffer parsing offsets yield fake 4-byte capacity.
+**Fix:** Gate on struct_map type or require field-aligned offsets.
+
+---
+
+### 8.13 Risks — Callers / Interprocedural
+
+**8.13a** `callers.py:60` — Module-global `_func_cache` unbounded, keyed by
+path only. Re-decomp to same path serves stale `Func`. Memory grows unbounded.
+**Fix:** Key by `(path, mtime)` or clear per scan.
+
+**8.13b** `callers.py:107` — `base_varnode` follows only `inputs[0]` for
+MULTIEQUAL/INDIRECT. For base+index ADD, takes first operand. Wrong root if
+index comes first.
+**Fix:** Check both operands for param/stack root.
+
+**8.13c** `callers.py:155` — For LOAD-derived dests, `dest_fields` returns
+offset inside loaded object, not inside param. `param_candidates` passes wrong
+`write_off`, `_usable` computes wrong remaining size.
+**Fix:** Use direct param offset, or drop nested base_keys.
+
+**8.13d** `callers.py:225` — `find_caller_pcode` globs entire `functions/`
+dir on every call. Runs per candidate x caller x frame. O(n^2) on large
+decomps.
+**Fix:** Build name-to-path index once per decomp_dir.
+
+**8.13e** `callers.py:294` — `backward_slice` raises `SliceTooLarge` uncaught.
+One oversized caller slice aborts detection for entire function/file.
+**Fix:** Catch, return None.
+
+**8.13f** `caller_types.py:92` — Unreadable callers skipped, consensus taken
+over remainder. "All callers agree" is not what is computed.
+**Fix:** Fail closed when any caller is unreadable.
+
+**8.13g** `caller_types.py:108` — Callers passing primitive (`u8 *`) dropped
+from `types_seen` instead of counted as disagreement. One typed caller among
+generic callers returns struct type.
+**Fix:** Treat primitive as disagreeing type.
+
+---
+
+### 8.14 Risks — Store-Extent / Unguarded-Stores Checkers
+
+**8.14a** `store_extent.py:37` — `_find_param_varnodes` keeps only
+`storage.kind == "register"`. Stack-passed size/buffer params invisible.
+**Fix:** Also accept stack-storage params.
+
+**8.14b** `store_extent.py:162` — When writes dominated on both true and false
+edges, polarity silently set to true, proof runs on wrong branch.
+**Fix:** Check each polarity separately or skip.
+
+**8.14c** `store_extent.py:310` — `extent = _max_extent(write_list)` covers ALL
+writes in base group including unconditional ones not gated by guard branch.
+**Fix:** Compute extent only over writes dominated by guard's sink edge.
+
+**8.14d** `store_extent.py:314` — Struct-size suppression ignores guard.
+Writes fitting inside known struct dropped even when guard-admitted buflen is
+smaller than extent.
+**Fix:** Only suppress when guarded sibling is not buffer's capacity.
+
+**8.14e** `store_extent.py:342` — 3+ param guard-relevance dataflow check
+skipped for copy groups (`not has_copy`, L342). Docstring says opposite.
+**Fix:** Run for copy groups too, or fix docstring.
+
+**8.14f** `store_extent.py:351` — Ratio filter `extent > guard_min * 16` drops
+real copies (guard 0x10, memcpy 0x100+). No per-write justification.
+**Fix:** Replace with dataflow relevance check, or tighten to cross-pointer
+pattern only.
+
+**8.14g** `unguarded_stores.py:255` — Candidate fires whenever capacity
+recovered and no guard found. Nothing compares write reach against capacity.
+`reach` not recorded.
+**Fix:** Compute reach, suppress when `reach <= capacity`.
+
+**8.14h** `unguarded_stores.py:82` — `_find_copy_length_vns` keeps only
+LOAD-defined varnodes. Length from register param or phi loop counter yields
+empty set, group skipped (FN). Base-pointer LOADs in dest slice count as
+"length" (FP-to-FN on unrelated guard).
+**Fix:** Derive length vns from index term of address, not every LOAD in slice.
+
+**8.14i** `unguarded_stores.py:107` — `global_field_caps` parameter accepted,
+passed, never read. Alloc_map cross-func capacity tier silently dropped.
+**Fix:** Wire into `_recover_capacity` or remove.
+
+**8.14j** `unguarded_stores.py:95` — `_base_type_name` treats
+`base_key.split("/")[0]` as varnode id, falls back to first highvar match.
+Multiple varnodes share highvar with different types — dict-order dependent.
+**Fix:** Resolve base varnode from defmap/def-op, not by name.
+
+---
+
+### 8.15 Risks — CWE-78 / CWE-190
+
+**8.15a** `cmd_injection.py:301` — `z3_status` hardcoded `"sat"` even though
+no Z3 proof ran. Downstream verifier treats as Z3-confirmed.
+**Fix:** Set status from actual liveness result, or `"unverified"`.
+
+**8.15b** `cmd_injection.py:266` — Stack-buffer writer scan only runs when
+`not has_variable`. Any LOAD/CALL in slice suppresses sprintf/snprintf taint
+analysis.
+**Fix:** Run writer scan whenever command buffer is frame buffer, independent
+of `has_variable`.
+
+**8.15c** `cmd_injection.py:98` — Origins accumulated from every prior writer,
+but liveness check uses only latest writer. Already-overwritten writers appear
+as origins of live chain.
+**Fix:** Keep origins only from writers after last full overwrite.
+
+**8.15d** `cmd_injection.py:221` — `storage.kind` values `unassigned` and
+`compound` dropped. Command arg fed only by such varnodes silently skipped.
+**Fix:** Classify any non-constant, non-frame varnode as param origin.
+
+**8.15e** `cmd_injection.py:24` — Exec-family entries map arg 0 only. Injection
+via `execlp("sh","sh","-c",cmd)` in later argv entries missed.
+**Fix:** Add argv-position checks or document as known gap.
+
+**8.15f** `cmd_injection.py:28` — `dlopen` arg 0 is a library path, not a shell
+command. CWE-78 wrong class.
+**Fix:** Remove or route to separate rule.
+
+**8.15g** `chain_liveness.py:22` — Buffer-overwriter set omits
+`read`/`recv`/`fread`/`fgets`/`strcat`-family. Real overwrites not counted
+as kills, chain stays "live" (FP).
+**Fix:** Add with same exact/variable-length split.
+
+---
+
+### 8.16 Risks — Detector / Verifier / SARIF
+
+**8.16a** `detector.py:90` — `alloc_line` from `allocs[0]`, not from allocation
+that `recover_capacity` linked to sink. Reported alloc line wrong.
+**Fix:** Take line from linked alloc.
+
+**8.16b** `detector.py:126` — Function-level candidates get
+`path_verified=True` with no `verify_path` call. No `allocation_estimated` or
+`sink_type` set.
+**Fix:** Set `path_verified` only after actual verify. Set same fields as sink
+loop.
+
+**8.16c** `detector.py:184` — Dedup key omits sink address, callee, and
+checker/model. Two distinct sinks with equal `alloc_size`/`guard_const`
+collapse. First one wins.
+**Fix:** Add `sink_addr` and `z3.model` to key.
+
+**8.16d** `detector.py:229` — Broad `except Exception` logs at WARNING with no
+traceback (L233). Drops every candidate for whole function including
+function-level candidates already appended. One failure discards all.
+**Fix:** `log.warning(..., exc_info=True)`. Isolate each checker in own try.
+
+**8.16e** `verifier.py:25` — `not_applicable` turned into `status="sat"` with
+fabricated witness `capacity+1`. Any checker returning `not_applicable` for
+non-unguarded reason gets false confirmation.
+**Fix:** Restrict to `guard_type == "unguarded"`. Emit no witness value.
+
+**8.16f** `verifier.py:94` — `status=="sat"` with `witness is None` and
+unrecognized `guard_type` falls through to generic branch, labeled `unsat`.
+Label is false for proven-sat candidate.
+**Fix:** Explicit branch for sat-without-witness.
+
+**8.16g** `sarif.py:174` — Unguarded-copy message says "length N bytes passes
+guard", but no guard exists.
+**Fix:** Branch on `z3.model == "unguarded_copy"`, state no bounds check.
+
+**8.16h** `sarif.py:199` — `path_verified` not in `_PROPERTY_KEYS`. Timeout
+findings (pv None) emitted at level `error`, indistinguishable from verified.
+`guard_type` also missing.
+**Fix:** Add both to `_PROPERTY_KEYS`.
+
+**8.16i** `sarif.py:252` — `artifactLocation.uri` set to raw filesystem path.
+SARIF expects URI reference. Spaces, `#`, `%` break consumers.
+**Fix:** `Path(p).as_uri()`, or path relative to run root.
+
+**8.16j** `confidence.py:18` — `rank()` returns 0 for unknown levels.
+`at_least(items, "hihg")` (typo) returns everything.
+**Fix:** Raise `ValueError` on unknown `min_level` in `at_least`.
+
+---
+
+### 8.17 Risks — Noreturn / Enrichment
+
+**8.17a** `noreturn.py:55` — Exact-name match, no normalization. Missing:
+`__GI_exit`, `__libc_fatal`, `__chk_fail`, `__fortify_fail`, `do_exit`,
+`make_task_dead`, `pthread_exit`, `_Unwind_Resume`. Missed noreturn leaves
+phantom fall-through, guards stop dominating, FP rises.
+**Fix:** Add these or normalize `__GI_`/`__libc_`/`@plt` prefixes.
+
+**8.17b** `noreturn.py:35` — Generic names (`err`, `errx`, `verr`, `panic`,
+`BUG`) pruned by name alone. Target-defined function that returns prunes real
+paths. Grants dominance, causes FN.
+**Fix:** Only prune when callee is external import (no body in binary).
+
+**8.17c** `finding_tier.py:29` — `classify_tier` never reads `z3_status` or
+`path_verified`. Z3 timeout candidate gets confirmed tier.
+**Fix:** Gate `confirmed-*` on `z3_status`.
+
+**8.17d** `call_chain.py:50` — Greedy walk takes first unvisited caller,
+truncates silently at `max_depth`. Output can end at internal function,
+presented as entry path.
+**Fix:** Stop only at roots, add `truncated`/`reached_entry` flags.
+
+**8.17e** `jni.py:74` — `cand["function"]` raises KeyError, aborts enrichment
+for batch.
+**Fix:** `.get("function", "")`.
+
+---
+
+### 8.18 Risks — CLI
+
+**8.18a** `scan.py:130` — `--gdt` validated at L118 but silently ignored when
+target is directory (L130-131 skip decompilation).
+**Fix:** `log.error` and `Exit(1)` when `gdt and target.is_dir()`.
+
+**8.18b** `scan.py:161` — Partial failures only warned. `n_funcs > 0` continues
+and exits 0 with incomplete results.
+**Fix:** Add `--strict` flag or exit non-zero when `failures` non-empty.
+
+**8.18c** `scan.py:167` — Zero-function abort only fires when `failures`
+non-empty. Empty target dir exits 0 and writes empty results.
+**Fix:** Check `n_funcs == 0` unconditionally.
+
+**8.18d** `scan.py:179` — `c["gap"]` hard index. Candidate without `gap`
+raises KeyError after detection, before results written, losing run.
+**Fix:** `c.get("gap", 0)` and `c.get("guard_hex")`.
+
+**8.18e** `scan.py:208` — `json.dump` without `default=str`. Non-serializable
+value raises TypeError mid-write, leaves truncated files.
+**Fix:** Add `default=str`, write to temp, `os.replace`.
+
+**8.18f** `scan.py:217` — Directory target cache key is `target.name`. Two dirs
+with same basename overwrite each other's results.
+**Fix:** Key on hash of resolved absolute path or directory contents.
+
+**8.18g** `cache_cmd.py:25` — `cache list` counts `results/` as decomp entry.
+**Fix:** Skip `results` explicitly.
+
+**8.18h** `cache_cmd.py:89` — `json.load(manifest)` unguarded for corrupt JSON.
+**Fix:** Catch `json.JSONDecodeError`/`OSError`.
+
+**8.18i** `results_cmd.py:85` — `results show -o` to entry dir raises
+`SameFileError`.
+**Fix:** Skip when resolved paths equal.
+
+**8.18j** `results_cmd.py:92` — `-f json`/`-f sarif` ignore `--confidence`
+filter.
+**Fix:** Apply `_filter_confidence` before format branches.
+
+---
+
+### 8.19 Risks — Cache / Results
+
+**8.19a** `cache.py:95` — Cache key omits ghidra-decomp version and
+`--pcode/--alloc-map/--struct-map` flags. Old cache without `alloc_map.json`
+or `struct_map.json` reused. `load_field_caps`/`StructMap.load` return empty
+data silently.
+**Fix:** Record decomp version and flag set in manifest. Require both JSON
+sidecars on hit.
+
+**8.19b** `cache.py:102` — GDT keyed by resolved path only. Editing gdt in
+place reuses stale decomp.
+**Fix:** Store sha256 of gdt contents in manifest.
+
+**8.19c** `cache.py:150` — `subprocess.run` has no `timeout`. Runs while
+holding per-hash flock. Hung ghidra blocks all subsequent runs indefinitely.
+**Fix:** Pass `timeout=`. Kill on expiry.
+
+**8.19d** `cache.py:165` — `rmtree(final_dir)` + `os.replace` under lock, but
+read side takes no lock. Concurrent `--force-decomp` can delete pcode mid-
+detect.
+**Fix:** Rename old dir aside atomically, then remove. Readers hold shared lock.
+
+**8.19e** `results_cache.py:27` — No temp file, no `os.replace`, no lock.
+Interrupted write leaves truncated/mismatched files.
+**Fix:** Write to tmp, `os.replace`.
+
+**8.19f** `results_cache.py:41` — `str(binary_path)` then `.name` on result.
+AttributeError for str input.
+**Fix:** `Path(binary_path)` at top.
+
+**8.19g** `results_cache.py:59` — Catches `JSONDecodeError`/`OSError` but not
+`UnicodeDecodeError`. Corrupted file aborts `list_results`.
+**Fix:** Catch `ValueError` (covers both).
+
+---
+
+### 8.20 Risks — Sinks / Dataflow
+
+**8.20a** `sinks.py:31` — Kernel copy variants missing: `__copy_from_user`,
+`__copy_to_user`, `_copy_to_user`. Inline-helper kernel drivers call these.
+**Fix:** Add with same indices.
+
+**8.20b** `sinks.py:37` — `strncat` bound is `n`, but real write extent is
+`strlen(dst)+n+1`. Existing dst content ignored, capacity check under-reports.
+**Fix:** Mark strncat so checker adds dst-length term, or document.
+
+**8.20c** `sinks.py:83` — Fortified `__*_chk` variants absent
+(`__memcpy_chk`, `__memmove_chk`, `__strncpy_chk`, `__strncat_chk`,
+`__snprintf_chk`, `__read_chk`, `__fgets_chk`). `-D_FORTIFY_SOURCE` builds
+emit these, sinks silently skipped.
+**Fix:** Add with correct arg indices per glibc prototypes.
+
+**8.20d** `sinks.py:180` — Sinks with constant length operand
+(`memcpy(dst, src, 64)`) dropped because `arg.get("vn")` is None. Constant-
+length overflow into smaller buffer never reported here.
+**Fix:** Record sink with `length_vn=None` and `length_const` field, or
+confirm store-extent covers it.
+
+**8.20e** `dataflow.py:46` — Cap check runs before pop. `SliceTooLarge` raises
+when slice holds exactly `max_ops` and stack has seen entries. Complete slice
+becomes analysis failure.
+**Fix:** Check cap only when adding new vn (after `if vn in vns: continue`).
+
+**8.20f** `pointers.py:60` — Varnodes with no highvar resolve to key
+`"None/<desc>"`. Two distinct unnamed varnodes with same storage description
+compare equal. Cross-object false linking.
+**Fix:** Return `(None, 0)` when highvar is None, or include vn id in key.
+
+---
+
+### 8.21 Risks — Checkers Registry
+
+**8.21a** `checkers/__init__.py:52` — `require_sink_fields` doesn't validate
+`sink`, `sink_block`, `cap_conf`, `cap_source`. Missing fields cause
+AttributeError/TypeError instead of ValueError.
+**Fix:** Add to check.
+
+**8.21b** `checkers/__init__.py:34` — `solver_found_upper_bound` is shared
+mutable state written by GuardCapacityMismatchChecker, read by
+UnguardedCopyChecker. Correctness depends on checker ordering and leaks across
+sinks if ctx reused.
+**Fix:** Return bound flag explicitly from sink loop.
+
+---
+
+### 8.22 Questions Needing Intent Clarification (19 total)
+
+| # | Location | Question |
+|---|----------|----------|
+| Q1 | `sinks.py:176` | Are None-spec sinks (strcpy, sprintf, gets) intentionally dropped? Code and docstring disagree. |
+| Q2 | `sinks.py:180` | Constant-length sinks dropped (vn=None). Covered by store-extent? |
+| Q3 | `int_overflow.py:80` | Both-variable ADD never checked. Intentional? |
+| Q4 | `int_overflow.py:130` | `calloc(var, var)` skipped. Classic CWE-190 sink. Intentional gap? |
+| Q5 | `int_overflow_prove.py:77` | Both-variable proof forces both > 256. Why this floor? |
+| Q6 | `store_extent.py:158` | Is `succ[1]` the CBRANCH-taken edge? If not, every polarity inverted. |
+| Q7 | `unguarded_stores.py:274` | `width_bits` hardcoded 64 on 32-bit targets. Does downstream consume? |
+| Q8 | `struct_map.py:111` | `accessed_offsets & field_offsets` requires set. Confirm caller passes set. |
+| Q9 | `callers.py:51` | Pcode filename without underscore after address: `split("_")[0]` yields whole name. |
+| Q10 | `finding_tier.py:30` | `guard_type` literals must match checker emit values. Not verified. |
+| Q11 | `jni.py:54` | `has_jni_env_calls` has no caller. Wired somewhere? |
+| Q12 | `scan.py:140` | `--force-decomp` bypasses `ensure_decomp`. Takes per-hash lock? |
+| Q13 | `scan.py:197` | `z["gap"]` hard-indexed for cmd_injection candidates. Do they carry `gap`? |
+| Q14 | `results_cache.py:18` | `get_results_dir` no validation on `file_hash`. Path traversal via `../`? |
+| Q15 | `checkers/guard_capacity_mismatch.py:65` | `dom.dominates(true_block, sink_block)` — is Dominators.dominates reflexive? If not, sink on branch arm missed. |
+| Q16 | `path_verify.py:183` | No `length_multiplier` input. Product sink count vs unscaled capacity — real overflow dropped? |
+| Q17 | `path_verify.py:140` | Guard linking rule inconsistent (slice intersection vs direct membership). |
+| Q18 | `capacity.py:180` | `resolve_pointer` offset coordinate system vs `storage.stack_offset`. Same frame reference? |
+| Q19 | `capacity.py:352` | `resolve_variable_cap` returns floor, not exact size. Floor passed as capacity? |
+
+---
+
+### 8.23 Dead Code / Nits (19 total)
+
+| Location | Issue |
+|----------|-------|
+| `model.py:79` | `SCHEMA_VERSION = 7` unused. |
+| `model.py:68` | `Func.rodata` populated but never read. |
+| `model.py:148-150` | `Func.highvar` method has no callers. |
+| `cfg.py:26` | `min(func.blocks_by_id)` fallback unreachable in production. |
+| `solver.py:33` | `_TRANSPARENT` duplicated from `bounds.py:19`. Drift risk. |
+| `solver.py:37` | `_BOUND_ARITH` unused in this file. |
+| `solver.py:139` | `_bound_operand_const` pure alias. Remove. |
+| `solver.py:239` | `if max_len is None` dead. `as_long()` never returns None. |
+| `solver.py:244` | `inclusive = max_len == bound_val` is value equality, not op check. |
+| `path_verify.py:36` | Mutable module-global `_sym_id`. Not thread-safe. |
+| `path_verify.py:155` | Duplicate `backward_slice(func, cond_vn)`, already at L139. |
+| `path_verify.py:19` | Imports private names from solver.py. Make public or move. |
+| `path_verify.py:119` | Perf: noreturn_blocks, Dominators, full ops scan rebuilt per candidate. |
+| `helpers.py:34` | Cache key `str` vs `tuple(start)`. Returned set is cached object — `|=` corrupts cache. Return `frozenset`. |
+| `helpers.py:47` | Three different `_addr_int` implementations, two behaviors. Use one. |
+| `checkers/__init__.py:125` | Dict comprehension silently overwrites duplicate checker name. |
+| `checkers/cmd_injection.py:17` | Wrapper omits `dom=ctx.dom`. Rebuilds own dominators. |
+| `checkers/guard_capacity_mismatch.py:11` | Duplicate `_addr_int`. |
+| `checkers/unguarded.py:31` | Duplicate `_addr_int` with different failure behavior. |
+
+---
+
 ## Open / Blocked Items
 
 Carried forward from sessions 2–3. Priority order.
