@@ -159,7 +159,10 @@ orchestrator:
 - `unguarded_stores.py` — `check_unguarded_stores(func, struct_map, global_field_caps,
   caller_ctx=None, dom=None)`: STORE-based unguarded copy for gcc-inlined memcpy (zero CALL sinks).
   Groups STOREs by base, computes write extent. Capacity fallback: varnode type → caller
-  `arg_types` → offset-based `infer_type` → struct_field_gap.
+  `arg_types` → offset-based `infer_type` → struct_field_gap. `_is_alloc_bounded` checks
+  if STORE base traces to allocator return with matching size. `_is_param_guarded` checks
+  for dominating guard on sibling function parameter (via `param_guards.has_cross_param_guard`).
+  Both tag findings with reduced confidence rather than suppressing.
 - `cmd_injection.py` — `check_cmd_injection(func)`: CWE-78. Backward-slices command arg of
   `CMD_SINKS` (system, popen, execve, execvp, execl, execlp, dlopen, wordexp). Classifies
   non-constant origins. Z3 chain liveness validates taint survival.
@@ -173,6 +176,10 @@ orchestrator:
   high. Traces MULT under ADD chains. Reports `min_trigger_value`.
 - `int_overflow_prove.py` — Z3 wrap proofs and candidate building, split from int_overflow.py.
   `_prove_wrap`, `_min_trigger` (pure arithmetic), `build_candidate`.
+- `param_guards.py` — shared cross-param guard utilities: `find_param_varnodes` (function
+  parameter varnode discovery), `guard_reaches_writes` (guard-relevance check),
+  `has_cross_param_guard` (existence check for dominating guard on sibling param with
+  plausible constant; no Z3). Used by both `store_extent.py` and `unguarded_stores.py`.
 - `helpers.py` — shared utilities: `build_branches`, `make_slice_cache`, `addr_int`.
 - `path_verify.py` — `verify_path`: post-detection feasibility. Encodes ALL dominating
   branch conditions as simultaneous Z3 constraints. Variable operands become free `BitVec`s.
