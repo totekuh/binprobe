@@ -60,7 +60,7 @@ def _extract_operands(func, arith_op):
 
     Returns one of:
     - ``(var_vn, const_val, None, kind)`` — one constant, one variable
-    - ``(var_vn1, None, var_vn2, kind)`` — both variable (multiplication only)
+    - ``(var_vn1, None, var_vn2, kind)`` — both variable (multiplication or addition)
     - ``None`` — both constant or degenerate
     """
     opcode = arith_op.get("op")
@@ -76,11 +76,11 @@ def _extract_operands(func, arith_op):
     if c0 is not None and c1 is not None:
         return None
 
-    # Both variable — only for multiplication.
+    # Both variable — multiplication or addition.
     if c0 is None and c1 is None:
-        if opcode != "INT_MULT" or v0 is None or v1 is None:
+        if opcode not in {"INT_MULT", "INT_ADD"} or v0 is None or v1 is None:
             return None
-        return v0, None, v1, "INT_MULT"
+        return v0, None, v1, opcode
 
     if c0 is not None:
         const_val, var_vn = c0, v1
@@ -101,14 +101,12 @@ def _extract_operands(func, arith_op):
 
     if opcode in {"INT_MULT", "INT_LEFT"} and const_val <= 1:
         return None
-    if opcode == "INT_ADD" and const_val == 0:
-        return None
-    # INT_ADD with high-bit constant is subtraction (Ghidra two's complement
-    # encoding, e.g. 0xFFFFFFFC = -4).  Subtraction-in-alloc can underflow but
-    # is not the same bug pattern as addition overflow (CWE-190).  Skip it.
     if opcode == "INT_ADD":
+        if const_val == 0:
+            return None
         const_width = (inputs[0] if c0 is not None else inputs[1]).get("size", 4) * 8
-        if const_val >= (1 << (const_width - 1)):
+        full = 1 << const_width
+        if const_val > full - 256:
             return None
 
     kind = "INT_MULT" if opcode == "INT_LEFT" else opcode
@@ -214,12 +212,23 @@ def _guard_prevents_wrap(func, info, dom, branches, cmp_list, sliced):
             func, info["var_vn"], safe_max, width, alloc_block, dom, branches, cmp_list, sliced
         )
 
-    sqrt_max = int((1 << width) ** 0.5)
+    if info["arith_kind"] == "INT_MULT":
+        safe_max = int((1 << width) ** 0.5)
+        a_guarded = _check_guard_on_var(
+            func, info["var_vn"], safe_max, width, alloc_block, dom, branches, cmp_list, sliced
+        )
+        b_guarded = _check_guard_on_var(
+            func, var_vn2, safe_max, width, alloc_block, dom, branches, cmp_list, sliced
+        )
+        return a_guarded and b_guarded
+
+    # INT_ADD: both operands must be bounded so their sum cannot wrap.
+    half_max = (1 << (width - 1)) - 1
     a_guarded = _check_guard_on_var(
-        func, info["var_vn"], sqrt_max, width, alloc_block, dom, branches, cmp_list, sliced
+        func, info["var_vn"], half_max, width, alloc_block, dom, branches, cmp_list, sliced
     )
     b_guarded = _check_guard_on_var(
-        func, var_vn2, sqrt_max, width, alloc_block, dom, branches, cmp_list, sliced
+        func, var_vn2, half_max, width, alloc_block, dom, branches, cmp_list, sliced
     )
     return a_guarded and b_guarded
 

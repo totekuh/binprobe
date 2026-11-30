@@ -40,7 +40,7 @@ E2E_CASE long pos_pread_cap32(unsigned int n, int fd)
 }
 
 /* fgets into a 16B buffer, guard permits 64. Length is arg1 (size). */
-E2E_CASE long pos_fgets_cap16(int sz)
+E2E_CASE long pos_fgets_cap16(unsigned int sz)
 {
     char *p = malloc(16);
     if (sz <= 64)

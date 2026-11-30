@@ -107,7 +107,9 @@ class TestFindParamVarnodes:
             "highvar": "local_1",
             "storage": {"description": "Stack[-0x10]:4", "kind": "stack"},
         }
-        f = mkfunc(varnodes=[BUF_VN, stack_vn])
+        # Op that defines v_local makes it a local, not a parameter input.
+        def_op = op(0, "COPY", out="v_local")
+        f = mkfunc(ops=[def_op], varnodes=[BUF_VN, stack_vn])
         pvs = _find_param_varnodes(f)
         assert "local_1" not in pvs
 

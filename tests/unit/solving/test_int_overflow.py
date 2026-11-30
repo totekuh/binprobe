@@ -120,6 +120,48 @@ def _malloc_both_var_func():
     )
 
 
+def _malloc_both_var_add_func():
+    """malloc(count + src) — both variable addition, no guard."""
+    return mkfunc(
+        ops=[
+            op(0, "INT_ADD", out="v_size", ins=[vn("v_count", 4), vn("v_src", 4)]),
+            op(1, "CALL", out="v_buf", addr="1000"),
+        ],
+        blocks=[blk(0, [], [], [0, 1], start="00001000")],
+        calls=_calls([(1, "malloc", [vn("v_size")])]),
+        varnodes=[COUNT_VN, SRC_VN],
+    )
+
+
+def _malloc_both_var_add_guarded_func():
+    """malloc(count + src) with guards on BOTH operands preventing wrap.
+
+    CFG: block 0 guards count < 0x1000 (true → block 2, false → block 1 exit),
+    block 2 guards src < 0x1000 (true → block 4 alloc, false → block 3 exit).
+    """
+    return mkfunc(
+        ops=[
+            op(0, "INT_LESS", out="v_cmp1", ins=[vn("v_count"), const(0x1000)]),
+            op(1, "CBRANCH", ins=[vn("v_target"), vn("v_cmp1")]),
+            op(2, "INT_LESS", out="v_cmp2", ins=[vn("v_src"), const(0x1000)]),
+            op(3, "CBRANCH", ins=[vn("v_target2"), vn("v_cmp2")]),
+            op(4, "INT_ADD", out="v_size", ins=[vn("v_count", 4), vn("v_src", 4)]),
+            op(5, "CALL", out="v_buf", addr="1000"),
+            op(6, "COPY", out="v_ret1", ins=[const(0)]),
+            op(7, "COPY", out="v_ret2", ins=[const(0)]),
+        ],
+        blocks=[
+            blk(0, [], [1, 2], [0, 1], start="00001000"),
+            blk(1, [0], [], [6]),
+            blk(2, [0], [3, 4], [2, 3]),
+            blk(3, [2], [], [7]),
+            blk(4, [2], [], [4, 5]),
+        ],
+        calls=_calls([(5, "malloc", [vn("v_size")])]),
+        varnodes=[COUNT_VN, SRC_VN],
+    )
+
+
 class TestCheckIntOverflow:
     def test_malloc_mult_detected(self):
         f = _malloc_mult_func()
@@ -165,6 +207,23 @@ class TestCheckIntOverflow:
         assert c["const_factor"] is None
         assert c["wrapped_size"] < 256
         assert c["capacity_confidence"] == "medium"
+
+    def test_both_var_add_detected(self):
+        f = _malloc_both_var_add_func()
+        cands = check_int_overflow(f)
+        assert len(cands) == 1
+        c = cands[0]
+        assert c["guard_type"] == "int_overflow"
+        assert c["z3_status"] == "sat"
+        assert c["arith_kind"] == "INT_ADD"
+        assert c["const_factor"] is None
+        assert c["wrapped_size"] < 256
+        assert c["capacity_confidence"] == "medium"
+
+    def test_both_var_add_guarded_suppressed(self):
+        f = _malloc_both_var_add_guarded_func()
+        cands = check_int_overflow(f)
+        assert len(cands) == 0
 
     def test_guarded_mult_suppressed(self):
         f = _malloc_mult_func(const_factor=16, guard_const=1000)

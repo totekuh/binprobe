@@ -203,10 +203,15 @@ class TestExtractOperands:
         assert v2 == "v_src"
         assert kind == "INT_MULT"
 
-    def test_both_variable_add_rejected(self):
+    def test_both_variable_add_accepted(self):
         arith = {"op": "INT_ADD", "inputs": [{"vn": "v_count"}, {"vn": "v_src"}]}
         result = _extract_operands(mkfunc(varnodes=[COUNT_VN, SRC_VN]), arith)
-        assert result is None
+        assert result is not None
+        v1, cval, v2, kind = result
+        assert v1 == "v_count"
+        assert cval is None
+        assert v2 == "v_src"
+        assert kind == "INT_ADD"
 
     def test_add_high_bit_const_rejected(self):
         """0xFFFFFFFC (= -4) is subtraction, not overflow-prone addition."""
@@ -248,11 +253,19 @@ class TestProveWrap:
         assert result is not None
         assert result["wrapped_size"] < 256
 
-    def test_both_var_32bit(self):
+    def test_both_var_mult_32bit(self):
         result = _prove_wrap("INT_MULT", None, 32)
         assert result is not None
         assert result["wrapped_size"] < 256
         assert "witness_input2" in result
+
+    def test_both_var_add_32bit(self):
+        result = _prove_wrap("INT_ADD", None, 32)
+        assert result is not None
+        assert result["wrapped_size"] < 256
+        assert "witness_input2" in result
+        assert result["witness_input"] > 256
+        assert result["witness_input2"] > 256
 
     def test_mult_by_one_no_wrap(self):
         result = _prove_wrap("INT_MULT", 1, 32)

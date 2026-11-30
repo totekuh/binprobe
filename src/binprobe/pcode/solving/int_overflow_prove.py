@@ -16,7 +16,7 @@ def _prove_wrap(arith_kind, const_factor, width):
     """Z3: prove wrapping is possible, return witness or None."""
     assert arith_kind in _VALID_ARITH, arith_kind
     if const_factor is None:
-        return _prove_wrap_both_var(width)
+        return _prove_wrap_both_var(width, arith_kind)
     if arith_kind == "INT_MULT" and const_factor <= 1:
         return None
     if arith_kind == "INT_ADD" and const_factor == 0:
@@ -64,11 +64,11 @@ def _min_trigger(arith_kind, const_factor, width):
     return full - const_factor
 
 
-def _prove_wrap_both_var(width):
-    """Z3: prove two variable operands can multiply to wrap."""
+def _prove_wrap_both_var(width, arith_kind="INT_MULT"):
+    """Z3: prove two variable operands can wrap via multiply or add."""
     a = BitVec("a", width)
     b = BitVec("b", width)
-    wrapped = a * b
+    wrapped = a + b if arith_kind == "INT_ADD" else a * b
     threshold_bv = BitVecVal(WRAP_THRESHOLD, width)
     min_bv = BitVecVal(_BOTH_VAR_MIN, width)
 
@@ -100,7 +100,8 @@ def build_candidate(func, info, proof):
 
     if const_factor is None:
         witness2 = proof["witness_input2"]
-        desc = f"{witness} * {witness2} = {wrapped} (mod 2^{w})"
+        op_sym = "+" if arith_kind == "INT_ADD" else "*"
+        desc = f"{witness} {op_sym} {witness2} = {wrapped} (mod 2^{w})"
     elif arith_kind == "INT_MULT":
         desc = f"{witness} * {const_factor} = {wrapped} (mod 2^{w})"
     else:

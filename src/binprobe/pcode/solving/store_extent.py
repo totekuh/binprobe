@@ -214,14 +214,30 @@ def _prove_overflow(func, guard, extent):
         return None
 
     guard_min = opt.model()[buflen_bv].as_long()
-    if guard_min < 1:
-        return None
-    if not plausible_guard(guard_min):
-        return None
-    if guard_min >= extent:
-        return None
+    if guard_min >= 1:
+        if not plausible_guard(guard_min):
+            return None
+        if guard_min >= extent:
+            return None
+        return (guard_min, extent - guard_min)
 
-    return (guard_min, extent - guard_min)
+    # --- Ceiling path: minimize gave 0, try maximize --------------------------
+    # For ceiling guards (e.g. n <= 128), minimize yields 0 (the smallest n
+    # satisfying the constraint).  The guard's value is the *maximum* buffer
+    # size it guarantees, so maximize reveals the ceiling.
+    opt2 = Optimize()
+    opt2.add(branch_expr)
+    opt2.maximize(buflen_bv)
+    if opt2.check().r != 1:
+        return None
+    guard_max = opt2.model()[buflen_bv].as_long()
+    if guard_max < 1:
+        return None
+    if not plausible_guard(guard_max):
+        return None
+    if guard_max >= extent:
+        return None
+    return (guard_max, extent - guard_max)
 
 
 def _build_candidate(func, guard, extent, guard_min, gap, write_list, *, lut_pattern=False):
@@ -336,7 +352,7 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
         has_copy = any(len(w) >= 4 and w[3] == "call" for w in write_list)
         best = None
         for g in guards:
-            if len(param_vns) >= 3 and not has_copy:
+            if not has_copy:
                 if not guard_reaches_writes(sliced, param_vns[g["sibling_param"]], write_list):
                     continue
             result = _prove_overflow(func, g, extent)

@@ -13,7 +13,7 @@ def find_param_varnodes(func):
     params = {}
     for vn_id, vinfo in func.varnodes.items():
         storage = vinfo.get("storage") or {}
-        if storage.get("kind") != "register":
+        if storage.get("kind") not in ("register", "stack"):
             continue
         if vn_id in func.defmap:
             continue
