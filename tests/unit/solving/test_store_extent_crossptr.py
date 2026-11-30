@@ -9,8 +9,8 @@ struct at constant offsets), the guard is skipped.
 from _pcode_builders import blk, const, mkfunc, op, vn
 from _pcode_builders import calls as _calls
 
+from binprobe.pcode.solving.param_guards import guard_reaches_writes as _guard_reaches_writes
 from binprobe.pcode.solving.store_extent import (
-    _guard_reaches_writes,
     check_store_extent,
 )
 

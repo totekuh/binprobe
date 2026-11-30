@@ -19,6 +19,7 @@ from ..ir.cfg import Dominators
 from ..ir.model import input_const, input_vn, op_output_vn
 from .bounds import bound_operand_const
 from .helpers import build_branches, make_slice_cache
+from .param_guards import find_param_varnodes, guard_reaches_writes
 from .solver import (
     _build_condition,
     compare_ops,
@@ -47,22 +48,6 @@ def _is_lut_pattern(bound_const: int | None, extent: int) -> bool:
         and 1 <= extent <= _LUT_EXTENT_MAX
         and extent < bound_const
     )
-
-
-def _find_param_varnodes(func):
-    """Map each function-input highvar to its set of varnode ids."""
-    params = {}
-    for vn_id, vinfo in func.varnodes.items():
-        storage = vinfo.get("storage") or {}
-        if storage.get("kind") != "register":
-            continue
-        if vn_id in func.defmap:
-            continue
-        hv = vinfo.get("highvar", "")
-        if not hv or hv == "UNNAMED":
-            continue
-        params.setdefault(hv, set()).add(vn_id)
-    return params
 
 
 def _is_param_base(base, param_names):
@@ -152,17 +137,6 @@ def _struct_contains_extent(struct_map, write_list, extent):
     if struct_size is not None and extent <= struct_size:
         return type_name, struct_size
     return None, None
-
-
-def _guard_reaches_writes(sliced, guard_param_vns, write_list):
-    """True if the guarded param's varnodes appear in any write dest's slice."""
-    for *_, dest_vn in write_list:
-        if dest_vn is None:
-            continue
-        dest_slice = sliced(dest_vn)
-        if dest_slice & guard_param_vns:
-            return True
-    return False
 
 
 def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, write_blocks):
@@ -304,7 +278,7 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
     guard on input length, writes to output struct at constant offsets),
     the guard is skipped.
     """
-    param_vns = _find_param_varnodes(func)
+    param_vns = find_param_varnodes(func)
     if len(param_vns) < 2:
         return []
 
@@ -359,7 +333,7 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
         best = None
         for g in guards:
             if len(param_vns) >= 3 and not has_copy:
-                if not _guard_reaches_writes(sliced, param_vns[g["sibling_param"]], write_list):
+                if not guard_reaches_writes(sliced, param_vns[g["sibling_param"]], write_list):
                     continue
             result = _prove_overflow(func, g, extent)
             if result is None:

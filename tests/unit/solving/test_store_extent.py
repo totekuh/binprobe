@@ -9,9 +9,9 @@ from _pcode_builders import blk, const, mkfunc, op, vn
 from _pcode_builders import calls as _calls
 
 from binprobe.pcode.analysis.finding_tier import classify_tier
+from binprobe.pcode.solving.param_guards import find_param_varnodes as _find_param_varnodes
 from binprobe.pcode.solving.store_extent import (
     _collect_writes,
-    _find_param_varnodes,
     _is_lut_pattern,
     _max_extent,
     check_store_extent,

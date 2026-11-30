@@ -21,6 +21,9 @@ from ..analysis.pointers import resolve_pointer
 from ..analysis.struct_fields import struct_field_capacity
 from ..ir.cfg import Dominators
 from ..ir.model import input_const, input_vn, op_output_vn
+from .helpers import build_branches, make_slice_cache
+from .param_guards import find_param_varnodes, has_cross_param_guard
+from .solver import compare_ops
 
 
 def _addr_int(hexstr):
@@ -211,6 +214,31 @@ def _write_extent(store_group):
     return max(off + sz for off, sz, _, _ in store_group)
 
 
+def _is_param_guarded(func, base_key, store_group, write_blocks, dom):
+    """True if a sibling function parameter has a dominating guard."""
+    param_vns = find_param_varnodes(func)
+    if len(param_vns) < 2:
+        return False
+    branches = build_branches(func)
+    if not branches:
+        return False
+    cmp_list = compare_ops(func)
+    if not cmp_list:
+        return False
+    sliced = make_slice_cache(func)
+    return has_cross_param_guard(
+        func,
+        base_key,
+        write_blocks,
+        store_group,
+        param_vns,
+        dom,
+        branches,
+        sliced,
+        cmp_list,
+    )
+
+
 def _is_alloc_bounded(func, store_group, length_vns):
     """True when the STORE group's base traces to a matching allocation.
 
@@ -325,6 +353,10 @@ def check_unguarded_stores(
             "z3_status": "not_applicable",
             "z3_witness": None,
         }
+
+        if _is_param_guarded(func, _base_key, store_group, wb, dom):
+            cand["param_guarded"] = True
+            cand["capacity_confidence"] = "low"
 
         if _is_alloc_bounded(func, store_group, length_vns):
             cand["alloc_bounded"] = True
