@@ -70,3 +70,26 @@ def field_gap_at_offset(func, base_key, min_offset):
     if not offsets:
         return None
     return min(offsets) - min_offset
+
+
+def varnode_struct_capacity(func, base_key, offset, struct_map):
+    """Field capacity from varnode type annotation + struct_map lookup.
+
+    Looks up the highvar matching *base_key*'s param name, extracts the struct
+    type from its type annotation, and queries *struct_map* for field capacity.
+    Returns ``(capacity, detail)`` or ``(None, None)``.
+    """
+    if struct_map is None:
+        return None, None
+    param = base_key.split("/")[0]
+    for _vn_id, info in func.varnodes.items():
+        if info.get("highvar", "") != param:
+            continue
+        vtype = info.get("type", "")
+        if not vtype or vtype.startswith(("undefined", "byte", "int", "uint", "long")):
+            continue
+        tname = vtype.replace(" *", "").replace("*", "").strip().split(".")[0]
+        cap, detail = struct_map.field_capacity(tname, offset)
+        if cap is not None:
+            return cap, detail
+    return None, None

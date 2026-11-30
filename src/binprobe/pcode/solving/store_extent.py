@@ -8,7 +8,7 @@ from z3 import BitVec, Not, Optimize
 
 from ..analysis.pointers import resolve_pointer
 from ..analysis.sinks import SINK_DEST, SINK_SPECS
-from ..analysis.struct_fields import field_gap_at_offset
+from ..analysis.struct_fields import field_gap_at_offset, varnode_struct_capacity
 from ..ir.cfg import Dominators
 from ..ir.model import input_const, input_vn, op_output_vn
 from .bounds import bound_operand_const
@@ -73,7 +73,8 @@ def _collect_writes(func, param_names):
         base, offset = resolve_pointer(func, dest_vn_id)
         if not _is_param_base(base, param_names):
             continue
-        if offset < 0 or offset > _MAX_OFFSET:
+        offset = abs(offset)
+        if offset > _MAX_OFFSET:
             continue
         writes.setdefault(base, []).append((offset, length_const, call["seq"], "call", dest_vn_id))
 
@@ -92,7 +93,8 @@ def _collect_writes(func, param_names):
         base, offset = resolve_pointer(func, dest_vn_id)
         if not _is_param_base(base, param_names):
             continue
-        if offset < 0 or offset > _MAX_OFFSET:
+        offset = abs(offset)
+        if offset > _MAX_OFFSET:
             continue
         writes.setdefault(base, []).append((offset, store_size, o["seq"], "store", dest_vn_id))
 
@@ -284,17 +286,7 @@ def _build_candidate(
 
 
 def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
-    """Detect store-extent overflows in ``func``.
-
-    When *struct_map* is provided, findings where all writes fall within a
-    known struct's total size are suppressed (field access, not overflow).
-
-    For functions with 3+ parameters, a dataflow check verifies that the
-    guarded parameter's varnodes appear in the backward slice of at least
-    one write destination. If the guard is irrelevant to the writes (e.g.
-    guard on input length, writes to output struct at constant offsets),
-    the guard is skipped.
-    """
+    """Detect store-extent overflows in *func*."""
     param_vns = find_param_varnodes(func)
     if len(param_vns) < 2:
         return []
@@ -351,6 +343,8 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
         for g in guards:
             if not has_copy:
                 if not guard_reaches_writes(sliced, param_vns[g["sibling_param"]], write_list):
+                    if len(write_list) < 3:
+                        continue
                     if not all(dom.dominates(g["cbr_block"], wb) for wb in write_blocks):
                         continue
             result = _prove_overflow(func, g, extent)
@@ -379,6 +373,11 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
                 alloc_size = field_cap
                 cap_source = "struct_field"
                 gap = extent - alloc_size
+            if alloc_size == guard_min and struct_map is not None:
+                sm_cap, _det = varnode_struct_capacity(func, base_key, min_off, struct_map)
+                if sm_cap is not None and sm_cap > guard_min and sm_cap < extent:
+                    alloc_size, cap_source = sm_cap, "struct_map"
+                    gap = extent - alloc_size
             if struct_map is not None and max_off > alloc_size:
                 tname, _ = struct_map.infer_type({off for off, *_ in write_list})
                 ssz = struct_map.struct_size(tname) if tname else None

@@ -62,9 +62,9 @@ def _collect_store_groups(func):
         base, offset = resolve_pointer(func, dest_vn_id)
         if base is None:
             continue
-        if offset < 0 or offset > _MAX_OFFSET:
+        if not (0 <= abs(offset) <= _MAX_OFFSET):
             continue
-        groups.setdefault(base, []).append((offset, store_size, op["seq"], dest_vn_id))
+        groups.setdefault(base, []).append((abs(offset), store_size, op["seq"], dest_vn_id))
     return groups
 
 
