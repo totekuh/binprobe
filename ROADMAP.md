@@ -915,9 +915,9 @@ Not every-commit — release gate / weekly.
 ## Phase 8: Code Quality Audit (Session 17)
 
 10-agent parallel code review across the full codebase. 33 bugs, 112 risks,
-19 questions, 19 nits. No changes made — findings only. Organized by root cause
-cluster, severity-ranked within each. Every finding includes file:line and
-concrete failure scenario.
+19 questions, 19 nits. 17 bugs fixed (session 19), 16 remaining. Organized by
+root cause cluster, severity-ranked within each. Every finding includes
+file:line and concrete failure scenario.
 
 ### Systemic Root Causes
 
@@ -955,19 +955,12 @@ stack-local tiers are dead code for unsigned encodings.
 **Impact:** FP or FN depending on struct layout.
 **Fix:** Keep signed offset, reject negatives or handle separately.
 
-**8.1c** `caller_types.py:62` — `replace("*", "")` strips ALL stars. `T **`
-parses as `T`. Double-pointer param typed as struct pointer. Wrong struct drives
-wrong field capacity. Also `struct T *` and `const T *` produce names that never
-match a struct_map key (silent miss).
-**Impact:** FP — wrong capacity from wrong struct.
-**Fix:** Return only when exactly one `*`. Strip `struct `/`const ` prefixes.
+**8.1c** `caller_types.py:62` — **FIXED (session 19).** `replace("*", "")`
+stripped all stars. Single-pointer gate + prefix stripping for struct/const/
+volatile. 23 unit tests.
 
-**8.1d** `int_overflow.py:98` + `int_overflow_prove.py:36,64` — High-bit
-constant (e.g. `0xFFFFFFFC` = `-4`) treated as additive wrap, not subtraction.
-`alloc(len - 4)` flagged as overflow for `len` in [5, 259] at high confidence.
-**Impact:** FP — every subtraction-in-alloc misclassified as integer overflow.
-**Fix:** Treat negative constants as subtraction. Prove underflow (`x < c`),
-not wrap (`x > 2^w - c`). Or skip when high bit set.
+**8.1d** `int_overflow.py:98` — **FIXED (session 19).** High-bit INT_ADD
+constants (subtraction) skipped. 8 unit tests.
 
 **8.1e** `capacity.py:195` — `abs()` on both sides of stack offset comparison.
 `+0x10` and `-0x10` alias. Write at positive offset +0x10 matches local at
@@ -1025,28 +1018,24 @@ arm over-constrains: `if (len<4 || flag) memcpy(buf,src,len)`, cap 8. Encodes
 **Impact:** FN — real overflows killed by path verification.
 **Fix:** Replace each unencodable arm with fresh unconstrained Bool.
 
-**8.3c** `path_verify.py:186` — Z3 `unknown` (timeout/incomplete) mapped to
-UNSAT (False). Candidate dropped as false positive.
-**Impact:** FN — real findings killed on Z3 timeout.
-**Fix:** `unsat` -> False, `unknown` -> None (keep). Matches chain_liveness
-"True on timeout" convention.
+**8.3c** `path_verify.py:186` — **FIXED (session 19).** Z3 `unknown` now
+keeps candidate (conservative). 5 unit tests.
 
-**8.3d** `helpers.py:38` — `SliceTooLarge` returns `set()`. Empty slice reads
-as "branch does not touch length". `unguarded.py:21` fires "no bounds check"
-on functions that have a guard. `guard_capacity_mismatch.py:85-86` silently
-skips the guard.
-**Impact:** FP — false "no bounds check" on large functions.
-**Fix:** Cache sentinel (None). Callers treat unknown as suppress (unguarded)
-or skip candidate (guard-mismatch). Inherited by `checkers/unguarded.py:21`.
+**8.3d** `helpers.py:38` — **FIXED (session 19).** None sentinel from
+SliceTooLarge. All 7 caller sites updated (unguarded suppresses, guard-mismatch
+skips, detector skips sink). 10 unit tests.
 
 ---
 
 ### 8.4 Bugs — Chain Liveness False Kills (CWE-78)
 
-**8.4a** `chain_liveness.py:83` — Unresolvable dest pointer treated as writing
-at buffer offset 0. Fake kill recorded, live taint chain dropped.
-**Impact:** FN — real command injection chains killed by phantom write.
-**Fix:** `return None` (unknown = no kill, conservative direction).
+**8.4a** `chain_liveness.py:83` — **FIXED (session 19).** Unresolvable dest
+returns None (no kill). CALL path also fixed (break instead of off=0).
+4 unit tests.
+
+**8.4c** `chain_liveness.py:122` — **FIXED (session 19).** Negative offset
+no longer clamped to 0. `_write_offset` returns negative values, callers
+skip writes below buffer. 4 unit tests.
 
 **8.4b** `chain_liveness.py:89` — Writes collected by seq range only, no
 dominance check. `memset` inside conditional branch that may not execute counts
@@ -1060,33 +1049,18 @@ false-dead-drop as 8.4a.
 **Impact:** FN — negative offset creates fake kill range.
 **Fix:** `continue` instead of clamping.
 
-**8.4d** `chain_liveness.py:124` — `snprintf`/`vsnprintf`/`strlcpy`/`strscpy`
-modeled as killing exactly `size` bytes. They write *at most* `size` bytes of
-variable length. Kill range over-claimed, chain declared dead.
-**Impact:** FN — variable-length writers treated as exact-length killers.
-**Fix:** Only exact-length writers (memset/memcpy/memmove/strncpy) contribute
-kills. Variable-length writers contribute none.
+**8.4d** `chain_liveness.py:124` — **FIXED (session 19).** Only
+`_EXACT_LENGTH_WRITERS` (memset/memcpy/memmove/strncpy) contribute kill
+ranges. Variable-length writers (snprintf/strlcpy/etc) skipped. 5 unit tests.
 
 ---
 
 ### 8.5 Bugs — Integer Overflow Safe-Max Off-by-One
 
-**8.5a** `int_overflow.py:196` + `int_overflow_prove.py:31` — MULT safe_max is
-`(1<<w)//c`. When c divides 2^w (e.g. `n*16`, 32-bit), `n = 2^28` wraps to 0
-but is treated as safe. Guard `n <= 0x10000000` suppresses real zero-size alloc.
-**Impact:** FN — boundary wrap missed, guard-suppression wrong.
-**Fix:** `safe_max = ((1<<w)-1)//c`. Same fix in `int_overflow_prove.py:31`.
-
-**8.5b** `int_overflow.py:198` + `int_overflow_prove.py:35-36` — ADD safe_max
-is `(1<<w)-c`. Same off-by-one: `x = 2^w - c` wraps to 0, treated as safe.
-**Impact:** FN — boundary wrap missed.
-**Fix:** `safe_max = (1<<w)-c-1`. Same fix in `int_overflow_prove.py:35-36`.
-
-**8.5c** `int_overflow.py:211` — Both-variable multiplication guard check uses
-`a_guarded or b_guarded`. Guard on only one operand (a ≤ 2^(w/2)) doesn't
-prevent wrap when b is unbounded.
-**Impact:** FN — real wraps suppressed by partial guards.
-**Fix:** `a_guarded and b_guarded`.
+**8.5a-c** — **FIXED (session 19).** MULT safe_max `((1<<w)-1)//c`, ADD
+safe_max `(1<<w)-c-1`, both-variable guard `and` not `or`. Fixed in both
+`int_overflow.py` and `int_overflow_prove.py`. 6 unit tests + 19 existing
+tests updated.
 
 ---
 
@@ -1107,46 +1081,30 @@ with unknown `x` folds to `0x10`. Fabricated guard bound passes
 **Fix:** Return None when `var_vn` does not fold. Use explicit `None` check
 (0 as real base collides with unknown sentinel).
 
-**8.6c** `int_overflow.py:94` — `INT_LEFT` builds `1 << const_val` as
-unbounded Python int. Large shift count (2^31+) hangs or exhausts memory,
-aborting file detection. Shift >= width also modeled as wrap, but pcode yields
-0 there.
-**Impact:** Crash — single bad shift kills detection for entire file.
-**Fix:** Reject `const_val >= width` before shifting.
+**8.6c** `int_overflow.py:94` — **FIXED (session 19).** Guard
+`const_val >= width` before `1 << const_val`. 5 unit tests.
 
 ---
 
 ### 8.7 Bugs — Allocator Misclassification
 
-**8.7a** `allocs.py:124` — Unknown-wrapper fallback reads GFP flag or other
-non-size constant as size. `kmem_cache_alloc(cache_var, 0xcc0)` yields 3264
-bytes. Variable-arg drop rule only fires when length derives from that arg.
-**Impact:** FP — wrong capacity from flag constant.
-**Fix:** Deny-list GFP-taking APIs (`kmem_cache_alloc*`, `alloc_pages*`) or
-give them specs.
+**8.7a** `allocs.py:124` — **FIXED (session 19).** `kmem_cache_alloc`,
+`kmem_cache_alloc_node`, `kmem_cache_zalloc` added to SKIP_ALLOCATORS.
+`kmem_cache_alloc_trace` spec'd with size at arg 2. 10 unit tests.
 
-**8.7b** `allocs.py:152` — Out-param fallback doesn't exclude
-`SKIP_ALLOCATORS`. `get_free_page(GFP)` / `__get_free_pages(gfp, order)` reads
-flag/order as bytes. Defeats explicit skip.
-**Impact:** FP — phantom alloc from page-order allocators.
-**Fix:** `if callee in SKIP_ALLOCATORS: continue` before fallback.
+**8.7b** `allocs.py:152` — **FIXED (session 19).** Early SKIP_ALLOCATORS
+guard before out-param fallback. Added `alloc_pages`. 7 unit tests.
 
-**8.7c** `capacity.py:283` — Tier 2 calls `allocation_fields(func, all_allocs)`
-bypassing `_drop_suspect_unknown` filter at L252. Suspect unknown-wrapper
-constant gets HIGH-confidence field-matched capacity.
-**Impact:** FP — suspect size leaks into high-confidence tier.
-**Fix:** `allocation_fields(func, allocs)` using filtered list.
+**8.7c** `capacity.py:283` — **FIXED (session 19).** Tier 2 now uses
+filtered alloc list. Dead `all_allocs` variable removed. 3 unit tests.
 
 ---
 
 ### 8.8 Bugs — Other
 
-**8.8a** `pointers.py:67` — MULTIEQUAL (phi) only follows `inputs[0]`. Wrong
-base on conditional pointer (`p = c ? &s->a : &s->b`), FN on arm-1 field
-allocs. Recursion to depth 64 on loop back-edge, then `None`.
-**Impact:** FN — wrong pointer base, missed allocation links.
-**Fix:** Resolve every input. Return base only if all arms agree. Add visited
-set for phi cycles.
+**8.8a** `pointers.py:67` — **FIXED (session 19).** `resolve_pointer` now
+follows all phi arms, returns base only when all agree. Visited set prevents
+cycle recursion. 11 unit tests.
 
 **8.8b** `sinks.py:44` — Wide-char sinks (`wmemcpy`/`wmemmove`/`wmemset`/
 `wcsncpy`/`wcsncat`) take element counts, not bytes. Length compared to capacity
@@ -1172,32 +1130,18 @@ No false-guard handling (CVE-2017-14491 class).
 **Fix:** Require write on edge where compare rejects oversize lengths. Or route
 through same solver bound check as CALL checker.
 
-**8.8e** `alloc_map.py:177` — `INT_SUB` with two constant inputs returns
-`-(c1 + c2)`. `INT_SUB(0x1000, 0x10)` folds to `-0x1010` (should be `0xff0`).
-Nested in `INT_ADD`, produces negative/understated floor.
-**Impact:** FP — wrong constant fold in variable-size expression.
-**Fix:** `result = const_inputs[0] - const_inputs[1]` when both constant.
+**8.8e** `alloc_map.py:177` — **FIXED (session 19).** INT_SUB constant fold
+now computes `c1 - c2`. 5 unit tests.
 
-**8.8f** `scan.py:199` — Per-candidate progress lines go to stdout
-unconditionally, before JSON/SARIF payload at L222-226. `--json-output` and
-`--sarif` produce unparseable output.
-**Impact:** Broken JSON/SARIF output for downstream consumers.
-**Fix:** Send progress to stderr (`err=True`) or gate on
-`not (json_out or sarif_out)`.
+**8.8f** `scan.py:199` — **FIXED (session 19).** Progress to stderr when
+`--sarif` or `--json-output` active. 10 unit tests.
 
-**8.8g** `cache_cmd.py:54` — `cache clear` iterates CACHE_DIR including
-`results/` subtree and `rmtree`s it. Deletes all cached scan results while
-help text says "decompilations" only.
-**Impact:** Data loss — scan results destroyed by cache clear.
-**Fix:** Exclude `results` and non-hash names. `results clear` only path for
-result removal.
+**8.8g** `cache_cmd.py:54` — **FIXED (session 19).** SHA-256 regex filter
+in cache clear/list. `results/` and non-hash entries preserved. 4 unit tests.
 
-**8.8h** `results_cmd.py:207` — `_print_verified` has no `cmd_injection`
-branch (scan.py:52-61 does). `guard_type == "cmd_injection"` → `guarded=True`
-→ reads `c['alloc_hex']`/`c['alloc_size']`/`c['alloc_call']`/`c['guard_check']`
-→ KeyError. `results show` on cmd-injection findings crashes.
-**Impact:** Crash — `results show` broken for CWE-78 findings.
-**Fix:** Add same `continue` branch as `scan.py:52-61`.
+**8.8h** `results_cmd.py:207` — **FIXED (session 19).** Added display
+helpers for cmd-injection and int-overflow types in `_print_verified`.
+8 unit tests.
 
 ---
 

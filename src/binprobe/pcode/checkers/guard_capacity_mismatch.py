@@ -99,6 +99,8 @@ class GuardCapacityMismatchChecker(Checker):
                 continue
 
             guard_vns = sliced(cond_vn)
+            if guard_vns is None:
+                continue  # slice too large — can't analyse this guard
             len_idx_map = {}
             best = None
             for cmp_op in ctx.compare_list:
@@ -109,8 +111,10 @@ class GuardCapacityMismatchChecker(Checker):
                     continue
                 in0 = input_vn(cmp_inputs[0])
                 in1 = input_vn(cmp_inputs[1])
-                hit0 = bool(sliced([in0]) & len_vns) if in0 else False
-                hit1 = bool(sliced([in1]) & len_vns) if in1 else False
+                in0_slice = sliced([in0]) if in0 else None
+                in1_slice = sliced([in1]) if in1 else None
+                hit0 = bool(in0_slice & len_vns) if in0_slice is not None else False
+                hit1 = bool(in1_slice & len_vns) if in1_slice is not None else False
                 if hit0 == hit1:
                     continue
                 li = 0 if hit0 else 1

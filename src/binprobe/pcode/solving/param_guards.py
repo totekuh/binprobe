@@ -30,6 +30,8 @@ def guard_reaches_writes(sliced, guard_param_vns, write_list):
         if dest_vn is None:
             continue
         dest_slice = sliced(dest_vn)
+        if dest_slice is None:
+            continue  # slice too large — skip this dest
         if dest_slice & guard_param_vns:
             return True
     return False
@@ -48,6 +50,8 @@ def has_cross_param_guard(
             continue
 
         cond_slice = sliced(cond_vn)
+        if cond_slice is None:
+            continue  # slice too large — skip this branch
 
         for sib_name, sib_vns in param_vns.items():
             if sib_name == buf_param:

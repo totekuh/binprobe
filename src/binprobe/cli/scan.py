@@ -196,12 +196,13 @@ def run_scan(
     # Step 3: Z3 verdict
     log.info("verifying with z3...")
     results = verify_all(candidates)
+    progress_to_stderr = json_out or sarif_out
     for c in results["confirmed"]:
         z = c["z3"]
         gap = f"gap {z['gap']} bytes" if z["gap"] is not None else "unguarded"
-        typer.echo(f"{c['function']}: sat — {gap}")
+        typer.echo(f"{c['function']}: sat — {gap}", err=progress_to_stderr)
     for c in results["unconfirmed"]:
-        typer.echo(f"{c['function']}: {c['z3']['status']}")
+        typer.echo(f"{c['function']}: {c['z3']['status']}", err=progress_to_stderr)
 
     # Step 4: Store results
     if output:

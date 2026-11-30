@@ -92,13 +92,17 @@ def detect_in_func(
     dom = Dominators(func, dead_preds=dead or None)
     cmp_list = compare_ops(func)
 
-    slice_cache = {}
+    slice_cache: dict = {}
+    _MISSING = object()
 
     def sliced(start):
         key = start if isinstance(start, str) else tuple(start)
-        cached = slice_cache.get(key)
-        if cached is None:
-            cached, _ = backward_slice(func, start)
+        cached = slice_cache.get(key, _MISSING)
+        if cached is _MISSING:
+            try:
+                cached, _ = backward_slice(func, start)
+            except SliceTooLarge:
+                cached = None
             slice_cache[key] = cached
         return cached
 
@@ -139,6 +143,8 @@ def detect_in_func(
             continue
 
         len_vns = sliced(sink.length_vn)
+        if len_vns is None:
+            continue  # slice too large — can't analyse this sink
         sink_block = func.block_of_seq.get(sink.seq)
         if sink_block is None:
             continue

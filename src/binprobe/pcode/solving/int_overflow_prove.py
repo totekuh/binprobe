@@ -28,11 +28,11 @@ def _prove_wrap(arith_kind, const_factor, width):
 
     if arith_kind == "INT_MULT":
         wrapped = factor * const_bv
-        safe_max = (1 << width) // const_factor
+        safe_max = ((1 << width) - 1) // const_factor
         overflow_cond = UGT(factor, BitVecVal(safe_max, width))
     else:
         wrapped = factor + const_bv
-        wrap_floor = (1 << width) - const_factor
+        wrap_floor = (1 << width) - const_factor - 1
         overflow_cond = UGT(factor, BitVecVal(wrap_floor & ((1 << width) - 1), width))
 
     opt = Optimize()
@@ -58,10 +58,10 @@ def _min_trigger(arith_kind, const_factor, width):
     assert arith_kind in _VALID_ARITH, arith_kind
     full = 1 << width
     if arith_kind == "INT_MULT":
-        safe_max = full // const_factor
+        safe_max = (full - 1) // const_factor
         return safe_max + 1
     # INT_ADD
-    return (full - const_factor) + 1
+    return full - const_factor
 
 
 def _prove_wrap_both_var(width):

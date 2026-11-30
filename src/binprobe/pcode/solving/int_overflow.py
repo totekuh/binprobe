@@ -91,12 +91,25 @@ def _extract_operands(func, arith_op):
         return None
 
     if opcode == "INT_LEFT":
+        # Reject shifts >= bitvector width: pcode yields 0 (not a wrap),
+        # and huge const_val (e.g. 2^31) would hang on ``1 << const_val``.
+        var_input = inputs[1] if c0 is not None else inputs[0]
+        var_width = var_input.get("size", 4) * 8
+        if const_val >= var_width:
+            return None
         const_val = 1 << const_val
 
     if opcode in {"INT_MULT", "INT_LEFT"} and const_val <= 1:
         return None
     if opcode == "INT_ADD" and const_val == 0:
         return None
+    # INT_ADD with high-bit constant is subtraction (Ghidra two's complement
+    # encoding, e.g. 0xFFFFFFFC = -4).  Subtraction-in-alloc can underflow but
+    # is not the same bug pattern as addition overflow (CWE-190).  Skip it.
+    if opcode == "INT_ADD":
+        const_width = (inputs[0] if c0 is not None else inputs[1]).get("size", 4) * 8
+        if const_val >= (1 << (const_width - 1)):
+            return None
 
     kind = "INT_MULT" if opcode == "INT_LEFT" else opcode
     return var_vn, const_val, None, kind
@@ -193,9 +206,9 @@ def _guard_prevents_wrap(func, info, dom, branches, cmp_list, sliced):
 
     if const_factor is not None:
         safe_max = (
-            (1 << width) // const_factor
+            ((1 << width) - 1) // const_factor
             if info["arith_kind"] == "INT_MULT"
-            else ((1 << width) - const_factor) & ((1 << width) - 1)
+            else ((1 << width) - const_factor - 1) & ((1 << width) - 1)
         )
         return _check_guard_on_var(
             func, info["var_vn"], safe_max, width, alloc_block, dom, branches, cmp_list, sliced
@@ -208,7 +221,7 @@ def _guard_prevents_wrap(func, info, dom, branches, cmp_list, sliced):
     b_guarded = _check_guard_on_var(
         func, var_vn2, sqrt_max, width, alloc_block, dom, branches, cmp_list, sliced
     )
-    return a_guarded or b_guarded
+    return a_guarded and b_guarded
 
 
 def _check_guard_on_var(
@@ -216,11 +229,15 @@ def _check_guard_on_var(
 ):
     """Check if any dominating guard bounds *var_vn* at or below *safe_max*."""
     var_slice = sliced(var_vn)
+    if var_slice is None:
+        return False  # slice too large — can't prove guarded
 
     for cbr_block, false_block, true_block, cond_vn in branches:
         if not dom.dominates(cbr_block, alloc_block):
             continue
         cond_slice = sliced(cond_vn)
+        if cond_slice is None:
+            continue  # slice too large — skip this branch
         if not (var_slice & cond_slice):
             continue
         alloc_on_true = dom.dominates(true_block, alloc_block)
@@ -238,8 +255,10 @@ def _check_guard_on_var(
                 continue
             in0 = input_vn(cmp_inputs[0])
             in1 = input_vn(cmp_inputs[1])
-            hit0 = bool(sliced([in0]) & var_slice) if in0 else False
-            hit1 = bool(sliced([in1]) & var_slice) if in1 else False
+            in0_slice = sliced([in0]) if in0 else None
+            in1_slice = sliced([in1]) if in1 else None
+            hit0 = bool(in0_slice & var_slice) if in0_slice is not None else False
+            hit1 = bool(in1_slice & var_slice) if in1_slice is not None else False
             if hit0 == hit1:
                 continue
             li = 0 if hit0 else 1

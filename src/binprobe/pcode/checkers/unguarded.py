@@ -24,7 +24,11 @@ class UnguardedCopyChecker(Checker):
         for cbr_block, _, _, cond_vn in ctx.branches:
             if not dom.dominates(cbr_block, ctx.sink_block):
                 continue
-            if sliced(cond_vn) & len_vns:
+            cond_slice = sliced(cond_vn)
+            if cond_slice is None:
+                # Slice too large — can't prove there's no guard; suppress.
+                return []
+            if cond_slice & len_vns:
                 has_touching = True
                 break
         if has_touching and ctx.solver_found_upper_bound:

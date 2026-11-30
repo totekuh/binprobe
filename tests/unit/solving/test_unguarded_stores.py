@@ -195,7 +195,7 @@ class TestParseStructType:
         assert _parse_struct_type("test_struct *") == "test_struct"
 
     def test_double_pointer(self):
-        assert _parse_struct_type("test_struct **") == "test_struct"
+        assert _parse_struct_type("test_struct **") is None
 
     def test_primitive_u8(self):
         assert _parse_struct_type("u8 *") is None

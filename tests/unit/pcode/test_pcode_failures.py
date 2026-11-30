@@ -80,16 +80,20 @@ class TestDetectAllFilesFail:
 
 
 class TestDetectFileSliceTooLarge:
-    def test_captured_in_failures(self, tmp_path):
+    def test_gracefully_skips_sink(self, tmp_path):
+        """SliceTooLarge in the detector's sliced() skips the sink, not the file."""
         pf = tmp_path / "func.pcode.json"
         pf.write_text(json.dumps(_firing_dict()))
         with patch(
             "binprobe.pcode.detector.backward_slice",
             side_effect=SliceTooLarge("test cap"),
         ):
-            ok, _sinks, _cands, error = _detect_file(pf)
-        assert not ok
-        assert "SliceTooLarge" in error
+            ok, sinks, cands, error = _detect_file(pf)
+        # Function still succeeds — only the unsliceable sink is skipped.
+        assert ok
+        assert error is None
+        assert sinks >= 1
+        assert cands == []
 
 
 class TestDetectFileUnexpectedException:

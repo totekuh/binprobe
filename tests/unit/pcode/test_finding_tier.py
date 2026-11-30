@@ -346,26 +346,18 @@ class TestClassifyConfidenceEndToEnd:
 
 
 class TestClassifyConfidenceDefaults:
-    """Missing fields fall back to low, never None or crash."""
+    """No tier = low. No fallback to capacity_confidence."""
 
-    def test_no_tier_no_cap_conf(self):
+    def test_no_tier_is_low(self):
         assert classify_confidence({}) == "low"
 
-    def test_no_tier_falls_back_to_capacity_confidence(self):
+    def test_no_tier_ignores_capacity_confidence(self):
         c = {"capacity_confidence": "high"}
-        assert classify_confidence(c) == "high"
-
-    def test_no_tier_medium_cap_conf(self):
-        c = {"capacity_confidence": "medium"}
-        assert classify_confidence(c) == "medium"
-
-    def test_no_tier_low_cap_conf(self):
-        c = {"capacity_confidence": "low"}
         assert classify_confidence(c) == "low"
 
-    def test_tier_none_value_uses_fallback(self):
+    def test_tier_none_is_low(self):
         c = {"finding_tier": None, "capacity_confidence": "medium"}
-        assert classify_confidence(c) == "medium"
+        assert classify_confidence(c) == "low"
 
 
 class TestEnrichConfidence:

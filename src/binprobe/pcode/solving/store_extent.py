@@ -155,6 +155,8 @@ def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, wri
         sink_on_true = writes_on_true
 
         cond_slice = sliced(cond_vn)
+        if cond_slice is None:
+            continue  # slice too large — skip this branch
 
         for sib_name, sib_vns in param_vns.items():
             if sib_name == buf_param:
@@ -169,8 +171,10 @@ def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, wri
                     continue
                 in0 = input_vn(cmp_inputs[0])
                 in1 = input_vn(cmp_inputs[1])
-                hit0 = bool(sliced([in0]) & sib_vns) if in0 else False
-                hit1 = bool(sliced([in1]) & sib_vns) if in1 else False
+                in0_slice = sliced([in0]) if in0 else None
+                in1_slice = sliced([in1]) if in1 else None
+                hit0 = bool(in0_slice & sib_vns) if in0_slice is not None else False
+                hit1 = bool(in1_slice & sib_vns) if in1_slice is not None else False
                 if hit0 == hit1:
                     continue
                 li = 0 if hit0 else 1

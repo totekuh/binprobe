@@ -11,29 +11,30 @@ from binprobe.pcode.solving.int_overflow_prove import (
 
 class TestMinTriggerArithmetic:
     def test_mult_256_32bit(self):
-        assert _min_trigger("INT_MULT", 256, 32) == (2**32 // 256) + 1  # 16777217
+        assert _min_trigger("INT_MULT", 256, 32) == ((2**32 - 1) // 256) + 1  # 16777216
 
     def test_add_large_const_32bit(self):
-        assert _min_trigger("INT_ADD", 0xFFFFF000, 32) == (2**32 - 0xFFFFF000) + 1  # 4097
+        assert _min_trigger("INT_ADD", 0xFFFFF000, 32) == 2**32 - 0xFFFFF000  # 4096
 
     def test_mult_4096_16bit(self):
-        assert _min_trigger("INT_MULT", 0x1000, 16) == (65536 // 4096) + 1  # 17
+        assert _min_trigger("INT_MULT", 0x1000, 16) == ((65536 - 1) // 4096) + 1  # 16
 
     def test_mult_2_32bit(self):
-        assert _min_trigger("INT_MULT", 2, 32) == 2**31 + 1
+        assert _min_trigger("INT_MULT", 2, 32) == 2**31
 
     def test_mult_large_const_64bit(self):
         result = _min_trigger("INT_MULT", 0x100000, 64)
-        assert result == (2**64 // 0x100000) + 1
+        assert result == ((2**64 - 1) // 0x100000) + 1
 
     def test_add_1_64bit(self):
         result = _min_trigger("INT_ADD", 1, 64)
-        assert result == 2**64  # (2^64 - 1) + 1
+        assert result == 2**64 - 1  # 2^64 - 1
 
     def test_shift_equivalent_to_mult(self):
         shift_amount = 12
         equivalent_const = 1 << shift_amount
-        assert _min_trigger("INT_MULT", equivalent_const, 32) == (2**32 // equivalent_const) + 1
+        expected = ((2**32 - 1) // equivalent_const) + 1
+        assert _min_trigger("INT_MULT", equivalent_const, 32) == expected
 
 
 class TestMinTriggerFailFast:
@@ -79,7 +80,7 @@ class TestProveWrapEdgeCases:
     def test_64bit_mult_proves(self):
         result = _prove_wrap("INT_MULT", 0x100000, 64)
         assert result is not None
-        assert result["min_trigger_value"] == (2**64 // 0x100000) + 1
+        assert result["min_trigger_value"] == ((2**64 - 1) // 0x100000) + 1
 
 
 class TestBuildCandidateEdgeCases:
@@ -128,7 +129,7 @@ class TestBuildCandidateEdgeCases:
         proof = {
             "witness_input": 0x1000001,
             "wrapped_size": 256,
-            "min_trigger_value": (2**32 // 256) + 1,
+            "min_trigger_value": ((2**32 - 1) // 256) + 1,
         }
         cand = build_candidate(f, info, proof)
-        assert cand["min_trigger_value"] == (2**32 // 256) + 1
+        assert cand["min_trigger_value"] == ((2**32 - 1) // 256) + 1

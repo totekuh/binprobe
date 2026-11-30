@@ -204,7 +204,18 @@ def _print_verified(verified, confidence=None, total_confirmed=None):
     typer.echo()
     for c in confirmed:
         z = c.get("z3", {})
-        guarded = c.get("guard_type") != "none"
+        guard_type = c.get("guard_type", "wrong_bound")
+
+        if guard_type == "cmd_injection":
+            _print_cmd_injection(c)
+            continue
+
+        if guard_type == "int_overflow":
+            _print_int_overflow(c)
+            continue
+
+        # Default: guard-mismatch, unguarded, store_extent, unguarded_stores
+        guarded = guard_type != "none"
         typer.echo(f"{c['function']} @ {Path(c['file']).name}")
         typer.echo(f"    sink:       {c.get('sink', '?')}")
         typer.echo(
@@ -228,3 +239,41 @@ def _print_verified(verified, confidence=None, total_confirmed=None):
         if min_trig is not None:
             typer.echo(f"    min trigger: {hex(min_trig)} ({min_trig})")
         typer.echo("    z3:         sat")
+
+
+def _print_cmd_injection(c):
+    """Print a command injection provenance finding."""
+    typer.echo(f"{c['function']} @ {Path(c['file']).name}")
+    typer.echo(f"    sink:       {c.get('sink', '?')}()")
+    typer.echo("    type:       command injection provenance (CWE-78)")
+    for o in c.get("cmd_origins", []):
+        via = f" via {o['via']}" if o.get("via") else ""
+        args = f" args=[{', '.join(o['args'])}]" if o.get("args") else ""
+        typer.echo(f"    origin:     {o['type']}: {o['source']}{via}{args}")
+    typer.echo("    level:      note (manual review)")
+    conf = c.get("confidence")
+    if conf:
+        typer.echo(f"    confidence: {conf}")
+    typer.echo("    z3:         sat")
+
+
+def _print_int_overflow(c):
+    """Print an integer overflow in allocation finding."""
+    typer.echo(f"{c['function']} @ {Path(c['file']).name}")
+    typer.echo(f"    sink:       {c.get('sink', '?')}")
+    typer.echo("    type:       integer overflow in allocation (CWE-190)")
+    typer.echo(f"    arith:      {c.get('arith_kind', '?')}")
+    const_factor = c.get("const_factor")
+    if const_factor is not None:
+        typer.echo(f"    factor:     {const_factor}")
+    wrapped = c.get("wrapped_size")
+    if wrapped is not None:
+        typer.echo(f"    wrapped:    {wrapped} bytes allocated")
+    typer.echo(f"    guard:      {c.get('guard_check', '?')}")
+    min_trig = c.get("min_trigger_value")
+    if min_trig is not None:
+        typer.echo(f"    min trigger: {hex(min_trig)} ({min_trig})")
+    conf = c.get("confidence")
+    if conf:
+        typer.echo(f"    confidence: {conf}")
+    typer.echo("    z3:         sat")

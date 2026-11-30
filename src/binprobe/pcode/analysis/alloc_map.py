@@ -173,8 +173,9 @@ def _const_fold(func, vn, in_slice, memo):
                 result = a * b
             elif b:
                 result = a // b
-        elif not arg_vns and opcode == "INT_SUB":
-            result = -const_sum
+        elif not arg_vns and opcode == "INT_SUB" and len(const_inputs) >= 2:
+            if const_inputs[0] is not None and const_inputs[1] is not None:
+                result = const_inputs[0] - const_inputs[1]
     elif opcode == "MULTIEQUAL":
         known = [
             c for c in (_const_fold(func, v, in_slice, memo) for v in arg_vns) if c is not None

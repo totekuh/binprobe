@@ -5,11 +5,13 @@ based on existing signals: capacity confidence, guard type, allocation
 estimation, JNI context, and the tier itself.
 """
 
+from binprobe.confidence import Confidence
+
 
 def classify_tier(candidate: dict) -> str:
     """Return one of: confirmed-bounded, confirmed-local, suspected, needs-context."""
     guard_type = candidate.get("guard_type", "")
-    cap_conf = candidate.get("capacity_confidence", "low")
+    cap_conf = candidate.get("capacity_confidence", Confidence.low)
     estimated = candidate.get("allocation_estimated", False)
     jni_boundary = candidate.get("jni_boundary", False)
 
@@ -22,51 +24,40 @@ def classify_tier(candidate: dict) -> str:
     if guard_type == "cmd_injection":
         return "needs-context"
 
-    # Unsigned-wrap artifacts from Z3 bitvector maximisation are not real
-    # overflows — the gap is near UINT_MAX, not a plausible byte count.
     if candidate.get("unsigned_wrap_artifact"):
         return "suspected"
 
-    if estimated or cap_conf == "low":
+    if estimated or cap_conf == Confidence.low:
         return "suspected"
 
     if guard_type == "int_overflow":
-        if cap_conf in ("high", "medium"):
+        if cap_conf in (Confidence.high, Confidence.medium):
             return "confirmed-local"
         return "suspected"
 
-    if cap_conf == "high":
+    if cap_conf == Confidence.high:
         if guard_type in ("wrong_bound", "store_extent"):
             return "confirmed-bounded"
         return "confirmed-local"
 
-    if cap_conf == "medium":
+    if cap_conf == Confidence.medium:
         return "confirmed-local"
 
     return "suspected"
 
 
-_TIER_TO_CONFIDENCE = {
-    "confirmed-bounded": "high",
-    "confirmed-local": "medium",
-    "suspected": "low",
-    "needs-context": "low",
+_TIER_TO_CONFIDENCE: dict[str, str] = {
+    "confirmed-bounded": Confidence.high,
+    "confirmed-local": Confidence.medium,
+    "suspected": Confidence.low,
+    "needs-context": Confidence.low,
 }
 
 
 def classify_confidence(candidate: dict) -> str:
-    """Derive a unified confidence from ``finding_tier``.
-
-    The tier already synthesises capacity confidence, guard type, allocation
-    estimation, and JNI context — so it is the single authoritative signal.
-    Falls back to ``capacity_confidence`` when no tier is set, and to
-    ``"low"`` when neither is available.
-    """
+    """Derive a unified confidence from ``finding_tier``."""
     tier = candidate.get("finding_tier")
-    if tier is not None:
-        return _TIER_TO_CONFIDENCE.get(tier, "low")
-    # Fallback when called before enrich_tiers — use capacity_confidence.
-    return candidate.get("capacity_confidence", "low")
+    return _TIER_TO_CONFIDENCE.get(tier, Confidence.low) if tier is not None else Confidence.low
 
 
 def enrich_tiers(candidates: list[dict]) -> None:

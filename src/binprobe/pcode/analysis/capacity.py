@@ -248,7 +248,6 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
     """
     if allocs is None:
         allocs = find_allocations(func)
-    all_allocs = allocs
     allocs = _drop_suspect_unknown(func, sink, allocs)
 
     # 1. Direct: the destination buffer derives from an allocation's return value
@@ -280,7 +279,7 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
 
     # 2. Heap, field-matched: an allocation stored into a field the sink's
     #    destination buffer is loaded from.
-    alloc_by_field = allocation_fields(func, all_allocs)
+    alloc_by_field = allocation_fields(func, allocs)
     if alloc_by_field:
         matched = dest_fields(func, sink.dest_vn) & set(alloc_by_field)
         if matched:

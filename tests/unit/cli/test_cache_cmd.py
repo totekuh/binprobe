@@ -104,6 +104,64 @@ class TestCacheClear:
         assert result.exit_code == 0
         assert "cleared 1 entries" in result.output
 
+    def test_results_dir_preserved(self, tmp_path, monkeypatch):
+        """Bug 8.8g: cache clear must not delete the results/ subdirectory."""
+        cache_dir = tmp_path / "cache"
+        cache_dir.mkdir()
+        _make_entry(cache_dir, "aaa0" * 16)
+        results_dir = cache_dir / "results"
+        results_dir.mkdir()
+        (results_dir / "some_hash").mkdir()
+        (results_dir / "some_hash" / "verified.json").write_text("{}")
+        monkeypatch.setattr(cmd, "CACHE_DIR", cache_dir)
+        result = runner.invoke(cache_app, ["clear", "--force"])
+        assert result.exit_code == 0
+        assert "cleared 1 entries" in result.output
+        assert results_dir.exists(), "results/ directory was deleted by cache clear"
+        assert (results_dir / "some_hash" / "verified.json").exists()
+
+    def test_non_hash_dirs_preserved(self, tmp_path, monkeypatch):
+        """Non-hash-named directories (e.g. 'foo') are not deleted."""
+        cache_dir = tmp_path / "cache"
+        cache_dir.mkdir()
+        _make_entry(cache_dir, "aaa0" * 16)
+        misc_dir = cache_dir / "foo"
+        misc_dir.mkdir()
+        (misc_dir / "data.txt").write_text("keep me")
+        monkeypatch.setattr(cmd, "CACHE_DIR", cache_dir)
+        result = runner.invoke(cache_app, ["clear", "--force"])
+        assert result.exit_code == 0
+        assert "cleared 1 entries" in result.output
+        assert misc_dir.exists(), "non-hash directory was deleted by cache clear"
+        assert (misc_dir / "data.txt").read_text() == "keep me"
+
+    def test_only_hash_dirs_deleted(self, tmp_path, monkeypatch):
+        """Only 64-hex-char directories are removed; others survive."""
+        cache_dir = tmp_path / "cache"
+        cache_dir.mkdir()
+        hash1 = "a" * 64
+        hash2 = "b" * 64
+        _make_entry(cache_dir, hash1)
+        _make_entry(cache_dir, hash2)
+        (cache_dir / "results").mkdir()
+        (cache_dir / "lockfile").mkdir()
+        monkeypatch.setattr(cmd, "CACHE_DIR", cache_dir)
+        result = runner.invoke(cache_app, ["clear", "--force"])
+        assert result.exit_code == 0
+        assert "cleared 2 entries" in result.output
+        remaining = {d.name for d in cache_dir.iterdir() if d.is_dir()}
+        assert remaining == {"results", "lockfile"}
+
+    def test_empty_cache_with_only_results(self, tmp_path, monkeypatch):
+        """Cache with only results/ and no hash dirs reports empty."""
+        cache_dir = tmp_path / "cache"
+        cache_dir.mkdir()
+        (cache_dir / "results").mkdir()
+        monkeypatch.setattr(cmd, "CACHE_DIR", cache_dir)
+        result = runner.invoke(cache_app, ["clear", "--force"])
+        assert result.exit_code == 0
+        assert "cache is empty" in result.output
+
 
 class TestCacheInfo:
     def test_no_cache_dir(self, tmp_path, monkeypatch):

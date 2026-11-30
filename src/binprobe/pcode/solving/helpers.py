@@ -27,17 +27,22 @@ def build_branches(func):
 
 
 def make_slice_cache(func):
-    """Build a memoizing backward-slice function."""
-    cache = {}
+    """Build a memoizing backward-slice function.
+
+    Returns ``None`` (not empty set) when :class:`SliceTooLarge` is raised,
+    so callers can distinguish "empty slice" from "slice too large to compute".
+    """
+    cache: dict = {}
+    _MISSING = object()
 
     def sliced(start):
         key = start if isinstance(start, str) else tuple(start)
-        hit = cache.get(key)
-        if hit is None:
+        hit = cache.get(key, _MISSING)
+        if hit is _MISSING:
             try:
                 hit, _ = backward_slice(func, start)
             except SliceTooLarge:
-                hit = set()
+                hit = None
             cache[key] = hit
         return hit
 

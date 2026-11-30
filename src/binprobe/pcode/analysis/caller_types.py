@@ -52,14 +52,22 @@ _PRIMITIVE_NAMES = frozenset(
 
 
 def _parse_struct_type(type_str):
-    """Extract struct name from a pointer type string, or ``None``.
+    """Extract struct name from a single-pointer type string, or ``None``.
 
     ``"mwifiex_ie_types_vendor_param_set *"`` → ``"mwifiex_ie_types_vendor_param_set"``
+    ``"struct my_struct *"`` → ``"my_struct"``
+    ``"const struct foo *"`` → ``"foo"``
     ``"u8 *"`` → ``None`` (primitive)
+    ``"my_struct **"`` → ``None`` (double pointer)
     """
-    if not type_str or "*" not in type_str:
+    if not type_str or type_str.count("*") != 1:
         return None
     name = type_str.replace("*", "").strip()
+    # Strip C type qualifiers and 'struct' keyword
+    for prefix in ("const ", "volatile ", "unsigned ", "signed ", "struct "):
+        while name.startswith(prefix):
+            name = name[len(prefix) :]
+    name = name.strip()
     if not name or name in _PRIMITIVE_NAMES:
         return None
     return name

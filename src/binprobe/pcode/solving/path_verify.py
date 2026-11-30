@@ -14,7 +14,7 @@ constraints.
 
 import logging
 
-from z3 import UGT, And, BitVec, BitVecVal, Not, Optimize, Or, sat
+from z3 import UGT, And, BitVec, BitVecVal, Not, Optimize, Or, sat, unsat
 
 from ..analysis.dataflow import backward_slice
 from ..analysis.noreturn import noreturn_blocks
@@ -183,10 +183,15 @@ def verify_path(func, sink, capacity, width_bits):
     opt.add(UGT(len_bv, BitVecVal(capacity, width)))
     opt.maximize(len_bv)
 
-    if opt.check() == sat:
+    result = opt.check()
+    if result == sat:
         witness = opt.model()[len_bv].as_long()
         log.debug("path verify SAT: witness=%d cap=%d", witness, capacity)
         return True
+    if result == unsat:
+        log.debug("path verify UNSAT: cap=%d", capacity)
+        return False
 
-    log.debug("path verify UNSAT: cap=%d", capacity)
-    return False
+    # Z3 unknown (timeout / resource limit) → conservative: keep candidate
+    log.debug("path verify unknown: cap=%d", capacity)
+    return True

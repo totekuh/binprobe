@@ -64,10 +64,19 @@ ALLOC_SPECS = {
     "devm_kzalloc": {"size": 1},
     "devm_kcalloc": {"count": 1, "size": 2},
     "devm_kmalloc_array": {"count": 1, "size": 2},
+    # kmem_cache_alloc_trace takes (cache, flags, size) — size at arg 2.
+    "kmem_cache_alloc_trace": {"size": 2},
 }
 
-# Allocators whose size argument is an order/page count, not a byte size.
-SKIP_ALLOCATORS = {"get_free_page", "get_free_pages", "__get_free_pages"}
+SKIP_ALLOCATORS = {
+    "get_free_page",
+    "get_free_pages",
+    "__get_free_pages",
+    "alloc_pages",
+    "kmem_cache_alloc",
+    "kmem_cache_alloc_node",
+    "kmem_cache_zalloc",
+}
 
 MIN_SIZE = 1
 MAX_SIZE = 0x10000000  # ignore absurd constants (addresses, sentinels)
@@ -179,6 +188,8 @@ def find_allocations(func):
     for call in func.calls:
         callee = call.get("callee") or ""
         if not _is_allocator(callee):
+            continue
+        if callee in SKIP_ALLOCATORS:
             continue
         args = call.get("args", [])
         size = _alloc_size(callee, args)

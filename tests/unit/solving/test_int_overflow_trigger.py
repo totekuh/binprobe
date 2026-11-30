@@ -57,30 +57,30 @@ class TestMinTriggerArithmetic:
     """Test _min_trigger pure arithmetic calculations."""
 
     def test_mult_small_factor(self):
-        # count * 8: wraps at (2^32 / 8) + 1 = 0x20000001
+        # count * 8: wraps at ((2^32 - 1) / 8) + 1 = 0x20000000
         val = _min_trigger("INT_MULT", 8, 32)
-        assert val == (2**32 // 8) + 1
-        assert val == 0x20000001
+        assert val == ((2**32 - 1) // 8) + 1
+        assert val == 0x20000000
 
     def test_mult_large_factor(self):
-        # count * 0x1000: wraps at (2^32 / 0x1000) + 1 = 0x100001
+        # count * 0x1000: wraps at ((2^32 - 1) / 0x1000) + 1 = 0x100000
         val = _min_trigger("INT_MULT", 0x1000, 32)
-        assert val == (2**32 // 0x1000) + 1
-        assert val == 0x100001
+        assert val == ((2**32 - 1) // 0x1000) + 1
+        assert val == 0x100000
 
     def test_mult_factor_2(self):
         val = _min_trigger("INT_MULT", 2, 32)
-        assert val == 0x80000001
+        assert val == 0x80000000
 
     def test_add(self):
-        # count + 100: wraps at (2^32 - 100) + 1
+        # count + 100: wraps at 2^32 - 100
         val = _min_trigger("INT_ADD", 100, 32)
-        assert val == (2**32 - 100) + 1
+        assert val == 2**32 - 100
 
     def test_16bit_width(self):
         val = _min_trigger("INT_MULT", 4, 16)
-        assert val == (2**16 // 4) + 1
-        assert val == 0x4001
+        assert val == ((2**16 - 1) // 4) + 1
+        assert val == 0x4000
 
 
 class TestMinTriggerInCandidates:
@@ -91,13 +91,13 @@ class TestMinTriggerInCandidates:
         cands = check_int_overflow(f)
         assert len(cands) == 1
         assert "min_trigger_value" in cands[0]
-        assert cands[0]["min_trigger_value"] == 0x20000001
+        assert cands[0]["min_trigger_value"] == 0x20000000
 
     def test_mult_large_factor_lower_trigger(self):
         f = _malloc_mult_func(0x1000)
         cands = check_int_overflow(f)
         assert len(cands) == 1
-        assert cands[0]["min_trigger_value"] == 0x100001
+        assert cands[0]["min_trigger_value"] == 0x100000
         # Large factor = much lower trigger value = more exploitable
         assert cands[0]["min_trigger_value"] < 0x200000
 
@@ -106,7 +106,7 @@ class TestMinTriggerInCandidates:
         cands = check_int_overflow(f)
         assert len(cands) == 1
         assert "min_trigger_value" in cands[0]
-        expected = (2**32 - 0x100) + 1
+        expected = 2**32 - 0x100
         assert cands[0]["min_trigger_value"] == expected
 
     def test_shift_has_trigger(self):
@@ -115,7 +115,7 @@ class TestMinTriggerInCandidates:
         cands = check_int_overflow(f)
         assert len(cands) == 1
         assert "min_trigger_value" in cands[0]
-        assert cands[0]["min_trigger_value"] == (2**32 // 16) + 1
+        assert cands[0]["min_trigger_value"] == ((2**32 - 1) // 16) + 1
 
     def test_both_variable_no_trigger(self):
         """Both-variable multiplication: no single min_trigger_value."""

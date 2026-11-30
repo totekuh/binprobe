@@ -29,7 +29,6 @@ _TRANSPARENT = {
     "INT_ZEXT",
     "INT_SEXT",
     "SUBPIECE",
-    "MULTIEQUAL",
     "INDIRECT",
 }
 _ADD = {"INT_ADD", "PTRADD"}
@@ -49,9 +48,11 @@ def _displacement(opcode, consts, const_idx):
     return disp
 
 
-def resolve_pointer(func, vn, _depth=0, _loads_left=1):
+def resolve_pointer(func, vn, _depth=0, _loads_left=1, _visited=None):
     """Resolve ``vn`` to ``(base_key, offset)``. Pure structural, no execution order."""
     if vn is None or _depth > 64:
+        return (None, 0)
+    if _visited is not None and vn in _visited:
         return (None, 0)
     op = func.def_op(vn)
     if op is None:
@@ -62,10 +63,35 @@ def resolve_pointer(func, vn, _depth=0, _loads_left=1):
     opcode = op.get("op")
     inputs = op.get("inputs", [])
 
+    if opcode == "MULTIEQUAL" and inputs:
+        visited = _visited if _visited is not None else set()
+        visited = visited | {vn}
+        base_key = None
+        offset = None
+        for inp in inputs:
+            arm_vn = input_vn(inp)
+            if arm_vn is None:
+                continue
+            b, o = resolve_pointer(func, arm_vn, _depth + 1, _loads_left, visited)
+            if b is None:
+                # An arm that cannot be resolved → unknown
+                return (None, 0)
+            if base_key is None:
+                base_key, offset = b, o
+            elif b != base_key:
+                # Arms disagree on base → unknown
+                return (None, 0)
+            elif o != offset:
+                # Same base but different offsets: keep base, offset unknown
+                offset = None
+        if base_key is None:
+            return (None, 0)
+        return (base_key, offset if offset is not None else 0)
+
     if opcode in _TRANSPARENT and inputs:
         first = input_vn(inputs[0])
         if first is not None:
-            return resolve_pointer(func, first, _depth + 1, _loads_left)
+            return resolve_pointer(func, first, _depth + 1, _loads_left, _visited)
 
     if opcode in _ADD or opcode in _SUB:
         # NOTE: constant displacements are folded as-is (unsigned). A negative
@@ -79,22 +105,24 @@ def resolve_pointer(func, vn, _depth=0, _loads_left=1):
         consts = [input_const(i) for i in inputs]
         # one varnode base + one constant displacement
         if len(inputs) >= 2 and vns[0] is not None and consts[1] is not None:
-            base, off = resolve_pointer(func, vns[0], _depth + 1, _loads_left)
+            base, off = resolve_pointer(func, vns[0], _depth + 1, _loads_left, _visited)
             disp = _displacement(opcode, consts, 1)
             return (base, off + disp)
         if len(inputs) >= 2 and vns[1] is not None and consts[0] is not None:
-            base, off = resolve_pointer(func, vns[1], _depth + 1, _loads_left)
+            base, off = resolve_pointer(func, vns[1], _depth + 1, _loads_left, _visited)
             disp = _displacement(opcode, consts, 0)
             return (base, off + disp)
         # base + variable index: follow the base operand, offset is non-constant
         if vns[0] is not None:
-            return resolve_pointer(func, vns[0], _depth + 1, _loads_left)
+            return resolve_pointer(func, vns[0], _depth + 1, _loads_left, _visited)
 
     if opcode == "LOAD":
         if _loads_left > 0 and len(inputs) >= 2:
             addr_vn = input_vn(inputs[1])
             if addr_vn is not None:
-                pre_base, pre_off = resolve_pointer(func, addr_vn, _depth + 1, _loads_left - 1)
+                pre_base, pre_off = resolve_pointer(
+                    func, addr_vn, _depth + 1, _loads_left - 1, _visited
+                )
                 if pre_base is not None and not pre_base.startswith("None/"):
                     return (f"{pre_base}[{pre_off:#x}]", 0)
         return (f"LOAD@{op.get('addr')}", 0)

@@ -208,19 +208,40 @@ class TestExtractOperands:
         result = _extract_operands(mkfunc(varnodes=[COUNT_VN, SRC_VN]), arith)
         assert result is None
 
+    def test_add_high_bit_const_rejected(self):
+        """0xFFFFFFFC (= -4) is subtraction, not overflow-prone addition."""
+        arith = {"op": "INT_ADD", "inputs": [{"vn": "v_count"}, {"const": 0xFFFFFFFC, "size": 4}]}
+        result = _extract_operands(mkfunc(varnodes=[COUNT_VN]), arith)
+        assert result is None
+
+    def test_add_high_bit_const_other_order_rejected(self):
+        """Constant in first input position, same subtraction pattern."""
+        arith = {"op": "INT_ADD", "inputs": [{"const": 0xFFFFFFF0, "size": 4}, {"vn": "v_count"}]}
+        result = _extract_operands(mkfunc(varnodes=[COUNT_VN]), arith)
+        assert result is None
+
+    def test_add_just_below_high_bit_accepted(self):
+        """0x7FFFFFFF has high bit clear — still a true addition."""
+        arith = {"op": "INT_ADD", "inputs": [{"vn": "v_count"}, {"const": 0x7FFFFFFF, "size": 4}]}
+        result = _extract_operands(mkfunc(varnodes=[COUNT_VN]), arith)
+        assert result is not None
+        _, cval, _, kind = result
+        assert cval == 0x7FFFFFFF
+        assert kind == "INT_ADD"
+
 
 class TestProveWrap:
     def test_mult_32bit(self):
         result = _prove_wrap("INT_MULT", 16, 32)
         assert result is not None
         assert result["wrapped_size"] < 256
-        assert result["witness_input"] > (2**32 // 16)
+        assert result["witness_input"] > ((2**32 - 1) // 16)
 
     def test_mult_64bit(self):
         result = _prove_wrap("INT_MULT", 16, 64)
         assert result is not None
         assert result["wrapped_size"] < 256
-        assert result["witness_input"] > (2**64 // 16)
+        assert result["witness_input"] > ((2**64 - 1) // 16)
 
     def test_add_32bit(self):
         result = _prove_wrap("INT_ADD", 1024, 32)

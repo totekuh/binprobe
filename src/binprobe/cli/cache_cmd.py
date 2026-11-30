@@ -1,6 +1,10 @@
 """Cache management subcommands."""
 
+from __future__ import annotations
+
 import logging
+import pathlib
+import re
 import shutil
 
 import typer
@@ -8,6 +12,14 @@ import typer
 from ..cache import CACHE_DIR
 
 log = logging.getLogger(__name__)
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _is_decomp_entry(d: pathlib.Path) -> bool:
+    """Return True if *d* looks like a decompilation cache entry (SHA-256 hash name)."""
+    return d.is_dir() and bool(_SHA256_RE.match(d.name))
+
 
 cache_app = typer.Typer(
     help="Manage the decompilation cache (~/.cache/binprobe).",
@@ -22,7 +34,7 @@ def cache_list():
         typer.echo("no cache directory")
         raise typer.Exit()
 
-    entries = sorted(d for d in CACHE_DIR.iterdir() if d.is_dir() and not d.name.startswith("."))
+    entries = sorted(d for d in CACHE_DIR.iterdir() if _is_decomp_entry(d))
     if not entries:
         typer.echo("cache is empty")
         raise typer.Exit()
@@ -51,7 +63,7 @@ def cache_clear(
         typer.echo("no cache directory")
         raise typer.Exit()
 
-    entries = [d for d in CACHE_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    entries = [d for d in CACHE_DIR.iterdir() if _is_decomp_entry(d)]
     if not entries:
         typer.echo("cache is empty")
         raise typer.Exit()

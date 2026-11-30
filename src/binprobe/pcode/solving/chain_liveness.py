@@ -33,6 +33,12 @@ _BUF_OVERWRITERS = {
     "strlcpy",
 }
 
+# Only exact-length writers produce reliable kill ranges.  Variable-length
+# writers (snprintf, vsnprintf, strlcpy, strscpy, sprintf, vsprintf) write
+# *at most* the stated size; the actual length depends on the format/source
+# string, so their ranges must NOT be treated as kills.
+_EXACT_LENGTH_WRITERS = {"memset", "memcpy", "memmove", "strncpy"}
+
 _CALL_SIZE_ARG: dict[str, int] = {
     "memset": 2,
     "memcpy": 2,
@@ -78,9 +84,9 @@ def _write_offset(func, dest_vn, buf_base, buf_off):
     if dest_vn is None:
         return None
     base, offset = resolve_pointer(func, dest_vn)
-    if base == buf_base and isinstance(offset, int) and offset >= 0:
+    if base == buf_base and isinstance(offset, int):
         return offset - buf_off
-    return 0
+    return None
 
 
 def _collect_intervening_writes(func, writer_seq, sink_seq, buf_base, buf_vn, buf_off):
@@ -120,10 +126,11 @@ def _collect_intervening_writes(func, writer_seq, sink_seq, buf_base, buf_vn, bu
                     break
                 off = _write_offset(func, dest, buf_base, buf_off)
                 if off is None or off < 0:
-                    off = 0
-                size = _call_write_size(callee, args)
-                if size is not None and size > 0:
-                    writes.append((off, size))
+                    break
+                if callee in _EXACT_LENGTH_WRITERS:
+                    size = _call_write_size(callee, args)
+                    if size is not None and size > 0:
+                        writes.append((off, size))
                 break
 
     return writes
