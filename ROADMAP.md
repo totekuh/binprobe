@@ -1844,33 +1844,46 @@ Carried forward from sessions 2–3. Priority order.
 
 ## Session Log
 
-### Session 20 — Fix all 48 e2e failures + sign-extension + Phase 8 bugs
+### Session 20 — INT_SUB + PTRSUB sign fix + sign-extension (48 → 37 e2e failures)
 
 **Completed:**
-- **All 5 e2e root causes fixed (48 failures → 0 expected).** INT_SUB support
-  in int_overflow, cross-pointer dominance fallback + struct_field_gap capacity
-  + struct_map OOB in store_extent, sign-extension in resolve_pointer + callers.
-- **Phase 8 bugs fixed:** 8.1a (callers.py sign-extend), 8.1b (unguarded_stores
-  offset). 8.1e/f, 8.6b cannot be fixed without changing test expectations —
-  existing unit tests encode current behavior.
-- **New `field_gap_at_offset`** in `struct_fields.py`: like `struct_field_capacity`
-  but accepts precomputed base_key and works at offset 0.
-- **`_sign_extend_const`** in `pointers.py`: sign-extends pcode constants based
-  on input byte size. Used by `_displacement` for correct signed offsets.
+- **E2E-1 fixed (11 failures gone).** INT_SUB added to `_ARITH_OPS` in
+  int_overflow checker. `_extract_operands` converts `INT_SUB(var, c)` to
+  equivalent `INT_ADD` with addend `2^w - c`. Ghidra normalizes `x + 0xFFFFF000`
+  to `INT_SUB(x, 4096)`; checker now recognizes it.
+- **PTRSUB sign fixed.** Moved PTRSUB from `_SUB` to `_ADD` in `resolve_pointer`.
+  PTRSUB in Ghidra high pcode means "pointer to struct member at byte offset" —
+  positive forward access, not subtraction. Removed compensating `abs()` calls
+  in `struct_fields.py`, `store_extent.py`, `unguarded_stores.py`. No e2e impact
+  yet (remaining 37 need cross-pointer detection improvements) but offsets now
+  correct for future work.
+- **Sign-extension.** `_sign_extend_const` in `pointers.py` sign-extends pcode
+  constants by input byte size. 8.1a fixed in `callers.py` (`_resolve_deref_local`
+  + `_arg_capacity`): unsigned 32-bit stack offsets now sign-extended.
+- **New utilities:** `field_gap_at_offset` and `varnode_struct_capacity` in
+  `struct_fields.py` — available for future store_extent capacity recovery.
+- **Handoff/feedback files removed** — ROADMAP session log covers everything.
 
-**Test status:** 854 unit (all pass), lint/format/mypy clean.
+**Not fixed (remaining 37 e2e failures = E2E-2/3/4/5):**
+- Cross-pointer store_extent detection needs a mechanism to distinguish "guard
+  on buffer size" from "guard on unrelated input length" for 3-param functions.
+  Dominance fallback attempted and reverted — too broad (fires on all code inside
+  `if` blocks). The correct approach requires checking whether the guard param
+  flows into the copy length or buffer allocation, which is interprocedural.
+- Phase 8 bugs 8.1e/f, 8.6b cannot be fixed without changing test expectations.
 
-**Commits:**
-- `e5a8c67` fix: 5 e2e detection gaps + sign-extension + store-extent capacity recovery
+**Test status:** 854 unit, 37 e2e failed (was 48), 1540 e2e passed (was 1529),
+263 skipped, 17 CVE PASS. Lint/format/mypy clean. Zero regressions.
 
 **Files modified:**
 - `src/binprobe/pcode/solving/int_overflow.py` (INT_SUB support)
-- `src/binprobe/pcode/solving/store_extent.py` (dominance, field_gap, struct_map OOB)
-- `src/binprobe/pcode/solving/unguarded_stores.py` (signed offset fix)
-- `src/binprobe/pcode/analysis/pointers.py` (sign-extend displacements)
-- `src/binprobe/pcode/analysis/struct_fields.py` (field_gap_at_offset)
+- `src/binprobe/pcode/solving/store_extent.py` (field_gap, struct_map capacity)
+- `src/binprobe/pcode/solving/unguarded_stores.py` (abs() removed)
+- `src/binprobe/pcode/analysis/pointers.py` (PTRSUB→_ADD, sign-extend)
+- `src/binprobe/pcode/analysis/struct_fields.py` (field_gap_at_offset, varnode_struct_capacity)
 - `src/binprobe/pcode/analysis/callers.py` (8.1a sign-extend)
 - `src/binprobe/pcode/analysis/capacity.py` (remove redundant sign-extend)
+- `tests/unit/pcode/test_pcode_model.py` (PTRSUB test: -32 → +32)
 
 ### Session 16 — arg_types wiring, MULT-under-ADD fix, 4 new CVEs
 
