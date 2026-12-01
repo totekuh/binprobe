@@ -86,7 +86,7 @@ def varnode_struct_capacity(func, base_key, offset, struct_map):
         vtype = info.get("type", "")
         if not vtype or vtype.startswith(("undefined", "byte", "int", "uint", "long")):
             continue
-        tname = vtype.replace(" *", "").replace("*", "").strip().split(".")[0]
+        tname = vtype.replace(" *", "").replace("*", "").strip()
         cap, detail = struct_map.field_capacity(tname, offset)
         if cap is not None:
             return cap, detail
