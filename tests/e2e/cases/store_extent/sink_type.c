@@ -26,7 +26,7 @@ E2E_CASE long pos_store_extent_memcpy_sink_cap64(
 /* --- Positive: 4+ adjacent raw STOREs exceeding guard (store_group) --- */
 
 __attribute__((optimize("O0")))
-E2E_CASE long pos_store_extent_store_group_cap32(
+E2E_CASE long pos_store_extent_store_group_cap16(
     char *out, const char *src, unsigned int len)
 {
     if (len >= 16) {

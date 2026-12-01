@@ -40,7 +40,7 @@ struct tiny_ctx {
  * This should fire even with struct-size awareness. */
 
 __attribute__((optimize("O0")))
-E2E_CASE long pos_store_extent_beyond_struct_cap256(
+E2E_CASE long pos_store_extent_beyond_struct_cap64(
     struct tiny_ctx *ctx, const char *data, unsigned int data_len)
 {
     if (data_len >= 16) {

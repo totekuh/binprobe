@@ -1,5 +1,5 @@
 """Store-extent overflow: constant-sized writes through a param exceed the
-sibling size-param guard. Handles copy CALLs and raw STOREs.
+sibling size-param guard.
 """
 
 import logging
@@ -8,7 +8,11 @@ from z3 import BitVec, Not, Optimize
 
 from ..analysis.pointers import resolve_pointer
 from ..analysis.sinks import SINK_DEST, SINK_SPECS
-from ..analysis.struct_fields import field_gap_at_offset, varnode_struct_capacity
+from ..analysis.struct_fields import (
+    field_gap_at_offset,
+    varnode_base_type,
+    varnode_struct_capacity,
+)
 from ..ir.cfg import Dominators
 from ..ir.model import input_const, input_vn, op_output_vn
 from .bounds import bound_operand_const
@@ -24,6 +28,7 @@ log = logging.getLogger(__name__)
 
 _MAX_OFFSET = 0x100000
 _GUARD_EXTENT_RATIO = 16
+_MIN_WRITE_GROUPS = 3
 
 _LUT_GUARD_MIN = 128
 _LUT_GUARD_MAX = 256
@@ -31,7 +36,6 @@ _LUT_EXTENT_MAX = 16
 
 
 def _is_lut_pattern(bound_const: int | None, extent: int) -> bool:
-    """True when guard bound is a byte-range LUT size and extent is a single entry."""
     if bound_const is None:
         return False
     return (
@@ -100,7 +104,6 @@ def _collect_writes(func, param_names):
 
 
 def _max_extent(write_list):
-    """Max byte offset reached by any write in the list."""
     if not write_list:
         return 0
     return max(off + sz for off, sz, *_ in write_list)
@@ -111,17 +114,18 @@ def _param_name(base_key):
     return base_key.split("/")[0]
 
 
-def _struct_contains_extent(struct_map, write_list, extent):
+def _struct_contains_extent(struct_map, write_list, extent, func=None, base_key=None):
     """Check if writes fall within a known struct's bounds."""
     if struct_map is None:
         return None, None
-    offsets = {off for off, *_ in write_list}
-    type_name, _score = struct_map.infer_type(offsets)
-    if type_name is None:
+    tname = varnode_base_type(func, base_key, struct_map) if func and base_key else None
+    if tname is None:
+        tname, _ = struct_map.infer_type({off for off, *_ in write_list})
+    if tname is None:
         return None, None
-    struct_size = struct_map.struct_size(type_name)
-    if struct_size is not None and extent <= struct_size:
-        return type_name, struct_size
+    ssz = struct_map.struct_size(tname)
+    if ssz is not None and extent <= ssz:
+        return tname, ssz
     return None, None
 
 
@@ -310,7 +314,7 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
         if extent <= 0:
             continue
 
-        sname, ssize = _struct_contains_extent(struct_map, write_list, extent)
+        sname, ssize = _struct_contains_extent(struct_map, write_list, extent, func, base_key)
         if sname is not None:
             log.debug(
                 "%s: writes within struct %s (%d bytes), suppressed",
@@ -336,9 +340,10 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
             write_blocks,
         )
         has_copy = any(len(w) >= 4 and w[3] == "call" for w in write_list)
+        write_groups = len({off // 4 for off, *_ in write_list})
         best = None
         for g in guards:
-            if not has_copy:
+            if not has_copy and write_groups < _MIN_WRITE_GROUPS:
                 if not guard_reaches_writes(sliced, param_vns[g["sibling_param"]], write_list):
                     continue
             result = _prove_overflow(func, g, extent)
@@ -373,10 +378,12 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
                     alloc_size, cap_source = sm_cap, "struct_map"
                     gap = extent - alloc_size
             if struct_map is not None and max_off > alloc_size:
-                tname, _ = struct_map.infer_type({off for off, *_ in write_list})
+                tname = varnode_base_type(func, base_key, struct_map)
+                if tname is None:
+                    tname, _ = struct_map.infer_type({off for off, *_ in write_list})
                 ssz = struct_map.struct_size(tname) if tname else None
                 if ssz is not None and max_off > ssz:
-                    alloc_size, cap_source, gap = max_off, "struct_map", extent - max_off
+                    alloc_size, cap_source, gap = ssz, "struct_map", extent - ssz
             cand = _build_candidate(
                 func,
                 g,
