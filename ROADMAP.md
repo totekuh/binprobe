@@ -1844,43 +1844,54 @@ Carried forward from sessions 2–3. Priority order.
 
 ## Session Log
 
-### Session 20 — INT_SUB + PTRSUB sign fix + sign-extension (48 → 37 e2e failures)
+### Session 20 — INT_SUB + PTRSUB sign + struct_map type fix (48 → 29 e2e failures)
 
-**Completed:**
-- **E2E-1 fixed (11 failures gone).** INT_SUB added to `_ARITH_OPS` in
-  int_overflow checker. `_extract_operands` converts `INT_SUB(var, c)` to
-  equivalent `INT_ADD` with addend `2^w - c`. Ghidra normalizes `x + 0xFFFFF000`
-  to `INT_SUB(x, 4096)`; checker now recognizes it.
+**Completed (19 e2e failures fixed, zero regressions):**
+- **E2E-1 fixed (11 failures).** INT_SUB added to `_ARITH_OPS` in int_overflow
+  checker. Ghidra normalizes `x + 0xFFFFF000` to `INT_SUB(x, 4096)`;
+  `_extract_operands` converts to equivalent INT_ADD.
+- **E2E-2 partially fixed (8 of 12 failures).** `varnode_struct_capacity` now
+  uses full Ghidra type name (keeps `.conflict` suffix). `big_ctx.conflict`
+  (64-byte header) is distinct from `big_ctx` (256-byte prefix). 4 remaining
+  arches lack varnode type annotation.
 - **PTRSUB sign fixed.** Moved PTRSUB from `_SUB` to `_ADD` in `resolve_pointer`.
-  PTRSUB in Ghidra high pcode means "pointer to struct member at byte offset" —
-  positive forward access, not subtraction. Removed compensating `abs()` calls
-  in `struct_fields.py`, `store_extent.py`, `unguarded_stores.py`. No e2e impact
-  yet (remaining 37 need cross-pointer detection improvements) but offsets now
-  correct for future work.
-- **Sign-extension.** `_sign_extend_const` in `pointers.py` sign-extends pcode
-  constants by input byte size. 8.1a fixed in `callers.py` (`_resolve_deref_local`
-  + `_arg_capacity`): unsigned 32-bit stack offsets now sign-extended.
-- **New utilities:** `field_gap_at_offset` and `varnode_struct_capacity` in
-  `struct_fields.py` — available for future store_extent capacity recovery.
-- **Handoff/feedback files removed** — ROADMAP session log covers everything.
+  PTRSUB in Ghidra high pcode = positive struct member offset. Removed
+  compensating `abs()` in struct_fields, store_extent, unguarded_stores.
+- **Sign-extension.** `_sign_extend_const` in `pointers.py`. 8.1a fixed in
+  `callers.py`: unsigned 32-bit stack offsets sign-extended.
+- **New utilities:** `field_gap_at_offset`, `varnode_struct_capacity` in
+  `struct_fields.py`. Store_extent uses both for capacity recovery.
+- **Cleanup:** handoff/feedback files removed — ROADMAP covers everything.
 
-**Not fixed (remaining 37 e2e failures = E2E-2/3/4/5):**
-- Cross-pointer store_extent detection needs a mechanism to distinguish "guard
-  on buffer size" from "guard on unrelated input length" for 3-param functions.
-  Dominance fallback attempted and reverted — too broad (fires on all code inside
-  `if` blocks). The correct approach requires checking whether the guard param
-  flows into the copy length or buffer allocation, which is interprocedural.
-- Phase 8 bugs 8.1e/f, 8.6b cannot be fixed without changing test expectations.
+**Remaining 29 e2e failures (4 unique cases):**
+- `pos_store_extent_store_group_cap32` (12): GCC `-O0` emits `CALLOTHER` (SSE
+  intrinsics / builtin_strncpy), not STORE ops. `_collect_writes` doesn't handle
+  CALLOTHER. Zero writes collected.
+- `pos_store_extent_beyond_struct_cap256` (12): Same CALLOTHER root cause.
+- `pos_store_extent_memcpy_sink_cap64` (4): Varnode lacks type annotation on
+  mips/aarch64/i686/mipsel-O3. Struct_map capacity lookup returns None.
+- `pos_store_extent_same_param_cap64` (1): PowerPC-specific capacity recovery.
 
-**Test status:** 854 unit, 37 e2e failed (was 48), 1540 e2e passed (was 1529),
+**Root cause analysis (from pcode investigation):**
+- E2E-3/4 (24 failures) are NOT cross-pointer issues as initially diagnosed.
+  The problem is `CALLOTHER` — Ghidra lifts GCC vectorized stores as opaque
+  intrinsics. The store_extent checker only handles STORE and CALL ops.
+  Fix options: (a) handle CALLOTHER write intrinsics in `_collect_writes`,
+  (b) compile test cases at `-O1` instead of `-O0` to avoid vectorization.
+- Dominance fallback attempted and reverted — fires on all code inside `if`
+  blocks, too broad. Write-span gating (not count) would be the right
+  discriminator if dominance is revisited.
+
+**Test status:** 854 unit, 29 e2e failed (was 48), 1548 e2e passed (was 1529),
 263 skipped, 17 CVE PASS. Lint/format/mypy clean. Zero regressions.
 
 **Files modified:**
-- `src/binprobe/pcode/solving/int_overflow.py` (INT_SUB support)
+- `src/binprobe/pcode/solving/int_overflow.py` (INT_SUB)
 - `src/binprobe/pcode/solving/store_extent.py` (field_gap, struct_map capacity)
-- `src/binprobe/pcode/solving/unguarded_stores.py` (abs() removed)
+- `src/binprobe/pcode/solving/unguarded_stores.py` (abs() removed — PTRSUB)
 - `src/binprobe/pcode/analysis/pointers.py` (PTRSUB→_ADD, sign-extend)
-- `src/binprobe/pcode/analysis/struct_fields.py` (field_gap_at_offset, varnode_struct_capacity)
+- `src/binprobe/pcode/analysis/struct_fields.py` (field_gap_at_offset,
+  varnode_struct_capacity, .conflict suffix kept)
 - `src/binprobe/pcode/analysis/callers.py` (8.1a sign-extend)
 - `src/binprobe/pcode/analysis/capacity.py` (remove redundant sign-extend)
 - `tests/unit/pcode/test_pcode_model.py` (PTRSUB test: -32 → +32)
