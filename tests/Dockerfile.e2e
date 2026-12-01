@@ -40,9 +40,11 @@ ENV PATH=$JAVA_HOME/bin:$PATH
 
 # Runtime deps for the package and the test runner, plus ghidra-decomp. Installed
 # system-wide (this is a throwaway test image, not a user environment).
+# TODO: switch back to PyPI/GitHub once ghidra-decomp publishes fixes
+COPY --from=ghidra-decomp / /tmp/ghidra-decomp
 RUN pip3 install --no-cache-dir --break-system-packages \
-        z3-solver click pytest typer \
-        "ghidra-decomp @ git+https://github.com/totekuh/ghidra-decomp.git@main"
+        z3-solver click pytest typer /tmp/ghidra-decomp \
+    && rm -rf /tmp/ghidra-decomp
 
 ENV GHIDRA_INSTALL_DIR=/opt/ghidra \
     BINPROBE_E2E=1 \

@@ -10,6 +10,9 @@ services:
     build:
       context: ..
       dockerfile: tests/Dockerfile.e2e
+      additional_contexts:
+        # TODO: switch to PyPI/GitHub once ghidra-decomp publishes fixes
+        ghidra-decomp: ~/tools/ghidra-decomp
     user: "${UID:-1000}:${GID:-1000}"
     tmpfs:
       - /tmp/e2e-home:uid=${UID:-1000},gid=${GID:-1000}

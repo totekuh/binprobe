@@ -124,9 +124,16 @@ def _struct_contains_extent(struct_map, write_list, extent, func=None, base_key=
     if tname is None:
         return None, None
     ssz = struct_map.struct_size(tname)
-    if ssz is not None and extent <= ssz:
-        return tname, ssz
-    return None, None
+    if ssz is None or extent > ssz:
+        return None, None
+    for off, sz, *rest in write_list:
+        kind = rest[1] if len(rest) >= 2 else "store"
+        if kind != "call":
+            continue
+        cap, _ = struct_map.field_capacity(tname, off)
+        if cap is not None and sz > cap:
+            return None, None
+    return tname, ssz
 
 
 def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, write_blocks):
