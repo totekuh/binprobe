@@ -14,6 +14,14 @@ from .pointers import resolve_pointer
 
 _OFFSET_OPS = {"INT_ADD", "PTRADD", "PTRSUB", "INT_SUB"}
 
+# Arches where Ghidra doesn't propagate param types to register varnodes.
+# Maps arch family → {register_name: param_index}. Param index selects the
+# corresponding local (sorted by stack offset) to read the DWARF type from.
+_ARCH_PARAM_REGISTERS: dict[str, dict[str, int]] = {
+    "MIPS": {"a0": 0, "a1": 1, "a2": 2, "a3": 3,
+             "a4": 4, "a5": 5, "a6": 6, "a7": 7},
+}
+
 
 def struct_field_capacity(func, dest_vn):
     """Infer capacity from the gap between consecutive struct field offsets.
@@ -70,41 +78,59 @@ def field_gap_at_offset(func, base_key, min_offset):
     return min(offsets) - min_offset
 
 
-def varnode_base_type(func, base_key, struct_map):
-    """Struct type name from varnode annotation on *base_key*'s param."""
-    if struct_map is None:
+def _type_to_struct(vtype, struct_map):
+    if not vtype or vtype.startswith(("undefined", "byte", "int", "uint", "long", "void")):
         return None
+    tname = vtype.replace(" *", "").replace("*", "").strip()
+    return tname if struct_map.struct_size(tname) is not None else None
+
+
+def _locals_param_type(func, base_key, struct_map, param_regs):
+    param = base_key.split("/")[0]
+    reg = None
+    for _vn_id, info in func.varnodes.items():
+        if info.get("highvar", "") == param:
+            reg = (info.get("storage") or {}).get("register")
+            break
+    if reg is None or reg not in param_regs:
+        return None
+    idx = param_regs[reg]
+    params = sorted(
+        (loc for loc in func.locals if loc.get("storage", {}).get("kind") == "stack"),
+        key=lambda loc: loc.get("storage", {}).get("stack_offset", 999),
+    )
+    if idx >= len(params):
+        return None
+    return _type_to_struct(params[idx].get("type", ""), struct_map)
+
+
+def _varnode_type(func, base_key, struct_map):
     param = base_key.split("/")[0]
     for _vn_id, info in func.varnodes.items():
         if info.get("highvar", "") != param:
             continue
-        vtype = info.get("type", "")
-        if not vtype or vtype.startswith(("undefined", "byte", "int", "uint", "long")):
-            continue
-        tname = vtype.replace(" *", "").replace("*", "").strip()
-        if struct_map.struct_size(tname) is not None:
+        tname = _type_to_struct(info.get("type", ""), struct_map)
+        if tname is not None:
             return tname
     return None
 
 
-def varnode_struct_capacity(func, base_key, offset, struct_map):
-    """Field capacity from varnode type annotation + struct_map lookup.
+def varnode_base_type(func, base_key, struct_map):
+    if struct_map is None:
+        return None
+    arch_family = (getattr(func, "arch", "") or "").split(":")[0]
+    param_regs = _ARCH_PARAM_REGISTERS.get(arch_family)
+    if param_regs is not None:
+        result = _locals_param_type(func, base_key, struct_map, param_regs)
+        if result is not None:
+            return result
+    return _varnode_type(func, base_key, struct_map)
 
-    Looks up the highvar matching *base_key*'s param name, extracts the struct
-    type from its type annotation, and queries *struct_map* for field capacity.
-    Returns ``(capacity, detail)`` or ``(None, None)``.
-    """
+
+def varnode_struct_capacity(func, base_key, offset, struct_map):
     if struct_map is None:
         return None, None
-    param = base_key.split("/")[0]
-    for _vn_id, info in func.varnodes.items():
-        if info.get("highvar", "") != param:
-            continue
-        vtype = info.get("type", "")
-        if not vtype or vtype.startswith(("undefined", "byte", "int", "uint", "long")):
-            continue
-        tname = vtype.replace(" *", "").replace("*", "").strip()
-        cap, detail = struct_map.field_capacity(tname, offset)
-        if cap is not None:
-            return cap, detail
-    return None, None
+    tname = varnode_base_type(func, base_key, struct_map)
+    if tname is None:
+        return None, None
+    return struct_map.field_capacity(tname, offset)
