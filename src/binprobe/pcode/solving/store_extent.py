@@ -46,7 +46,6 @@ def _is_lut_pattern(bound_const: int | None, extent: int) -> bool:
 
 
 def _is_param_base(base, param_names):
-    """Check if a resolve_pointer base_key belongs to a known parameter."""
     if base is None:
         return False
     name = base.split("/")[0]
@@ -54,7 +53,6 @@ def _is_param_base(base, param_names):
 
 
 def _collect_writes(func, param_names):
-    """Collect constant-sized writes grouped by param-based destination."""
     writes: dict[str, list] = {}
 
     for call in func.calls:
@@ -82,23 +80,28 @@ def _collect_writes(func, param_names):
         writes.setdefault(base, []).append((offset, length_const, call["seq"], "call", dest_vn_id))
 
     for o in func.ops:
-        if o.get("op") != "STORE":
-            continue
+        op_name = o.get("op")
         inputs = o.get("inputs", [])
-        if len(inputs) < 3:
+        if op_name == "STORE" and len(inputs) >= 3:
+            dest_vn_id = input_vn(inputs[1])
+            sz = inputs[2].get("size", 0)
+        elif (op_name == "CALLOTHER" and len(inputs) >= 4
+              and o.get("output") is None):
+            uid = input_const(inputs[0])
+            if uid is None or uid < 0x10000000:
+                continue
+            dest_vn_id = input_vn(inputs[1])
+            sz = input_const(inputs[3]) or 0
+        else:
             continue
-        dest_vn_id = input_vn(inputs[1])
-        if dest_vn_id is None:
-            continue
-        store_size = inputs[2].get("size", 0)
-        if store_size <= 0:
+        if dest_vn_id is None or sz <= 0:
             continue
         base, offset = resolve_pointer(func, dest_vn_id)
         if not _is_param_base(base, param_names):
             continue
         if offset < 0 or offset > _MAX_OFFSET:
             continue
-        writes.setdefault(base, []).append((offset, store_size, o["seq"], "store", dest_vn_id))
+        writes.setdefault(base, []).append((offset, sz, o["seq"], "store", dest_vn_id))
 
     return writes
 
@@ -115,7 +118,6 @@ def _param_name(base_key):
 
 
 def _struct_contains_extent(struct_map, write_list, extent, func=None, base_key=None):
-    """Check if writes fall within a known struct's bounds."""
     if struct_map is None:
         return None, None
     tname = varnode_base_type(func, base_key, struct_map) if func and base_key else None
@@ -137,7 +139,6 @@ def _struct_contains_extent(struct_map, write_list, extent, func=None, base_key=
 
 
 def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, write_blocks):
-    """Find dominating guards that reference a sibling size parameter."""
     buf_param = _param_name(buf_base)
     guards = []
 
@@ -190,7 +191,6 @@ def _find_guards(func, buf_base, param_vns, dom, branches, cmp_list, sliced, wri
 
 
 def _prove_overflow(func, guard, extent):
-    """Z3 SAT check: guard passes AND buflen < extent."""
     cmp_op = guard["cmp_op"]
     li = guard["len_idx"]
     width = guard["width"]
@@ -218,10 +218,6 @@ def _prove_overflow(func, guard, extent):
             return None
         return (guard_min, extent - guard_min)
 
-    # --- Ceiling path: minimize gave 0, try maximize --------------------------
-    # For ceiling guards (e.g. n <= 128), minimize yields 0 (the smallest n
-    # satisfying the constraint).  The guard's value is the *maximum* buffer
-    # size it guarantees, so maximize reveals the ceiling.
     opt2 = Optimize()
     opt2.add(branch_expr)
     opt2.maximize(buflen_bv)
@@ -238,17 +234,9 @@ def _prove_overflow(func, guard, extent):
 
 
 def _build_candidate(
-    func,
-    guard,
-    extent,
-    guard_min,
-    gap,
-    write_list,
-    *,
-    lut_pattern=False,
-    capacity_source="param_guard",
+    func, guard, extent, guard_min, gap, write_list,
+    *, lut_pattern=False, capacity_source="param_guard",
 ):
-    """Build a candidate dict compatible with the existing pipeline."""
     cmp_op = guard["cmp_op"]
     opcode = cmp_op.get("op", "?")
     cmp_addr = cmp_op.get("addr", "0")
@@ -347,7 +335,8 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
             write_blocks,
         )
         has_copy = any(len(w) >= 4 and w[3] == "call" for w in write_list)
-        write_groups = len({off // 4 for off, *_ in write_list})
+        write_groups = len({g for off, sz, *_ in write_list
+                           for g in range(off // 4, (off + sz - 1) // 4 + 1)})
         best = None
         for g in guards:
             if not has_copy and write_groups < _MIN_WRITE_GROUPS:
@@ -375,7 +364,10 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
             min_off = min(off for off, *_ in write_list)
             max_off = max(off for off, *_ in write_list)
             field_cap = field_gap_at_offset(func, base_key, min_off)
-            if field_cap is not None and field_cap > guard_min and field_cap < extent:
+            has_struct = (struct_map is not None
+                         and varnode_base_type(func, base_key, struct_map) is not None)
+            if (field_cap is not None and field_cap > guard_min
+                    and field_cap < extent and has_struct):
                 alloc_size = field_cap
                 cap_source = "struct_field"
                 gap = extent - alloc_size
