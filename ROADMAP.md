@@ -65,10 +65,10 @@ proof depth, not CWE breadth.
   SARIF rule `integer-overflow-alloc` (CWE-190). CVE-2014-9766 (pixman) PASS,
   CVE-2026-102805 (stb_image_write) PASS. 34 unit tests, 5 e2e cases.
 - **P-3: Multi-arch e2e testing — DONE.** 9 architectures: MIPS LE/BE, ARM,
-  ARM64, x86-64, i686, PowerPC 32 BE, MIPS64 LE, RISC-V 64 LE. 104 tests ×
-  9 arches = ~1812 parametrizations (125 cases × 9 arches + 5 compiler configs). Required fixes to
-  chain_liveness, cmd_injection, capacity recovery, and GOT/PLT callee name
-  normalization for cross-arch pcode shape differences.
+  ARM64, x86-64, i686, PowerPC 32 BE, MIPS64 LE, RISC-V 64 LE. 1577 e2e
+  passed, 263 skipped, 0 failed (9 arches + 5 compiler configs). Required
+  fixes to chain_liveness, cmd_injection, capacity recovery, GOT/PLT callee
+  name normalization, CALLOTHER handling, and MIPS type dispatch.
 
 ### Key observations from analysis
 
@@ -1843,6 +1843,65 @@ Carried forward from sessions 2–3. Priority order.
 ---
 
 ## Session Log
+
+### Session 22 — CALLOTHER handler + MIPS locals + field capacity (16 → 0 e2e failures)
+
+**Completed (16 e2e failures fixed, zero regressions):**
+- **CALLOTHER write handler (8 failures fixed).** `_collect_writes` now parses
+  CALLOTHER ops with 4 inputs and userop ID in Ghidra's user-defined range
+  (≥0x10000000) as writes. GCC -O0 emits `builtin_strncpy`/`builtin_memcpy`
+  as CALLOTHER instead of STORE; these were invisible to the detector.
+- **Expanded write groups.** `write_groups` calculation covers full write span
+  (`range(off//4, (off+sz-1)//4+1)`) so consolidated CALLOTHER writes count
+  correctly for the guard_reaches_writes gate.
+- **Struct-gated field gap.** `field_gap_at_offset` capacity override now gated
+  on varnode having a known struct type, preventing false capacity inflation
+  on `char *` buffers.
+- **MIPS locals type dispatch (8 failures fixed).** `_ARCH_PARAM_REGISTERS`
+  dict maps MIPS param registers (a0-a7) to local index. `varnode_base_type`
+  checks arch family, reads DWARF types from `func.locals` on MIPS (where
+  Ghidra doesn't propagate types to register varnodes), falls back to
+  varnodes otherwise.
+- **PowerPC `_r1` (1 failure fixed).** Added `_r1` to `_SP_REGISTERS` for
+  Ghidra's PowerPC stack pointer naming.
+- **Field-level struct suppression.** `_struct_contains_extent` checks field
+  capacity for call writes (memcpy), preventing false suppression when write
+  exceeds field but fits within struct. Handles ghidra-decomp 1.9.1
+  `.conflict` type variants.
+- **Docker build.** e2e image now copies ghidra-decomp from `~/tools/` at
+  build time via `additional_contexts` instead of pip from GitHub.
+
+**Test status:** 854 unit, 0 e2e failed (was 16), 1577 e2e passed, 263 skipped,
+16 CVE PASS. Lint clean. Zero regressions.
+
+**Files modified:**
+- `src/binprobe/pcode/solving/store_extent.py` (CALLOTHER handler, write
+  groups, field capacity check, struct-gated field gap)
+- `src/binprobe/pcode/analysis/struct_fields.py` (_ARCH_PARAM_REGISTERS,
+  _locals_param_type, varnode_base_type dispatch, varnode_struct_capacity
+  refactored to reuse varnode_base_type)
+- `src/binprobe/pcode/analysis/capacity.py` (_r1 in _SP_REGISTERS)
+- `tests/Dockerfile.e2e` (ghidra-decomp from local sources)
+- `tests/docker-compose.e2e.yml` (additional_contexts for ghidra-decomp)
+
+### Session 21 — guard_reaches_writes + varnode type lookup (48 → 17 e2e failures)
+
+**Completed (31 e2e failures fixed):**
+- **Aligned write group discriminator (12 failures fixed).** Replaced
+  `guard_reaches_writes` gate with aligned write group check. ≥3 aligned
+  groups (off//4) = copy pattern → skip guard_reaches_writes. <3 = isolated
+  field stores → keep check. Immune to Ghidra byte decomposition.
+- **varnode_base_type (8 failures fixed).** New helper extracts struct type
+  from varnode annotation, used in `_struct_contains_extent` and struct_map
+  OOB path instead of unreliable `infer_type` offset matching.
+- **Test expectation fixes (2).** `_cap32` → `_cap16` (guard min=16, not 32),
+  `_cap256` → `_cap64` (struct size=64, not write offset 256).
+- **Docker ghidra-decomp install from GitHub main** (later changed to local).
+- **ghidra-decomp handoffs created:** HANDOFF-CALLOTHER.md (CALLOTHER
+  builtin_strncpy), HANDOFF-VARNODE-TYPES.md (MIPS varnode type gap).
+
+**Remaining 17 e2e failures:** 8 CALLOTHER, 8 MIPS varnode type, 1 PowerPC.
+All fixed in session 22.
 
 ### Session 20 — INT_SUB + PTRSUB sign + struct_map type fix (48 → 29 e2e failures)
 

@@ -106,10 +106,13 @@ orchestrator:
   are not struct fields): (2b-stack) exact local by offset match (medium). Then struct
   field gap for non-stack dests. Stack extent fallback (4b) largest local (low).
   Multiple equally-linked allocs: largest at low confidence.
-  `_is_stack_dest` recognizes `storage.kind == "stack"` and RSP/ESP register bases.
+  `_is_stack_dest` recognizes `storage.kind == "stack"` and RSP/ESP/_r1 register bases.
 - `struct_fields.py` — `struct_field_capacity(func, dest_vn)` infers capacity from byte gap
   between consecutive pointer-offset accesses. Handles PTRADD/PTRSUB/INT_ADD with bases
-  from params, CALL returns, or phi-merged pointers.
+  from params, CALL returns, or phi-merged pointers. `varnode_base_type` dispatches by arch
+  family via `_ARCH_PARAM_REGISTERS`: on MIPS, reads param types from `func.locals` (Ghidra
+  doesn't propagate DWARF types to register varnodes on MIPS); other arches use varnodes.
+  `varnode_struct_capacity` delegates type lookup to `varnode_base_type`.
 - `alloc_map.py` — loads `alloc_map.json`, indexes by struct-field offset. `FieldCap` carries
   size and `base_type`. `resolve_variable_cap` folds variable-size expressions to concrete.
 - `callers.py` — callgraph loader + `caller_param_capacity` (interprocedural capacity walk).
@@ -152,10 +155,14 @@ orchestrator:
   is False (false guards). Returns `z3_status == "not_applicable"`.
 - `store_extent.py` — `check_store_extent(func, dom=None, struct_map=None)`: constant-length
   write overflows through function params. Z3 `Optimize.minimize` on sibling size param
-  guards. For 3+ params: dataflow guard-relevance check (backward-slice write dests, verify
-  guarded param reaches them) suppresses cross-pointer FPs. Ratio filter (extent > guard_min
-  × 16) catches copy-sink cross-pointer. Struct-size filter suppresses within-bounds writes.
-  Accepts optional precomputed Dominators (noreturn-aware from CheckContext).
+  guards. Collects writes from STORE ops, CALL sinks, and CALLOTHER ops (GCC
+  builtin_strncpy/memcpy intrinsics in Ghidra's user-defined op range ≥0x10000000).
+  For 3+ params: dataflow guard-relevance check (backward-slice write dests, verify
+  guarded param reaches them) suppresses cross-pointer FPs; skipped when aligned write
+  groups ≥3 (copy pattern). Ratio filter (extent > guard_min × 16) catches copy-sink
+  cross-pointer. Struct-size filter suppresses within-bounds writes but checks field
+  capacity for call writes. Accepts optional precomputed Dominators (noreturn-aware
+  from CheckContext).
 - `unguarded_stores.py` — `check_unguarded_stores(func, struct_map, global_field_caps,
   caller_ctx=None, dom=None)`: STORE-based unguarded copy for gcc-inlined memcpy (zero CALL sinks).
   Groups STOREs by base, computes write extent. Capacity fallback: varnode type → caller
@@ -276,7 +283,7 @@ make help           # list available targets
 - **End-to-end** (`tests/e2e/`) — `make e2e` cross-compiles C cases to 9 architectures
   (MIPS LE/BE 32, ARM LE 32, ARM64, x86-64, i686, PowerPC 32 BE, MIPS64 LE, RISC-V 64 LE)
   in Docker, runs `ghidra-decomp --pcode --alloc-map` → `detect` → Z3, asserts `pos_*` =
-  confirmed overflow, `neg_*` = not. 125 cases × 9 arches = ~1812 parametrizations. Cases
+  confirmed overflow, `neg_*` = not. 1577 passed, 263 skipped, 0 failed. Cases
   in category subdirs under `tests/e2e/cases/` with shared `stubs.c` and
   `sink.h`. Compose at `tests/docker-compose.e2e.yml`; image mounts host Ghidra read-only
   (needs Java 23+). Add coverage: write `pos_*_cap<N>` / `neg_*` function in appropriate

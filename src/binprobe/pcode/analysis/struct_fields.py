@@ -18,8 +18,7 @@ _OFFSET_OPS = {"INT_ADD", "PTRADD", "PTRSUB", "INT_SUB"}
 # Maps arch family → {register_name: param_index}. Param index selects the
 # corresponding local (sorted by stack offset) to read the DWARF type from.
 _ARCH_PARAM_REGISTERS: dict[str, dict[str, int]] = {
-    "MIPS": {"a0": 0, "a1": 1, "a2": 2, "a3": 3,
-             "a4": 4, "a5": 5, "a6": 6, "a7": 7},
+    "MIPS": {"a0": 0, "a1": 1, "a2": 2, "a3": 3, "a4": 4, "a5": 5, "a6": 6, "a7": 7},
 }
 
 

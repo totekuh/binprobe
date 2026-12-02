@@ -1,6 +1,4 @@
-"""Store-extent overflow: constant-sized writes through a param exceed the
-sibling size-param guard.
-"""
+"""Store-extent overflow."""
 
 import logging
 
@@ -85,8 +83,7 @@ def _collect_writes(func, param_names):
         if op_name == "STORE" and len(inputs) >= 3:
             dest_vn_id = input_vn(inputs[1])
             sz = inputs[2].get("size", 0)
-        elif (op_name == "CALLOTHER" and len(inputs) >= 4
-              and o.get("output") is None):
+        elif op_name == "CALLOTHER" and len(inputs) >= 4 and o.get("output") is None:
             uid = input_const(inputs[0])
             if uid is None or uid < 0x10000000:
                 continue
@@ -113,7 +110,6 @@ def _max_extent(write_list):
 
 
 def _param_name(base_key):
-    """Extract ``param_N`` from a base_key like ``param_1/RDI:8``."""
     return base_key.split("/")[0]
 
 
@@ -234,8 +230,15 @@ def _prove_overflow(func, guard, extent):
 
 
 def _build_candidate(
-    func, guard, extent, guard_min, gap, write_list,
-    *, lut_pattern=False, capacity_source="param_guard",
+    func,
+    guard,
+    extent,
+    guard_min,
+    gap,
+    write_list,
+    *,
+    lut_pattern=False,
+    capacity_source="param_guard",
 ):
     cmp_op = guard["cmp_op"]
     opcode = cmp_op.get("op", "?")
@@ -335,8 +338,9 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
             write_blocks,
         )
         has_copy = any(len(w) >= 4 and w[3] == "call" for w in write_list)
-        write_groups = len({g for off, sz, *_ in write_list
-                           for g in range(off // 4, (off + sz - 1) // 4 + 1)})
+        write_groups = len(
+            {g for off, sz, *_ in write_list for g in range(off // 4, (off + sz - 1) // 4 + 1)}
+        )
         best = None
         for g in guards:
             if not has_copy and write_groups < _MIN_WRITE_GROUPS:
@@ -364,10 +368,8 @@ def check_store_extent(func, dom=None, struct_map=None) -> list[dict]:
             min_off = min(off for off, *_ in write_list)
             max_off = max(off for off, *_ in write_list)
             field_cap = field_gap_at_offset(func, base_key, min_off)
-            has_struct = (struct_map is not None
-                         and varnode_base_type(func, base_key, struct_map) is not None)
-            if (field_cap is not None and field_cap > guard_min
-                    and field_cap < extent and has_struct):
+            has_struct = struct_map and varnode_base_type(func, base_key, struct_map)
+            if field_cap and field_cap > guard_min and field_cap < extent and has_struct:
                 alloc_size = field_cap
                 cap_source = "struct_field"
                 gap = extent - alloc_size

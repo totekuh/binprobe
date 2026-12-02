@@ -15,7 +15,7 @@ binprobe scan firmware.ko
 ```
 
 ```
-[*] binprobe v0.7.0
+[*] binprobe v0.7.1
 [*] target: /path/to/firmware.ko
 [*] sha256: a1b2c3...
 [+] cache hit: 342 functions
@@ -37,7 +37,7 @@ binprobe scan firmware.ko
 - **Noreturn modeling** — longjmp/exit/abort blocks pruned from CFG, fixing false dominance from phantom fall-through edges
 - **Finding tiers** — confirmed-bounded / confirmed-local / suspected / needs-context classification based on capacity confidence, guard type, and JNI boundary context
 - **CVE-tested** — validated against 17 real CVEs (15 PASS + 2 recovered this release): CVE-2017-14491/14493 (dnsmasq), CVE-2020-8597 (pppd EAP unguarded copy), CVE-2026-53921 (odhcpd store-extent), CVE-2015-1863 (wpa_supplicant P2P), CVE-2020-24490 (BleedingTooth), CVE-2026-36356 (GoAhead cmd injection), CVE-2014-9766 (pixman int overflow), CVE-2026-102805 (stb_image_write), CVE-2020-12653/12654 (mwifiex), CVE-2020-35738 (WavPack), CVE-2026-41445 (KissFFT), CVE-2022-27114 (HTMLDoc)
-- **Multi-arch** — tested on 9 architectures (MIPS LE/BE, ARM, ARM64, x86-64, i686, PowerPC 32, MIPS64, RISC-V 64); 125 cases × 9 arches + 5 compiler configs
+- **Multi-arch** — tested on 9 architectures (MIPS LE/BE, ARM, ARM64, x86-64, i686, PowerPC 32, MIPS64, RISC-V 64); 1577 e2e tests passing across 9 arches + 5 compiler configs
 - **SARIF output** — findings drop into code-scanning dashboards and IDEs
 - **Caching** — decompilation results are cached by SHA-256; re-runs are instant
 
@@ -64,9 +64,8 @@ The solver runs in QF_BV (quantifier-free bitvector logic) using `BitVec`, `ULE`
 ## Prerequisites
 
 - Python 3.10+
-- `ghidra-decomp` v1.5.3+ (with `--pcode` and `--alloc-map` support) for the decompilation
-  step; v1.5.6+ recommended for schema v9 (richer type annotations, caller-site arg types).
-  Not needed when passing a directory of pre-generated `*.pcode.json`.
+- `ghidra-decomp` v1.9.1+ (with `--pcode`, `--alloc-map`, and `--struct-map` support) for
+  the decompilation step. Not needed when passing a directory of pre-generated `*.pcode.json`.
 
 ## Installation
 
