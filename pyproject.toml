@@ -69,4 +69,4 @@ packages = ["src/binprobe"]
 path = "src/binprobe/__init__.py"
 
 [tool.uv.sources]
-ghidra-decomp = { path = "/home/witchtape/tools/ghidra-decomp" }
+ghidra-decomp = { git = "https://github.com/totekuh/ghidra-decomp.git", branch = "main" }

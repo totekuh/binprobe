@@ -126,7 +126,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.0" },
-    { name = "ghidra-decomp", directory = "/home/witchtape/tools/ghidra-decomp" },
+    { name = "ghidra-decomp", git = "https://github.com/totekuh/ghidra-decomp.git?branch=main" },
     { name = "typer", specifier = ">=0.9" },
     { name = "z3-solver", specifier = ">=4.12" },
 ]
@@ -170,28 +170,13 @@ wheels = [
 
 [[package]]
 name = "ghidra-decomp"
-source = { directory = "/home/witchtape/tools/ghidra-decomp" }
+version = "1.9.1"
+source = { git = "https://github.com/totekuh/ghidra-decomp.git?branch=main#a1cb7a50c1b78bba8a4ba241ad7088ef0142b6a7" }
 dependencies = [
     { name = "click" },
     { name = "pyghidra" },
     { name = "tree-sitter" },
     { name = "tree-sitter-c" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "click", specifier = ">=8" },
-    { name = "pyghidra", specifier = ">=3.0" },
-    { name = "tree-sitter", specifier = ">=0.23" },
-    { name = "tree-sitter-c", specifier = ">=0.23" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "mypy" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "ruff", specifier = ">=0.9" },
 ]
 
 [[package]]
