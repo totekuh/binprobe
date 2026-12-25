@@ -1,0 +1,54 @@
+# Image for the end-to-end detector suite: MIPS and ARM cross-compilers plus
+# the Python package and ghidra-decomp. Ghidra itself is NOT baked in — it is
+# mounted read-only from the host at /opt/ghidra by docker-compose.e2e.yml,
+# keeping the image small and the build offline.
+# trixie ships JDK 25; Ghidra 12.2 requires Java >= 23.
+FROM debian:trixie-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc \
+        libc6-dev \
+        gcc-mipsel-linux-gnu \
+        libc6-dev-mipsel-cross \
+        gcc-mips-linux-gnu \
+        libc6-dev-mips-cross \
+        gcc-arm-linux-gnueabihf \
+        libc6-dev-armhf-cross \
+        gcc-aarch64-linux-gnu \
+        libc6-dev-arm64-cross \
+        gcc-i686-linux-gnu \
+        libc6-dev-i386-cross \
+        gcc-powerpc-linux-gnu \
+        libc6-dev-powerpc-cross \
+        gcc-mips64el-linux-gnuabi64 \
+        libc6-dev-mips64el-cross \
+        gcc-riscv64-linux-gnu \
+        libc6-dev-riscv64-cross \
+        clang \
+        lld \
+        openjdk-25-jdk-headless \
+        python3 \
+        python3-pip \
+        git \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Point Ghidra straight at the JDK so its launcher does not try to detect and
+# save a jdk_home into the read-only install mount.
+ENV JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
+ENV PATH=$JAVA_HOME/bin:$PATH
+
+# Runtime deps for the package and the test runner, plus ghidra-decomp. Installed
+# system-wide (this is a throwaway test image, not a user environment).
+COPY --from=ghidra-decomp / /tmp/ghidra-decomp
+RUN pip3 install --no-cache-dir --break-system-packages \
+        z3-solver click pytest typer /tmp/ghidra-decomp \
+    && rm -rf /tmp/ghidra-decomp
+
+ENV GHIDRA_INSTALL_DIR=/opt/ghidra \
+    BINPROBE_E2E=1 \
+    BINPROBE_E2E_ARCHS=mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc,x86_64-linux-gnu-gcc,mips-linux-gnu-gcc,aarch64-linux-gnu-gcc,i686-linux-gnu-gcc,powerpc-linux-gnu-gcc,mips64el-linux-gnuabi64-gcc,riscv64-linux-gnu-gcc \
+    PYTHONPATH=/app/src
+
+WORKDIR /app
+CMD ["python3", "-m", "pytest", "tests/e2e", "-v", "--rootdir=."]

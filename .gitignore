@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+dist/
+build/
+.venv/
+*.whl
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Claude
+.claude/
+CLAUDE.md
+
+# Runtime data
+results/
+*-results/
+
+# Local decompilation + results cache (populated by e2e / manual runs)
+.cache/
+
+# e2e build artifacts (cross-compiled binaries + generated pcode; sources only
+# are tracked under tests/e2e/cases/)
+tests/e2e/build/
+*.elf
+*_decomp/
+
+# Manual, untracked driver acceptance check (operates on the external driver)
+check-driver.sh
+
+# Internal planning
+ROADMAP.md
+HANDOFF_SESSION*.md
+
+# Decomp lock files
+*.decomp.lock
+.odhcpd_decomp.lock
+
+# Proprietary CVE binaries — not redistributable; keep locally for CVE tests,
+# fetch instructions in each CVE's cve.toml
+tests/e2e/cve/CVE-2026-36356/goahead
+tests/e2e/cve/CVE-2026-75616/libcmm.so
+
+# OS
+.DS_Store
+Thumbs.db

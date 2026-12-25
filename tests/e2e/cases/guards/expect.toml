@@ -1,0 +1,75 @@
+[[expect]]
+function = "pos_malloc_memcpy_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_sum_guard_memmove_cap64"
+bug_class = "unguarded_copy"
+
+[[expect]]
+function = "pos_posix_memalign_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_outparam_void_cap64"
+bug_class = "guard_mismatch"
+source = "heap"
+link = "out-param"
+
+[[expect]]
+function = "pos_signed_guard_wrap_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_guard_false_branch_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_lower_bound_guard_cap8"
+bug_class = "unguarded_copy"
+
+[[expect]]
+function = "pos_memset_only_cap32"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_stack_overflow_cap128"
+bug_class = "guard_mismatch"
+source = "stack"
+
+[[expect]]
+function = "pos_compound_and_guard_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_or_guard_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_noreturn_overflow_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "neg_noreturn_longjmp_guard"
+outcome = "negative"
+
+[[expect]]
+function = "neg_noreturn_exit_guard"
+outcome = "negative"
+
+[[expect]]
+function = "neg_noreturn_abort_guard"
+outcome = "negative"
+
+[[expect]]
+function = "neg_noreturn_assert_guard"
+outcome = "negative"
+
+[[expect]]
+function = "pos_offset_dest_cap32"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_helper_guard_cap32"

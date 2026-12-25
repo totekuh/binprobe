@@ -1,0 +1,15 @@
+[[expect]]
+function = "pos_loop_copy_cap64"
+bug_class = "loop_copy"
+
+[[expect]]
+function = "pos_loop_copy_wide_cap16"
+bug_class = "loop_copy"
+
+[[expect]]
+function = "pos_loop_partial_guard_cap64"
+bug_class = "loop_copy"
+
+[[expect]]
+function = "neg_loop_bounded_cap64"
+outcome = "negative"

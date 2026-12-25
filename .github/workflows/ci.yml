@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --group dev
+      - run: uv run ruff check src/ tests/
+      - run: uv run ruff format --check src/ tests/
+      - run: uv run mypy src/binprobe/
+
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: uv sync --frozen --group dev
+      - run: uv run pytest tests/unit/ -v
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Ghidra
+        run: |
+          GHIDRA_URL=$(curl -sL -H "Authorization: token ${{ github.token }}" \
+            https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/latest \
+            | python3 -c "import sys,json; r=json.load(sys.stdin); print(r['assets'][0]['browser_download_url'])")
+          echo "Downloading $GHIDRA_URL"
+          curl -fSL "$GHIDRA_URL" -o /tmp/ghidra.zip
+          sudo unzip -q /tmp/ghidra.zip -d /opt
+          sudo mv /opt/ghidra_* /opt/ghidra
+
+      - name: Run e2e via Docker Compose
+        run: |
+          mkdir -p .cache/binprobe
+          find .cache/binprobe -name '*.lock' -delete 2>/dev/null || true
+          export GID=$(id -g)
+          env UID=$(id -u) docker compose -f tests/docker-compose.e2e.yml build
+          env UID=$(id -u) docker compose -f tests/docker-compose.e2e.yml run --rm e2e
+        env:
+          GHIDRA_INSTALL_DIR: /opt/ghidra

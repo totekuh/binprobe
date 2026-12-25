@@ -1,0 +1,68 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "binprobe"
+dynamic = ["version"]
+description = "Binary vulnerability prober: data-flow analysis over Ghidra high-pcode + Z3"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{name = "totekuh", email = "totekuh@protonmail.com"}]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
+dependencies = [
+    "typer>=0.9",
+    "z3-solver>=4.12",
+    "ghidra-decomp>=1.7.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff>=0.9",
+    "mypy>=1.11",
+]
+
+[project.scripts]
+binprobe = "binprobe.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/totekuh/binprobe"
+Repository = "https://github.com/totekuh/binprobe"
+Issues = "https://github.com/totekuh/binprobe/issues"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+ignore_missing_imports = true
+files = ["src/binprobe"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 99
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["B008"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/binprobe"]
+
+[tool.hatch.version]
+path = "src/binprobe/__init__.py"

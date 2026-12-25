@@ -1,0 +1,38 @@
+[[expect]]
+function = "pos_unguarded_copy_cap64"
+bug_class = "unguarded_copy"
+source = "heap"
+
+[[expect]]
+function = "pos_unguarded_memcpy_cap32"
+bug_class = "unguarded_copy"
+source = "heap"
+
+[[expect]]
+function = "pos_unguarded_flag_only_guard_cap64"
+bug_class = "unguarded_copy"
+source = "heap"
+
+[[expect]]
+function = "pos_unguarded_copy_from_user_cap16"
+bug_class = "unguarded_copy"
+source = "heap"
+
+[[expect]]
+function = "pos_unguarded_after_null_check_cap64"
+bug_class = "unguarded_copy"
+source = "heap"
+
+[[expect]]
+function = "pos_unguarded_struct_field_cap16"
+bug_class = "unguarded_copy"
+source = "struct"
+
+[[expect]]
+function = "pos_wrong_guard_not_unguarded_cap64"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "neg_struct_field_stores_within"
+outcome = "negative"

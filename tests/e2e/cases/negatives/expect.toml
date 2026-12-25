@@ -1,0 +1,103 @@
+[[expect]]
+function = "neg_scratch_local_caller_buf"
+outcome = "negative"
+
+[[expect]]
+function = "neg_unknown_wrapper_flag"
+outcome = "negative"
+
+[[expect]]
+function = "neg_exact_guard"
+outcome = "negative"
+
+[[expect]]
+function = "neg_exclusive_boundary"
+outcome = "negative"
+
+[[expect]]
+function = "neg_guarded_variable_len"
+outcome = "negative"
+
+[[expect]]
+function = "neg_unguarded_no_alloc"
+outcome = "negative"
+
+[[expect]]
+function = "neg_recv_exact"
+outcome = "negative"
+
+[[expect]]
+function = "neg_read_no_alloc"
+outcome = "negative"
+
+[[expect]]
+function = "neg_kmalloc_flags"
+outcome = "negative"
+
+[[expect]]
+function = "neg_stack_ok"
+outcome = "negative"
+
+[[expect]]
+function = "neg_false_link"
+outcome = "negative"
+
+[[expect]]
+function = "neg_kcalloc_exact"
+outcome = "negative"
+
+[[expect]]
+function = "neg_kcalloc_var"
+outcome = "negative"
+
+[[expect]]
+function = "neg_wmemcpy_exact"
+outcome = "negative"
+
+[[expect]]
+function = "neg_fread_exact"
+outcome = "negative"
+
+[[expect]]
+function = "neg_fread_both_variable"
+outcome = "negative"
+
+[[expect]]
+function = "neg_fwrite_exact"
+outcome = "negative"
+
+[[expect]]
+function = "neg_copy_to_user_ok"
+outcome = "negative"
+
+[[expect]]
+function = "neg_devm_kcalloc_exact"
+outcome = "negative"
+
+[[expect]]
+function = "neg_strscpy_exact"
+outcome = "negative"
+
+[[expect]]
+function = "neg_strlcpy_ok"
+outcome = "negative"
+
+[[expect]]
+function = "neg_strcpy_no_finding"
+outcome = "negative"
+
+[[expect]]
+function = "neg_signed_guard_correct"
+outcome = "negative"
+
+[[expect]]
+function = "neg_sprintf_no_finding"
+outcome = "negative"
+
+[[expect]]
+function = "neg_compound_and_both_bound"
+outcome = "negative"
+
+[[expect]]
+function = "neg_sscanf_ok"
+outcome = "negative"

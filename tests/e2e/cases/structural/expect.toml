@@ -1,0 +1,59 @@
+[[expect]]
+function = "pos_multi_sink_second_cap32"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_multi_sink_mixed_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_multi_alloc_wrong_buf_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_nested_if_cap32"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_switch_sink_cap32"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_guard_mismatch_same_param_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "neg_multi_sink_both_safe"
+outcome = "negative"
+
+[[expect]]
+function = "neg_multi_alloc_correct"
+outcome = "negative"
+
+[[expect]]
+function = "neg_nested_guard"
+outcome = "negative"
+
+[[expect]]
+function = "neg_cross_pointer_guard"
+outcome = "negative"
+
+[[expect]]
+function = "neg_cross_pointer_three_params"
+outcome = "negative"
+
+[[expect]]
+function = "neg_single_field_store"
+outcome = "negative"
+
+[[expect]]
+function = "neg_cross_pointer_copy_huge_ratio"
+outcome = "negative"
+
+[[expect]]
+function = "neg_exact_guard_fit"
+outcome = "negative"
+
+[[expect]]
+function = "pos_struct_field_indirect_cap32"
+bug_class = "guard_mismatch"

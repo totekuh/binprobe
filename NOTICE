@@ -1,0 +1,16 @@
+binprobe
+Copyright (c) 2026 totekuh
+Licensed under the MIT License (see LICENSE).
+
+This repository's test suite (tests/e2e/cve/) includes unmodified third-party
+binaries used solely as detector ground-truth fixtures. These binaries are not
+part of binprobe and retain their upstream licenses. Provenance and SHA-256
+hashes are recorded in each CVE directory's cve.toml.
+
+GPL-licensed binaries shipped: dnsmasq (GPLv2/v3), mwifiex.ko and bluetooth.ko
+(GPLv2, Linux kernel — reproducible via build script + upstream tags v5.5/v5.7),
+HTMLDOC (GPLv2), odhcpd (GPLv2). Corresponding source is available from each
+project's upstream repository at the version/commit recorded in cve.toml.
+
+Two vendor-proprietary firmware binaries (goahead, libcmm.so) are referenced in
+CVE test definitions but are NOT shipped; their tests auto-skip when absent.

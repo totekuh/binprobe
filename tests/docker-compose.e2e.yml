@@ -1,0 +1,30 @@
+# Runs the end-to-end suite: cross-compile the cases, decompile (cached) with
+# the host's Ghidra (mounted read-only), then detect + verify. `make e2e`
+# wraps this. Decompilation cache persists in .cache/binprobe/ at the repo root.
+#
+# This file and the Dockerfile both live in tests/; the build context and app
+# mount are the repo ROOT (..), since the image needs src/ and tests/ together.
+# Compose resolves relative paths against this file's directory.
+services:
+  e2e:
+    build:
+      context: ..
+      dockerfile: tests/Dockerfile.e2e
+      additional_contexts:
+        ghidra-decomp: ${GHIDRA_DECOMP_SRC:-https://github.com/totekuh/ghidra-decomp.git#main}
+    user: "${UID:-1000}:${GID:-1000}"
+    tmpfs:
+      - /tmp/e2e-home:uid=${UID:-1000},gid=${GID:-1000}
+    volumes:
+      - ..:/app
+      - ${GHIDRA_INSTALL_DIR:-/usr/share/ghidra}:/opt/ghidra:ro
+      - ../.cache/binprobe:/tmp/e2e-home/.cache/binprobe
+    working_dir: /app
+    command: ["python3", "-m", "pytest", "tests/e2e", "-v", "--rootdir=."]
+    environment:
+      GHIDRA_INSTALL_DIR: /opt/ghidra
+      BINPROBE_E2E: "1"
+      BINPROBE_E2E_ARCHS: "mipsel-linux-gnu-gcc,arm-linux-gnueabihf-gcc,x86_64-linux-gnu-gcc,mips-linux-gnu-gcc,aarch64-linux-gnu-gcc,i686-linux-gnu-gcc,powerpc-linux-gnu-gcc,mips64el-linux-gnuabi64-gcc,riscv64-linux-gnu-gcc"
+      BINPROBE_E2E_COMPILERS: "mipsel-O0:mipsel-linux-gnu-gcc:-O0,mipsel-Os:mipsel-linux-gnu-gcc:-Os,mipsel-clang:clang --target=mipsel-linux-gnu:-O2,mipsel-clang-Os:clang --target=mipsel-linux-gnu:-Os,mipsel-O3:mipsel-linux-gnu-gcc:-O3"
+      PYTHONPATH: /app/src
+      HOME: /tmp/e2e-home

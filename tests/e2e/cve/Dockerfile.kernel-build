@@ -1,0 +1,34 @@
+FROM debian:bookworm AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential bc flex bison libelf-dev libssl-dev \
+    git ca-certificates kmod cpio \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG KERNEL_TAG
+ARG MODULE_PATH
+ARG CONFIG_EXTRAS=""
+
+RUN git clone --depth=1 --branch ${KERNEL_TAG} \
+    https://github.com/torvalds/linux.git /kernel
+
+WORKDIR /kernel
+
+RUN make defconfig && \
+    scripts/config --enable CONFIG_DEBUG_INFO && \
+    scripts/config --enable CONFIG_DEBUG_INFO_DWARF4 && \
+    scripts/config --disable CONFIG_WERROR && \
+    for opt in ${CONFIG_EXTRAS}; do \
+        action=$(echo "$opt" | cut -d: -f1); \
+        key=$(echo "$opt" | cut -d: -f2); \
+        scripts/config --${action} ${key}; \
+    done && \
+    make olddefconfig
+
+# EXTRA_CFLAGS suppresses gcc-12 warnings that are errors in older kernel sources
+RUN make -j$(nproc) EXTRA_CFLAGS="-Wno-error" modules_prepare
+RUN make -j$(nproc) EXTRA_CFLAGS="-Wno-error" M=${MODULE_PATH} modules
+
+FROM scratch AS export
+ARG MODULE_PATH
+COPY --from=builder /kernel/${MODULE_PATH}/*.ko /

@@ -1,0 +1,113 @@
+[[expect]]
+function = "pos_kmalloc_const_cap32"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_copy_from_user_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_field_matched_cap64"
+bug_class = "guard_mismatch"
+source = "heap"
+link = "@field"
+
+[[expect]]
+function = "pos_kcalloc_cap128"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_devm_kmalloc_cap64"
+bug_class = "guard_mismatch"
+source = "heap"
+link = "devm_kmalloc"
+
+[[expect]]
+function = "pos_unknown_wrapper_const_cap64"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_copy_to_user_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_xmalloc_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_int_overflow_mult"
+bug_class = "int_overflow"
+
+[[expect]]
+function = "pos_int_overflow_add"
+bug_class = "int_overflow"
+
+[[expect]]
+function = "pos_int_overflow_kcalloc"
+bug_class = "int_overflow"
+
+[[expect]]
+function = "pos_int_overflow_large_const"
+bug_class = "int_overflow"
+
+[[expect]]
+function = "pos_int_overflow_add_large"
+bug_class = "int_overflow"
+
+[[expect]]
+function = "pos_int_overflow_shift"
+bug_class = "int_overflow"
+
+[[expect]]
+function = "pos_int_overflow_small_const"
+bug_class = "int_overflow"
+
+[[expect]]
+function = "neg_int_overflow_guarded"
+outcome = "negative"
+
+[[expect]]
+function = "neg_int_overflow_trivial"
+outcome = "negative"
+
+[[expect]]
+function = "neg_int_overflow_const_only"
+outcome = "negative"
+
+[[expect]]
+function = "neg_int_overflow_guarded_shift"
+outcome = "negative"
+
+[[expect]]
+function = "pos_netdev_alloc_skb_cap32"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_sock_kmalloc_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_kzalloc_node_cap32"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_dma_alloc_coherent_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_g_malloc_cap32"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_reallocarray_cap128"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "neg_netdev_alloc_skb_exact"
+outcome = "negative"
+
+[[expect]]
+function = "neg_kzalloc_node_exact"
+outcome = "negative"

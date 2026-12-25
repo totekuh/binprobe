@@ -1,0 +1,256 @@
+[[expect]]
+function = "pos_fread_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_fread_size1_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_fwrite_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_fread_const_count_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_system_param"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_system_recv"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_popen_deep_chain"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_cmd_chain_partial"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_cmd_conditional_memset"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_memcmp_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_strncmp_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_bcmp_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_recv_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_recvfrom_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_read_cap32"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_pread_cap32"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_fgets_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_write_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_send_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_sendto_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_pread64_cap32"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_gets_s_cap32"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_snprintf_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_strncpy_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_strscpy_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_stpncpy_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_vsnprintf_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_strlcpy_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_strlcat_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_wmemcpy_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_wmemmove_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_wmemset_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_wcsncpy_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_wcsncat_cap16"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_os_memcpy_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_os_memmove_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_os_memset_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_zmemcpy_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "neg_cmd_chain_killed"
+outcome = "negative"
+
+[[expect]]
+function = "neg_system_constant"
+outcome = "negative"
+
+[[expect]]
+function = "neg_memcmp_tight"
+outcome = "negative"
+
+[[expect]]
+function = "pos_memcpy_chk_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_snprintf_chk_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_fgets_chk_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_fread_chk_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_recv_chk_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_copy_from_user_cap32"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "pos_mempcpy_cap16"
+bug_class = "guard_mismatch"
+source = "heap"
+
+[[expect]]
+function = "neg_memcpy_chk_tight"
+outcome = "negative"
+
+# --- cmd template recovery (sink_cmd_templates.c) ---
+
+[[expect]]
+function = "pos_cmd_template_single"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_cmd_template_sprintf"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_cmd_template_multi_snprintf"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_cmd_template_quoted_args"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_cmd_template_popen"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_cmd_template_fortify"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_cmd_template_iptables"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "pos_cmd_template_two_commands"
+bug_class = "cmd_injection"
+
+[[expect]]
+function = "neg_cmd_template_constant"
+outcome = "negative"
