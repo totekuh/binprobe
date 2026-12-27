@@ -43,6 +43,26 @@ function = "pos_phi_bound_guard_cap64"
 bug_class = "guard_mismatch"
 
 [[expect]]
+function = "pos_accum_phi_guard_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_field_load_bound_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "pos_reassembly_guard_cap32"
+bug_class = "guard_mismatch"
+
+[[expect]]
+function = "neg_phi_bound_within_cap64"
+outcome = "negative"
+
+[[expect]]
+function = "pos_nested_phi_bound_cap64"
+bug_class = "guard_mismatch"
+
+[[expect]]
 function = "pos_compound_and_guard_cap16"
 bug_class = "guard_mismatch"
 
