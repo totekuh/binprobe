@@ -104,7 +104,7 @@ class TestMultistepBoundFolding:
         assert r["guard_const"] == 256
 
     def test_stops_at_load(self):
-        """LOAD-based bound is opaque — no concrete constant recoverable."""
+        """LOAD + constant exceeding capacity: partial fold proves wrong bound."""
         extra = [
             op(0, "LOAD", out="v_loaded", ins=[const(433, 8), vn("src")]),
             op(1, "INT_ADD", out="vbound", ins=[vn("v_loaded"), const(128)]),
@@ -118,10 +118,28 @@ class TestMultistepBoundFolding:
             extra_ops=extra,
             cond_vn="vc",
         )
-        assert r == "no_upper_bound"
+        assert r is not None and r != "no_upper_bound"
+        assert r["guard_const"] == 128
 
-    def test_opaque_param_returns_no_bound(self):
-        """INT_ADD(param, const) — param is opaque, no concrete bound."""
+    def test_stops_at_load_within_capacity(self):
+        """LOAD + small constant within capacity — guard assumed sufficient."""
+        extra = [
+            op(0, "LOAD", out="v_loaded", ins=[const(433, 8), vn("src")]),
+            op(1, "INT_ADD", out="vbound", ins=[vn("v_loaded"), const(32)]),
+        ]
+        r = _check(
+            "INT_LESSEQUAL",
+            [vn("len"), vn("vbound")],
+            0,
+            True,
+            64,
+            extra_ops=extra,
+            cond_vn="vc",
+        )
+        assert r is None
+
+    def test_opaque_param_guard_acknowledged(self):
+        """INT_ADD(param, const) — partial fold gives const; within capacity."""
         extra = [
             op(0, "INT_ADD", out="vbound", ins=[vn("param_1"), const(0x10)]),
         ]
@@ -134,10 +152,11 @@ class TestMultistepBoundFolding:
             extra_ops=extra,
             cond_vn="vc",
         )
-        assert r == "no_upper_bound"
+        # Partial constant 16 <= 64: guard acknowledged, not mislabelled unguarded
+        assert r is None
 
-    def test_opaque_call_returns_no_bound(self):
-        """INT_ADD(CALL_return, const) without resolve_callee — opaque."""
+    def test_opaque_call_guard_acknowledged(self):
+        """INT_ADD(CALL_return, const) — partial fold within capacity."""
         extra = [
             op(0, "CALL", out="v_ret", ins=[const(0x1000, 8)]),
             op(1, "INT_ADD", out="vbound", ins=[vn("v_ret"), const(64)]),
@@ -151,7 +170,7 @@ class TestMultistepBoundFolding:
             extra_ops=extra,
             cond_vn="vc",
         )
-        assert r == "no_upper_bound"
+        assert r is None
 
     def test_opaque_mult_returns_no_bound(self):
         """INT_MULT(LOAD, const) — opaque variable, no concrete bound."""

@@ -13,7 +13,9 @@ E2E_CASE long pos_malloc_memcpy_cap64(unsigned int n, const char *src)
 
 /* The guard bounds a SUM that shares only a sub-term with the copied length
  * (a <= 128 written as a+b <= b+128, b read through a volatile so it is not
- * cancelled). This is the shared-varnode link, the core gotcha. */
+ * cancelled). This is the shared-varnode link, the core gotcha. The bound side
+ * is b+128 where b is a volatile LOAD; partial fold recovers the constant
+ * addend 128 > capacity 64 → guard_mismatch. */
 E2E_CASE long pos_sum_guard_memmove_cap64(unsigned int a, const char *src)
 {
     static volatile unsigned int bias;

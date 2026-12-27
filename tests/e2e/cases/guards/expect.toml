@@ -4,7 +4,7 @@ bug_class = "guard_mismatch"
 
 [[expect]]
 function = "pos_sum_guard_memmove_cap64"
-bug_class = "unguarded_copy"
+bug_class = "guard_mismatch"
 
 [[expect]]
 function = "pos_posix_memalign_cap64"
@@ -37,6 +37,10 @@ source = "heap"
 function = "pos_stack_overflow_cap128"
 bug_class = "guard_mismatch"
 source = "stack"
+
+[[expect]]
+function = "pos_phi_bound_guard_cap64"
+bug_class = "guard_mismatch"
 
 [[expect]]
 function = "pos_compound_and_guard_cap16"

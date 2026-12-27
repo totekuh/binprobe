@@ -228,9 +228,24 @@ class TestCheckGuardOverflow:
     # --- bound via arith chain (lines 178-183) ---
     def test_bound_via_arith_chain(self):
         # Bound operand = INT_ADD(x, 0x200) where x is opaque (no def op).
-        # Variable bound — no concrete constant recoverable.
+        # Partial fold recovers the constant addend (0x200 = 512). Since
+        # 512 > capacity (64), the guard is provably insufficient.
         extra = [
             op(0, "INT_ADD", out="vbound", ins=[vn("x"), const(0x200)]),
+            op(1, "INT_LESSEQUAL", out="vc", ins=[vn("len"), vn("vbound")]),
+        ]
+        f = mkfunc(ops=extra)
+        lim = _len_idx_map_for(1, 0)
+        r = check_guard_overflow(f, f.ops[1], 0, "vc", True, 64, 32, lim)
+        assert r is not None and r != "no_upper_bound"
+        assert r["guard_const"] == 0x200
+        assert r["max_len"] == 0x200
+
+    def test_bound_via_arith_chain_no_const(self):
+        # Bound operand = INT_ADD(x, y) where BOTH inputs are opaque.
+        # No constant recoverable at all — no_upper_bound.
+        extra = [
+            op(0, "INT_ADD", out="vbound", ins=[vn("x"), vn("y")]),
             op(1, "INT_LESSEQUAL", out="vc", ins=[vn("len"), vn("vbound")]),
         ]
         f = mkfunc(ops=extra)
@@ -251,6 +266,40 @@ class TestCheckGuardOverflow:
         r = check_guard_overflow(f, f.ops[2], 0, "vc", True, 64, 32, lim)
         assert r is not None
         assert r["guard_const"] == 0x300
+
+    def test_phi_bound_exceeds_capacity(self):
+        # Bound = INT_ADD(MULTIEQUAL(LOAD_val, 0), 0x92A).
+        # Partial fold: min(LOAD=0, 0) + 0x92A = 2346. Capacity = 2048.
+        # Guard provably insufficient (the mt_wifi.ko pattern).
+        extra = [
+            op(0, "LOAD", out="vload", ins=[const(0), vn("addr")]),
+            op(1, "COPY", out="vzero", ins=[const(0)]),
+            op(2, "MULTIEQUAL", out="vphi", ins=[vn("vload"), vn("vzero")]),
+            op(3, "INT_ADD", out="vbound", ins=[vn("vphi"), const(0x92A)]),
+            op(4, "INT_LESSEQUAL", out="vc", ins=[vn("len"), vn("vbound")]),
+        ]
+        f = mkfunc(ops=extra)
+        lim = _len_idx_map_for(4, 0)
+        r = check_guard_overflow(f, f.ops[4], 0, "vc", True, 2048, 32, lim)
+        assert r is not None and r != "no_upper_bound"
+        assert r["guard_const"] == 0x92A
+        assert r["max_len"] > 2048
+
+    def test_phi_bound_within_capacity(self):
+        # Bound = INT_ADD(MULTIEQUAL(LOAD_val, 0), 100). Capacity = 2048.
+        # Partial fold: 100 <= 2048. Guard might be sufficient — acknowledge it.
+        extra = [
+            op(0, "LOAD", out="vload", ins=[const(0), vn("addr")]),
+            op(1, "COPY", out="vzero", ins=[const(0)]),
+            op(2, "MULTIEQUAL", out="vphi", ins=[vn("vload"), vn("vzero")]),
+            op(3, "INT_ADD", out="vbound", ins=[vn("vphi"), const(100)]),
+            op(4, "INT_LESSEQUAL", out="vc", ins=[vn("len"), vn("vbound")]),
+        ]
+        f = mkfunc(ops=extra)
+        lim = _len_idx_map_for(4, 0)
+        r = check_guard_overflow(f, f.ops[4], 0, "vc", True, 2048, 32, lim)
+        # Partial constant 100 is plausible, Z3 builds len <= 100, max=100 < 2048 → tight
+        assert r is None
 
 
 class TestConditionEdgeCases:

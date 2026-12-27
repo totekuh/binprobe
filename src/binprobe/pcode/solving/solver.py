@@ -27,6 +27,7 @@ from .bounds import (
     LE_OPS,
     SIGNED_CMP,
     bound_operand_const,
+    partial_bound_const,
     plausible_guard,
 )
 
@@ -278,12 +279,25 @@ def check_guard_overflow(
     # Early check: if the compare's bound operand has no recoverable constant,
     # or has a constant below the capacity (a lower-bound / protocol check, not
     # a size guard), the guard provides no evidence of an upper bound.
+    #
+    # Partial-bound fallback: when exact folding fails (bound involves a phi or
+    # LOAD), extract the constant additive component.  If that partial constant
+    # already exceeds capacity, the guard is provably insufficient — build a
+    # direct Z3 constraint and return the mismatch.  If the partial constant is
+    # plausible but <= capacity, acknowledge the guard (return None → sets
+    # solver_found_upper_bound) rather than mis-labelling it "unguarded".
     bound_idx = 1 - len_idx
     cmp_inputs = cmp_op.get("inputs", [])
+    _partial_used = False
     if bound_idx < len(cmp_inputs):
         bound_val = bound_operand_const(func, cmp_op, bound_idx, resolve_callee=resolve_callee)
         if bound_val is None:
-            return "no_upper_bound"
+            pval = partial_bound_const(func, cmp_op, bound_idx)
+            if pval is not None and plausible_guard(pval):
+                _partial_used = True
+                bound_val = pval
+            else:
+                return "no_upper_bound"
         if not plausible_guard(bound_val) and bound_val < capacity:
             return "no_upper_bound"
 
@@ -291,10 +305,18 @@ def check_guard_overflow(
     # maximize-based guard checker keeps the historical lenient drop behavior
     # (conservative_keep defaults False); only path_verify needs the strict
     # polarity-aware drop rules.
-    seen = set()
-    cond_expr = _build_condition(
-        func, cond_vn, 0, width, len_bv, len_idx_map, seen, resolve_callee=resolve_callee
-    )
+    #
+    # When the bound was recovered via partial folding, _build_condition will
+    # fail to encode the compare (it calls bound_operand_const which returns
+    # None for the phi).  Build the Z3 constraint directly instead.
+    if _partial_used:
+        bound_bv = BitVecVal(bound_val, width)
+        cond_expr = _z3_compare(cmp_op.get("op"), len_idx, len_bv, bound_bv)
+    else:
+        seen = set()
+        cond_expr = _build_condition(
+            func, cond_vn, 0, width, len_bv, len_idx_map, seen, resolve_callee=resolve_callee
+        )
     if cond_expr is None:
         return None
 
@@ -333,6 +355,8 @@ def check_guard_overflow(
     signed = opcode in SIGNED_CMP
 
     bound_val = bound_operand_const(func, cmp_op, 1 - len_idx, resolve_callee=resolve_callee)
+    if bound_val is None:
+        bound_val = partial_bound_const(func, cmp_op, 1 - len_idx)
     if bound_val is None:
         bound_val = witness  # best-effort
 
