@@ -278,17 +278,14 @@ def _usable(size, write_off):
 
 
 def _is_stack_arg(caller, arg_vn):
-    """True only if the argument is actually based on a stack slot.
-
-    A negative constant alone in the argument slice is not a stack reference —
-    e.g. ``PTRSUB(v, -48)`` is a byte displacement. The base varnode's storage
-    must be a stack slot for the stack-local tier to apply.
-    """
+    """True if the argument is based on a stack slot or stack pointer (sp)."""
     base = base_varnode(caller, arg_vn)
     if base is None:
         return False
     storage = caller.storage(base)
-    return storage.get("kind") == "stack"
+    if storage.get("kind") == "stack":
+        return True
+    return storage.get("register") == "sp"
 
 
 def _arg_capacity(caller, arg_vn, write_off, idx, field_caps, decomp_dir):

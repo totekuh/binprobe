@@ -151,8 +151,29 @@ def operand_upper_bound(func, vn_id, width, _visited=None, caller_ctx=None):
                 return cc
         return None
 
+    # --- MULTIEQUAL (phi): bound = max of all inputs' bounds ---
+    # Each phi input is an independent path — give each a FRESH visited set
+    # (seeded with the current node to prevent infinite phi↔phi cycles) so
+    # nodes reachable from one input don't block another input's walk.
+    if oc == "MULTIEQUAL" and ins:
+        best = 0
+        for i in ins:
+            cc = input_const(i)
+            if cc is not None:
+                best = max(best, cc)
+            else:
+                branch_visited = {vn_id}
+                b = operand_upper_bound(func, input_vn(i), width, branch_visited, caller_ctx)
+                if b is None:
+                    return None
+                best = max(best, b)
+        return best if best < full else None
+
     # --- Transparent ops: pass through ---
     if oc in TRANSPARENT_OPS and ins:
+        cc = input_const(ins[0])
+        if cc is not None:
+            return cc
         return operand_upper_bound(func, input_vn(ins[0]), width, _visited, caller_ctx)
 
     return None
