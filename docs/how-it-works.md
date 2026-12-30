@@ -64,8 +64,15 @@ A specific allocation is tied to a specific sink buffer through one of:
 | Direct | high | Destination derives (def-use) from allocation's return value |
 | Out-param | high | Allocator returns buffer through pointer argument (Ghidra `INDIRECT` model) |
 | Field-matched | high | Allocation stored into struct field the destination is loaded from (order-independent) |
+| Stack local (exact) | medium | Stack destination matched to a stack local by exact offset |
+| Param-bound | medium | Capacity from a sibling length parameter the function guards the copy against (`f(fd, buf, cap)` idiom) |
 | Struct field gap | medium | Byte gap between consecutive PTRADD/PTRSUB offsets on the same base parameter |
-| Cross-func field | medium | Allocation indexed by struct-field offset from `alloc_map.json` (ghidra-decomp `--alloc-map`) |
+| Cross-func field | medium | Allocation indexed by struct-field offset from `alloc_map.json` (ghidra-decomp `--alloc-map`); low unless callgraph-reachable |
 | Caller-param walk | medium | Destination traced through function parameters up the callgraph (3 frames max, cycle-safe) |
-| Unlinked | low | Single / smallest constant allocation in the function |
-| Stack | low | Largest recovered stack-local extent (only when destination is a stack slot) |
+| Unlinked | low | Single / smallest (min-of-N) constant allocation in the function |
+| Stack extent | low | Largest recovered stack-local extent (only when destination is a stack slot) |
+
+Confidence is the ceiling for each tier: a **pointer-slot** downgrade (capacity ≤ the
+architecture pointer width, from a stack/struct source, with the destination's def chain
+crossing a LOAD) drops any of these to low, and tiers whose links disagree collapse to the
+largest candidate at low confidence.

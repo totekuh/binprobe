@@ -4,7 +4,7 @@
 
 - **Sink-anchored detection** — starts from write sinks (`memcpy`, `copy_from_user`, `strncpy`, `__memcpy_chk`, ...), not patterns or signatures. Covers libc, kernel copy functions, wide-char, FORTIFY_SOURCE `__*_chk` variants, and `mempcpy`
 - **Z3-proven overflows** — every finding is backed by a satisfying assignment, not a heuristic
-- **Capacity linking** — ties the destination buffer to its allocation across function boundaries (7-tier: direct, out-param, field-matched, struct field gap, cross-function alloc map, interprocedural caller walk, stack locals)
+- **Capacity linking** — ties the destination buffer to its allocation across function boundaries (direct, out-param, field-matched, exact stack local, param-bound, struct field gap, cross-function alloc map, interprocedural caller walk, unlinked fallback, stack extent), with per-tier confidence and a pointer-slot downgrade; see [how-it-works](how-it-works.md#capacity-linking)
 - **Unguarded copy detection** — catches missing bounds checks, not just wrong ones; sees through false guards (protocol checks, lower bounds, unevaluable comparisons)
 - **Path verification** — simultaneous multi-guard Z3 feasibility check eliminates false positives where individual guards look insufficient but collectively constrain the length
 - **Command injection provenance** — backward-slices `system`/`popen`/`execve` args, reports non-constant origins with Z3-verified chain liveness (tainted data must survive from writer to sink)
