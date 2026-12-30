@@ -94,12 +94,21 @@ def _fold_const(func, vn_id, visited, resolve_callee=None):
     return const_val
 
 
-def bound_operand_const(func, cmp_op, bound_idx, resolve_callee=None):
+def bound_operand_const(func, cmp_op, bound_idx, resolve_callee=None, resolve_param=None):
     """Constant on the bound operand (the non-length side).
 
     Walks the full arithmetic def-chain to accumulate a constant that may be
     spread across multiple ops. When *resolve_callee* is provided, follows
     CALL returns into small pure callees to recover wrapped constants.
+
+    When *resolve_param* is provided and arithmetic folding fails, the bound
+    operand is offered to that callback (``vn_id -> int | None``): it resolves a
+    bound that is one of *func*'s own parameters to the constant its callers
+    pass (interprocedural upward constant recovery). This turns a guard like
+    ``len < param_N`` — which otherwise reads as having no constant ceiling —
+    into a concrete bound. The callback returns ``None`` when the operand is not
+    a parameter or callers disagree, so folding is strictly more informed, never
+    less.
     """
     inputs = cmp_op.get("inputs", [])
     if bound_idx >= len(inputs):
@@ -111,7 +120,136 @@ def bound_operand_const(func, cmp_op, bound_idx, resolve_callee=None):
     vn_id = input_vn(inp)
     if vn_id is None:
         return None
-    return _fold_const(func, vn_id, set(), resolve_callee=resolve_callee)
+    folded = _fold_const(func, vn_id, set(), resolve_callee=resolve_callee)
+    if folded is not None:
+        return folded
+    if resolve_param is not None:
+        return resolve_param(vn_id)
+    return None
+
+
+def value_upper_bound(func, vn_id, width):
+    """Provable upper bound on a non-negative value, or ``None``.
+
+    Returns ``B`` such that the value is in ``[0, B]`` (so its top bit is 0 — it
+    cannot be a "negative" bit pattern), or ``None`` when non-negativity / a
+    bound cannot be shown. Recurses through the zero-extension family:
+
+    - ``INT_ZEXT`` from N bits → ``2**N - 1``
+    - ``INT_AND`` with a constant mask ``m`` → ``m``
+    - ``INT_OR`` / ``INT_LEFT`` / shifts of bounded operands → combined bit span
+    - ``MULTIEQUAL`` → max of its inputs' bounds
+    - ``INT_ADD`` of bounded operands → sum
+    - ``CAST`` / ``COPY`` → passthrough
+    - ``PTRADD`` / ``PTRSUB`` → ``2**(width-1) - 1`` (a buffer offset in a bounds
+      check is non-negative; its concrete size is unknown but its top bit is 0)
+
+    This is sound as an upper bound and lets the solver avoid the signed-wrap
+    artifact where a provably-non-negative length (a zero-extended byte, a
+    16-bit field assembled from bytes, a buffer-offset expression) is modelled as
+    a free wide value that a signed guard admits as "negative" (huge unsigned).
+    A genuinely signed length (not zext/pointer-rooted) returns ``None``, so the
+    real signed-bypass bug class is still detected.
+    """
+    signed_max = (1 << (width - 1)) - 1
+
+    def rec(cur, depth):
+        if cur is None or depth > 12:
+            return None
+        dop = func.def_op(cur)
+        if dop is None:
+            return None
+        oc = dop.get("op")
+        ins = dop.get("inputs", [])
+        if oc == "INT_ZEXT":
+            if not ins:
+                return None
+            sb = ins[0].get("size")
+            return ((1 << (sb * 8)) - 1) if sb else None
+        if oc in ("PTRADD", "PTRSUB"):
+            return signed_max
+        if oc in ("CAST", "COPY"):
+            if not ins:
+                return None
+            inner = rec(input_vn(ins[0]), depth + 1)
+            if inner is not None:
+                return inner
+            io = func.def_op(input_vn(ins[0]))
+            if io is not None and io.get("op") in ("PTRADD", "PTRSUB"):
+                return signed_max
+            return None
+        if oc == "INT_AND":
+            for di in ins:
+                cc = input_const(di)
+                if cc is not None and 0 <= cc <= signed_max:
+                    return cc
+            return None
+        if oc == "INT_OR":
+            parts = []
+            for di in ins:
+                cc = input_const(di)
+                if cc is not None:
+                    parts.append(cc)
+                else:
+                    r = rec(input_vn(di), depth + 1)
+                    if r is None:
+                        return None
+                    parts.append(r)
+            m = 0
+            for p in parts:
+                m |= (1 << p.bit_length()) - 1
+            return m if m <= signed_max else None
+        if oc == "INT_LEFT":
+            if len(ins) < 2:
+                return None
+            c = input_const(ins[1])
+            b = input_const(ins[0]) if "const" in ins[0] else rec(input_vn(ins[0]), depth + 1)
+            if c is None or b is None:
+                return None
+            r = b << c
+            return r if r <= signed_max else None
+        if oc in ("INT_RIGHT", "INT_SRIGHT"):
+            if not ins:
+                return None
+            return rec(input_vn(ins[0]), depth + 1)
+        if oc == "MULTIEQUAL":
+            best = 0
+            for di in ins:
+                if "const" in di:
+                    best = max(best, di.get("const", 0))
+                    continue
+                r = rec(input_vn(di), depth + 1)
+                if r is None:
+                    return None
+                best = max(best, r)
+            return best
+        if oc == "INT_ADD":
+            tot = 0
+            for di in ins:
+                cc = input_const(di)
+                if cc is not None:
+                    tot += cc
+                    continue
+                r = rec(input_vn(di), depth + 1)
+                if r is None:
+                    return None
+                tot += r
+            return tot if 0 <= tot <= signed_max else None
+        return None
+
+    return rec(vn_id, 0)
+
+
+def length_operand_bound(func, cmp_op, len_idx, width):
+    """Upper bound on the compare's length operand, or ``None`` (see
+    :func:`value_upper_bound`). ``None`` when no tightening below the full
+    bitvector range is provable."""
+    ci = cmp_op.get("inputs", [])
+    len_vn = input_vn(ci[len_idx]) if len_idx < len(ci) else None
+    if len_vn is None:
+        return None
+    ub = value_upper_bound(func, len_vn, width)
+    return ub if ub is not None and ub < (1 << width) - 1 else None
 
 
 def _fold_const_partial(func, vn_id, visited):

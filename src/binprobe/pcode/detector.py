@@ -41,6 +41,7 @@ from .checkers import (
 )
 from .ir.cfg import Dominators
 from .ir.model import Func
+from .resolvers import make_resolve_callee, make_resolve_param
 from .solving.caller_constraints import caller_suppresses_overflow, width_suppresses_overflow
 from .solving.helpers import addr_int, build_branches, dispatch_variables, make_slice_cache
 from .solving.path_verify import verify_path
@@ -71,6 +72,7 @@ def detect_in_func(
     sliced = make_slice_cache(func, resolve_callee=resolve_callee)
     branches = build_branches(func)
     dv = dispatch_variables(func, cmp_list)
+    resolve_param = make_resolve_param(func, caller_ctx)
 
     base_ctx = CheckContext(
         func=func,
@@ -82,6 +84,7 @@ def detect_in_func(
         global_field_caps=global_field_caps,
         caller_ctx=caller_ctx,
         resolve_callee=resolve_callee,
+        resolve_param=resolve_param,
         dispatch_vars=dv,
     )
 
@@ -241,24 +244,6 @@ def _init_worker(state: _WorkerState) -> None:
     _global_enabled_checkers = state.enabled_checkers
 
 
-def _make_resolve_callee(decomp_dir):
-    """Build a resolve_callee callback for interprocedural constant recovery."""
-    from .analysis.callers import find_caller_pcode, load_func
-
-    _cache = {}
-
-    def resolve(callee_name, callee_addr):
-        if callee_addr in _cache:
-            return _cache[callee_addr]
-        paths = find_caller_pcode(decomp_dir, [callee_addr])
-        path = paths.get(callee_addr)
-        result = load_func(path) if path else None
-        _cache[callee_addr] = result
-        return result
-
-    return resolve
-
-
 def _detect_file(pf):
     """Analyse one ``*.pcode.json``. Module-level so it pickles to workers."""
     try:
@@ -273,7 +258,7 @@ def _detect_file(pf):
             ctx = {**_global_caller_ctx, "func_addr": func.entry}
         resolve = None
         if _global_caller_ctx and _global_caller_ctx.get("decomp_dir"):
-            resolve = _make_resolve_callee(_global_caller_ctx["decomp_dir"])
+            resolve = make_resolve_callee(_global_caller_ctx["decomp_dir"])
         cands = detect_in_func(
             func,
             sinks=sinks,

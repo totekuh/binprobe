@@ -25,6 +25,7 @@ from .alloc_map import pick_field_cap
 from .allocs import find_allocations
 from .callers import caller_param_capacity
 from .dataflow import SliceTooLarge, backward_slice
+from .param_capacity import param_bound_capacity
 from .pointers import dest_fields, resolve_pointer
 from .stack_capacity import is_stack_dest as _is_stack_dest
 from .stack_capacity import stack_capacity as _stack_capacity
@@ -250,6 +251,15 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
         local_cap, local_detail = _stack_local_capacity(func, sink.dest_vn)
         if local_cap is not None:
             return local_cap, "stack", Confidence.medium, local_detail
+
+    # 2a'. Parameter-as-capacity: dest is a parameter buffer and the function
+    #      bounds the copy length by another parameter that callers fix to a
+    #      constant (the f(fd, buf, cap) idiom). Ground truth from the guard
+    #      usage + call sites — trusted over the flaky struct field gap below.
+    if not is_stack:
+        pcap, pdetail = param_bound_capacity(func, sink, caller_ctx)
+        if pcap is not None:
+            return pcap, "param-bound", Confidence.medium, pdetail
 
     # 2b'. Struct field gap: dest is PTRADD/PTRSUB(param, N, ...) and another
     #      field-access op on the same param at a higher offset reveals the field

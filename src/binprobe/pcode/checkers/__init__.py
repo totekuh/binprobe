@@ -37,6 +37,7 @@ class CheckContext:
     global_field_caps: dict | None = None
     caller_ctx: dict | None = None
     resolve_callee: Callable | None = None
+    resolve_param: Callable | None = None
     dispatch_vars: frozenset = field(default_factory=frozenset)
     # Sink-level (None for function-level checkers)
     sink: object = None

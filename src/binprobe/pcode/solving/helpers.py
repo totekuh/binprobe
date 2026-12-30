@@ -8,6 +8,9 @@ from ..ir.model import input_const, input_vn, op_output_vn
 log = logging.getLogger(__name__)
 
 _MIN_DISPATCH_CONSTS = 3
+# Only equality tests indicate a switch/cascade dispatch; ordering compares are
+# range/bound checks (see dispatch_variables).
+_EQUALITY_OPS = frozenset({"INT_EQUAL", "INT_NOTEQUAL"})
 
 
 def build_branches(func):
@@ -105,9 +108,18 @@ def dispatch_variables(func, cmp_list):
     through TRANSPARENT_OPS to its defining root.  Roots that appear with
     3+ distinct constant counterparts are classified as dispatch variables
     (type-tag switches, IE-ID cascades) rather than size guards.
+
+    Only **equality** compares (``INT_EQUAL``/``INT_NOTEQUAL``) count toward
+    dispatch classification: a switch/cascade tests ``x == tag``.  Ordering
+    compares (``INT_SLESS`` etc.) against constants are range/bound checks, and a
+    size parameter naturally accrues several (``n < 1``, ``n < 3``, ``n < 4``) —
+    counting those misclassified a genuine capacity parameter as a dispatch
+    variable, which then made the guard checker ignore its real size guard.
     """
     consts_per_root: dict[str, set[int]] = {}
     for cmp_op in cmp_list:
+        if cmp_op.get("op") not in _EQUALITY_OPS:
+            continue
         ins = cmp_op.get("inputs", [])
         if len(ins) < 2:
             continue

@@ -27,6 +27,7 @@ from .bounds import (
     LE_OPS,
     SIGNED_CMP,
     bound_operand_const,
+    length_operand_bound,
     partial_bound_const,
     plausible_guard,
 )
@@ -62,6 +63,7 @@ def _build_condition(
     resolve_callee=None,
     pol=True,
     conservative_keep=False,
+    resolve_param=None,
 ):
     """Walk the condition varnode's def-chain and build a Z3 boolean expression.
 
@@ -113,7 +115,9 @@ def _build_condition(
             return None
         li = 0 if is_len_0 else 1
         bi = 1 - li
-        bound_val = bound_operand_const(func, op, bi, resolve_callee=resolve_callee)
+        bound_val = bound_operand_const(
+            func, op, bi, resolve_callee=resolve_callee, resolve_param=resolve_param
+        )
         if bound_val is not None and plausible_guard(bound_val):
             # TODO: narrower-operand compares (bound/length varnode width <
             # len_bv's width) are modelled at the length width; a per-operand
@@ -142,6 +146,7 @@ def _build_condition(
             resolve_callee,
             not pol,
             conservative_keep,
+            resolve_param,
         )
         return Not(inner) if inner is not None else None
 
@@ -158,6 +163,7 @@ def _build_condition(
             resolve_callee,
             pol,
             conservative_keep,
+            resolve_param,
         )
 
     if oc in {"INT_AND", "BOOL_AND", "INT_OR", "BOOL_OR"}:
@@ -181,6 +187,7 @@ def _build_condition(
                 resolve_callee,
                 pol,
                 conservative_keep,
+                resolve_param,
             )
             if expr is None:
                 dropped = True
@@ -242,6 +249,7 @@ def check_guard_overflow(
     width_bits,
     len_idx_map,
     resolve_callee=None,
+    resolve_param=None,
 ):
     """Ask Z3 whether a length exists that passes the guard and overflows.
 
@@ -290,7 +298,9 @@ def check_guard_overflow(
     cmp_inputs = cmp_op.get("inputs", [])
     _partial_used = False
     if bound_idx < len(cmp_inputs):
-        bound_val = bound_operand_const(func, cmp_op, bound_idx, resolve_callee=resolve_callee)
+        bound_val = bound_operand_const(
+            func, cmp_op, bound_idx, resolve_callee=resolve_callee, resolve_param=resolve_param
+        )
         if bound_val is None:
             pval = partial_bound_const(func, cmp_op, bound_idx)
             if pval is not None and plausible_guard(pval):
@@ -315,7 +325,15 @@ def check_guard_overflow(
     else:
         seen = set()
         cond_expr = _build_condition(
-            func, cond_vn, 0, width, len_bv, len_idx_map, seen, resolve_callee=resolve_callee
+            func,
+            cond_vn,
+            0,
+            width,
+            len_bv,
+            len_idx_map,
+            seen,
+            resolve_callee=resolve_callee,
+            resolve_param=resolve_param,
         )
     if cond_expr is None:
         return None
@@ -328,6 +346,11 @@ def check_guard_overflow(
     opt.set("timeout", 10000)
     branch_expr = cond_expr if sink_on_true else Not(cond_expr)
     opt.add(branch_expr)
+    # Constrain len_bv to a provably non-negative length's upper bound so the
+    # signed-wrap bypass isn't reported where the length genuinely can't wrap.
+    ub = length_operand_bound(func, cmp_op, len_idx, width)
+    if ub is not None:
+        opt.add(ULE(len_bv, BitVecVal(ub, width)))
     opt.maximize(len_bv)
 
     result = opt.check()
@@ -335,11 +358,8 @@ def check_guard_overflow(
         log.debug("guard check unsat for capacity=%d width=%d", capacity, width_bits)
         return None
     if result != sat:
-        # Z3 unknown/timeout. We reuse the "no_upper_bound" sentinel — same as a
-        # genuine lower-bound-only guard — which biases toward firing (the
-        # unguarded checker then treats the guard as providing no ceiling).
-        # This is conservative (no false negative), not a claim that the guard
-        # truly lacks an upper bound.
+        # Z3 unknown/timeout → reuse the "no_upper_bound" sentinel (as for a
+        # genuine lower-bound-only guard): conservative, biases toward firing.
         return "no_upper_bound"
 
     max_len = opt.model()[len_bv].as_long()
@@ -348,17 +368,16 @@ def check_guard_overflow(
         log.debug("guard tight: max_len=%d <= capacity=%d", max_len, capacity)
         return None
 
-    witness = max_len
-
-    # Extract reporting fields from the compare op.
     opcode = cmp_op.get("op")
     signed = opcode in SIGNED_CMP
 
-    bound_val = bound_operand_const(func, cmp_op, 1 - len_idx, resolve_callee=resolve_callee)
+    bound_val = bound_operand_const(
+        func, cmp_op, 1 - len_idx, resolve_callee=resolve_callee, resolve_param=resolve_param
+    )
     if bound_val is None:
         bound_val = partial_bound_const(func, cmp_op, 1 - len_idx)
     if bound_val is None:
-        bound_val = witness  # best-effort
+        bound_val = max_len  # best-effort
 
     bv_max = (1 << width) - 1
     signed_max = (1 << (width - 1)) - 1
@@ -374,6 +393,6 @@ def check_guard_overflow(
         "max_len": max_len,
         "signed": signed,
         "inclusive": inclusive,
-        "witness": witness,
+        "witness": max_len,
         "cmp_op": opcode,
     }
