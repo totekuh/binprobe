@@ -15,7 +15,12 @@
 
 - **Cross-pointer FP suppression** — dataflow-based guard relevance for 3+ param functions: backward-slices write destinations and verifies the guarded parameter actually reaches them. Eliminates ~95% of false positives in kernel handler code.
 - **Noreturn modeling** — blocks containing noreturn calls pruned from CFG via Ghidra's `has_no_return` flag (ghidra-decomp >= 1.6.2), fixing false dominance from phantom fall-through edges
-- **Finding tiers** — 2D confidence matrix (detection_confidence x capacity_confidence) classifies findings into confirmed-bounded / confirmed-local / suspected / needs-context. All CVE ground truth reaches high confidence.
+- **Finding tiers** — 2D confidence matrix (detection_confidence x capacity_confidence) classifies findings into confirmed-bounded / confirmed-local / suspected / needs-context. Unguarded findings with known capacity reach confirmed-bounded (high); without capacity they reach confirmed-local (medium). All CVE ground truth reaches high confidence.
+- **Dispatch variable filtering** — equality-only: ordering compares (`INT_SLESS` etc.) are range/bound checks, not switch dispatch. Prevents size-parameter guards from being misclassified as dispatch and skipped.
+- **Signed-wrap artifact suppression** — provably non-negative lengths (zero-extended, byte-assembled, or pointer-offset expressions) are bounded by their source width in the solver, preventing false signed-bypass reports.
+- **Pointer-slot capacity downgrade** — when a destination's def chain crosses a LOAD (pointer dereference) and the capacity equals the architecture's pointer width, the capacity is likely the pointer's storage size, not the buffer. Confidence downgraded to low.
+- **Operand-bounded int-overflow suppression** — when every variable operand in an allocator's size expression can be bounded (strlen of a known-capacity buffer, constants, masked values), and the combined bound is below the bitvector width, the wrap is physically impossible and the finding is dropped.
+- **Entry-point reachability filtering** — `--entry-point NAME` restricts findings to functions reachable (forward callgraph walk) from named entry points. Eliminates findings on code paths the attacker cannot reach (outbound handlers, internal utility paths).
 
 ## How Z3 fits in
 

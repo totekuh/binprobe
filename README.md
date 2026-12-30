@@ -94,6 +94,8 @@ binprobe scan TARGET         Full pipeline: decompile + detect + verify
   --confidence [high|medium|low]  Minimum finding confidence level
   --min-gap N                Filter by minimum gap (bytes)
   --function NAME            Scan only this function (exact name match)
+  --entry-point NAME         Only findings reachable from this entry point
+                             (forward callgraph walk, repeatable)
   --checker NAME             Run only named checkers (repeatable)
   --gdt PATH                 Ghidra .gdt type archive for decompilation
   --jobs N                   Parallel workers (0 = per CPU, 1 = serial)
