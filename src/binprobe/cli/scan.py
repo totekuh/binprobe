@@ -123,6 +123,7 @@ def run_scan(
     gdt=None,
     enabled_checkers=None,
     force_rescan=False,
+    entry_points=None,
     deep=False,
 ):
     target = Path(target).resolve()
@@ -203,11 +204,14 @@ def run_scan(
 
     # Step 2: Sink-anchored data-flow detection over high-pcode
     log.info("detecting overflow candidates (pcode data-flow)...")
+    if entry_points:
+        log.info("entry-point filter: %s", ", ".join(entry_points))
     candidates, n_funcs, n_sinks, failures = detect(
         decomp,
         jobs=jobs,
         enabled_checkers=enabled_checkers,
         function_filter=function,
+        entry_points=entry_points,
     )
     log.info("%d functions, %d write sinks, %d candidates", n_funcs, n_sinks, len(candidates))
 

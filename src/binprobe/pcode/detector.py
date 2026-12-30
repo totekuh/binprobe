@@ -24,7 +24,12 @@ from typing import NamedTuple
 from ..confidence import Confidence
 from .analysis.alloc_map import load_field_caps
 from .analysis.allocs import find_allocations
-from .analysis.call_chain import enrich_candidates, load_function_names, read_callgraph_json
+from .analysis.call_chain import (
+    _norm_addr,
+    enrich_candidates,
+    load_function_names,
+    read_callgraph_json,
+)
 from .analysis.callers import load_callgraph
 from .analysis.capacity import recover_capacity
 from .analysis.cmd_enrich import enrich_cmd_templates
@@ -280,12 +285,16 @@ def _detect_file(pf):
     return (True, len(sinks), cands, None)
 
 
-def detect(decomp_dir, jobs=1, enabled_checkers=None, function_filter=None):
+def detect(decomp_dir, jobs=1, enabled_checkers=None, function_filter=None, entry_points=None):
     """Scan ``*.pcode.json`` under ``decomp_dir``.
 
     When *function_filter* is given, only pcode files whose name ends with
     ``_<function_filter>.pcode.json`` are analysed.  Raises ``SystemExit``
     if the function is not found.
+
+    When *entry_points* is a list of function names, only candidates in
+    functions reachable (forward callgraph walk) from those entries are
+    returned.
 
     Returns ``(candidates, n_funcs, n_sinks, failures)``.
     """
@@ -358,4 +367,14 @@ def detect(decomp_dir, jobs=1, enabled_checkers=None, function_filter=None):
     propagate_jni_boundary(candidates, callgraph, names_map)
     enrich_tiers(candidates)
     enrich_confidence(candidates)
+    if entry_points:
+        from .analysis.reachability import reachable_functions
+
+        reachable = reachable_functions(str(decomp_dir), entry_points)
+        if reachable is not None:
+            before = len(candidates)
+            candidates = [
+                c for c in candidates if _norm_addr(c.get("func_addr_hex", "")) in reachable
+            ]
+            log.info("entry-point filter: %d → %d candidates", before, len(candidates))
     return candidates, n_funcs, n_sinks, failures

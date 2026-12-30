@@ -131,6 +131,15 @@ def scan_cmd(
         ),
         rich_help_panel="Filtering",
     ),
+    entry_point: list[str] | None = typer.Option(
+        None,
+        "--entry-point",
+        help=(
+            "Only report findings in functions reachable from this entry point "
+            "(forward callgraph walk). Repeatable. Default: report all."
+        ),
+        rich_help_panel="Filtering",
+    ),
     deep: bool = typer.Option(
         False,
         "--deep",
@@ -166,5 +175,6 @@ def scan_cmd(
         jobs=jobs,
         gdt=gdt,
         enabled_checkers=enabled_checkers,
+        entry_points=entry_point or None,
         deep=deep,
     )
