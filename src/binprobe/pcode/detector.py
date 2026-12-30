@@ -108,7 +108,9 @@ def detect_in_func(
             c.setdefault("checker", checker.name)
             out.append(c)
 
-    # Per-sink checkers (need capacity recovery)
+    # Per-sink checkers. Capacity recovery runs first; guard-mismatch needs it,
+    # but the unguarded checker fires on the absence of a guard regardless of
+    # buffer size, so it runs even when capacity is unknown.
     for sink in sinks:
         capacity, cap_source, cap_conf, cap_detail = recover_capacity(
             func,
@@ -117,8 +119,6 @@ def detect_in_func(
             global_field_caps=global_field_caps,
             caller_ctx=caller_ctx,
         )
-        if capacity is None:
-            continue
 
         len_vns = sliced(sink.length_vn)
         if len_vns is None:
@@ -154,7 +154,16 @@ def detect_in_func(
             solver_found_upper_bound=False,
         )
 
-        active = [c for c in sink_checkers() if not enabled_checkers or c.name in enabled_checkers]
+        all_sink = [
+            c for c in sink_checkers() if not enabled_checkers or c.name in enabled_checkers
+        ]
+        # Guard-mismatch needs capacity; unguarded does not.
+        if capacity is None:
+            active = [c for c in all_sink if c.name != "guard-mismatch"]
+        else:
+            active = all_sink
+        if not active:
+            continue
         raw, checker_name = run_sink_checkers(active, ctx)
         candidates = [c.to_dict() if hasattr(c, "to_dict") else c for c in raw]
         estimated = cap_conf is not None and cap_conf != Confidence.high
@@ -165,7 +174,7 @@ def detect_in_func(
             if caller_suppresses_overflow(func, cand, caller_ctx, sink):
                 log.debug("caller constraint suppressed %s/%s", func.name, sink.callee)
                 continue
-            pv = verify_path(func, sink, capacity, width_bytes * 8, dom=dom)
+            pv = verify_path(func, sink, capacity or 0, width_bytes * 8, dom=dom)
             if pv is False:
                 log.debug("path verify UNSAT, dropping %s/%s", func.name, sink.callee)
                 continue

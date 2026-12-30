@@ -55,13 +55,25 @@ def classify_tier(candidate: dict) -> str:
 
     # 2D matrix: detection_confidence × capacity_confidence
     #              cap=high    cap=medium    cap=low(>0)    cap=low(=0)
-    # det=high     bounded     bounded       local          suspected
+    # det=high     bounded     bounded       local          local(unguarded)
     # det=medium   local       local         suspected      suspected
+    #
+    # "No bounds check" (guard_type=none) at det=high is a strong enough signal
+    # for confirmed-local even without known capacity: the absence of a guard is
+    # the finding, not the guard-vs-capacity mismatch.
     has_cap = candidate.get("alloc_size", 0) > 0
+    is_unguarded = candidate.get("guard_type") == "none"
 
     if det_conf == Confidence.high:
         if cap_conf in (Confidence.high, Confidence.medium):
             return "confirmed-bounded"
+        # "No bounds check" at det=high with known capacity: the absence of a
+        # guard proves the overflow. Without capacity, the guard absence is
+        # still a strong signal — confirmed-local (medium).
+        if is_unguarded and has_cap:
+            return "confirmed-bounded"
+        if is_unguarded:
+            return "confirmed-local"
         if has_cap:
             return "confirmed-local"
         return "suspected"

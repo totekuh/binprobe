@@ -289,9 +289,9 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
     _deref = None  # lazy: computed once, cached
 
     def _is_pointer_slot(cap, source):
-        """True when cap is exactly the pointer width and dest crosses a LOAD."""
+        """True when cap ≤ pointer width and dest crosses a LOAD (pointer deref)."""
         nonlocal _deref
-        if cap != ptr_w or source not in ("stack", "struct"):
+        if cap > ptr_w or source not in ("stack", "struct"):
             return False
         if _deref is None:
             _deref = dest_crosses_load(func, sink.dest_vn)
@@ -301,9 +301,9 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
         local_cap, local_detail = _stack_local_capacity(func, sink.dest_vn)
         if local_cap is not None:
             if _is_pointer_slot(local_cap, "stack"):
-                log.debug("pointer-slot cap=%d suppressed (stack) %s", local_cap, func.name)
-            else:
-                return local_cap, "stack", Confidence.medium, local_detail
+                log.debug("pointer-slot cap=%d downgraded (stack) %s", local_cap, func.name)
+                return local_cap, "stack", Confidence.low, local_detail
+            return local_cap, "stack", Confidence.medium, local_detail
 
     # 2a'. Parameter-as-capacity: dest is a parameter buffer and the function
     #      bounds the copy length by another parameter that callers fix to a
@@ -321,9 +321,9 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
         field_gap_cap, field_gap_detail = struct_field_capacity(func, sink.dest_vn)
         if field_gap_cap is not None:
             if _is_pointer_slot(field_gap_cap, "struct"):
-                log.debug("pointer-slot cap=%d suppressed (struct) %s", field_gap_cap, func.name)
-            else:
-                return field_gap_cap, "struct", Confidence.medium, field_gap_detail
+                log.debug("pointer-slot cap=%d downgraded (struct) %s", field_gap_cap, func.name)
+                return field_gap_cap, "struct", Confidence.low, field_gap_detail
+            return field_gap_cap, "struct", Confidence.medium, field_gap_detail
 
     # 2c. Cross-function field-matched: an allocation in ANOTHER function stored
     #     into a field the destination buffer is loaded from (via alloc_map.json).
@@ -367,9 +367,9 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
     if caller_cap is not None:
         c_size, c_src = caller_cap[0], caller_cap[1]
         if _is_pointer_slot(c_size, c_src):
-            log.debug("pointer-slot cap=%d suppressed (caller-%s) %s", c_size, c_src, func.name)
-        else:
-            return caller_cap
+            log.debug("pointer-slot cap=%d downgraded (caller-%s) %s", c_size, c_src, func.name)
+            return (c_size, c_src, Confidence.low, caller_cap[3])
+        return caller_cap
 
     # 3. Heap, unmatched — fall back to a single / smallest allocation.
     if len(allocs) == 1:
