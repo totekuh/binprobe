@@ -182,7 +182,11 @@ def run_scan(
             cached_cands = read_candidates(rdir)
             cached_results = read_verified(rdir)
             if cached_cands is not None and cached_results is not None:
-                log.info("results cache hit (v%s, %d candidates)", __version__, len(cached_cands))
+                log.info(
+                    "results cache hit (v%s, %d candidates) — use --force-rescan to re-analyse",
+                    __version__,
+                    len(cached_cands),
+                )
                 results = cached_results
                 confirmed = results.get("confirmed", [])
                 if entry_points:
