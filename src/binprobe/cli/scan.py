@@ -185,11 +185,24 @@ def run_scan(
                 log.info("results cache hit (v%s, %d candidates)", __version__, len(cached_cands))
                 results = cached_results
                 confirmed = results.get("confirmed", [])
+                if entry_points:
+                    from ..pcode.analysis.call_chain import _norm_addr
+                    from ..pcode.analysis.reachability import reachable_functions
+
+                    reachable = reachable_functions(str(decomp), entry_points)
+                    if reachable is not None:
+                        before = len(confirmed)
+                        confirmed = [
+                            c
+                            for c in confirmed
+                            if _norm_addr(c.get("func_addr_hex", "")) in reachable
+                        ]
+                        log.info("entry-point filter: %d → %d confirmed", before, len(confirmed))
                 if enabled_checkers:
                     confirmed = [c for c in confirmed if c.get("checker") in enabled_checkers]
                 if confidence or min_gap is not None:
                     confirmed = _apply_filters(confirmed, confidence, min_gap)
-                if enabled_checkers or confidence or min_gap is not None:
+                if entry_points or enabled_checkers or confidence or min_gap is not None:
                     results = {**results, "confirmed": confirmed}
                 if sarif_out:
                     sarif = to_sarif(results, artifact_uri=str(target))
