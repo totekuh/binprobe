@@ -24,7 +24,7 @@ from ..ir.model import input_vn, op_output_vn
 from .alloc_map import pick_field_cap
 from .allocs import find_allocations
 from .callers import caller_param_capacity
-from .dataflow import SliceTooLarge, backward_slice
+from .dataflow import TRANSPARENT_OPS, SliceTooLarge, backward_slice
 from .param_capacity import param_bound_capacity
 from .pointers import dest_fields, resolve_pointer
 from .stack_capacity import is_stack_dest as _is_stack_dest
@@ -33,6 +33,44 @@ from .stack_capacity import stack_local_capacity as _stack_local_capacity
 from .struct_fields import struct_field_capacity
 
 log = logging.getLogger(__name__)
+
+_MAX_DEREF_WALK = 8
+
+
+def _arch_pointer_width(func):
+    """Pointer width in bytes from the func's arch string (e.g. 4 for MIPS:32)."""
+    for part in func.arch.split(":"):
+        if part.isdigit():
+            return int(part) // 8
+    return 4  # conservative default
+
+
+def dest_crosses_load(func, dest_vn):
+    """True if the dest varnode's def chain crosses a LOAD (pointer deref).
+
+    A LOAD means the write target is ``*ptr`` (the buffer the pointer points
+    to), not the pointer slot itself. Used to detect pointer-slot capacity FPs
+    where the capacity recovery matched the pointer variable's size instead of
+    the pointed-to buffer.
+    """
+    cur = dest_vn
+    seen: set[str] = set()
+    for _ in range(_MAX_DEREF_WALK):
+        if cur is None or cur in seen:
+            return False
+        seen.add(cur)
+        dop = func.def_op(cur)
+        if dop is None:
+            return False
+        oc = dop.get("op")
+        if oc == "LOAD":
+            return True
+        ins = dop.get("inputs", [])
+        if oc in TRANSPARENT_OPS or oc in ("PTRADD", "PTRSUB", "INT_ADD", "INT_SUB"):
+            cur = input_vn(ins[0]) if ins else None
+            continue
+        return False
+    return False
 
 
 def _base_type_from_key(func, base_key):
@@ -247,10 +285,25 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
     #     stack variables as struct fields (e.g. rhostname[256] next to
     #     mdContext gets gap=112 instead of size=256).
     is_stack = sink.dest_vn is not None and _is_stack_dest(func, sink.dest_vn)
+    ptr_w = _arch_pointer_width(func)
+    _deref = None  # lazy: computed once, cached
+
+    def _is_pointer_slot(cap, source):
+        """True when cap is exactly the pointer width and dest crosses a LOAD."""
+        nonlocal _deref
+        if cap != ptr_w or source not in ("stack", "struct"):
+            return False
+        if _deref is None:
+            _deref = dest_crosses_load(func, sink.dest_vn)
+        return _deref
+
     if is_stack:
         local_cap, local_detail = _stack_local_capacity(func, sink.dest_vn)
         if local_cap is not None:
-            return local_cap, "stack", Confidence.medium, local_detail
+            if _is_pointer_slot(local_cap, "stack"):
+                log.debug("pointer-slot cap=%d suppressed (stack) %s", local_cap, func.name)
+            else:
+                return local_cap, "stack", Confidence.medium, local_detail
 
     # 2a'. Parameter-as-capacity: dest is a parameter buffer and the function
     #      bounds the copy length by another parameter that callers fix to a
@@ -267,7 +320,10 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
     if not is_stack:
         field_gap_cap, field_gap_detail = struct_field_capacity(func, sink.dest_vn)
         if field_gap_cap is not None:
-            return field_gap_cap, "struct", Confidence.medium, field_gap_detail
+            if _is_pointer_slot(field_gap_cap, "struct"):
+                log.debug("pointer-slot cap=%d suppressed (struct) %s", field_gap_cap, func.name)
+            else:
+                return field_gap_cap, "struct", Confidence.medium, field_gap_detail
 
     # 2c. Cross-function field-matched: an allocation in ANOTHER function stored
     #     into a field the destination buffer is loaded from (via alloc_map.json).
@@ -309,7 +365,11 @@ def recover_capacity(func, sink, allocs=None, global_field_caps=None, caller_ctx
     #     own parameter (bounded recursive walk up the callgraph).
     caller_cap = caller_param_capacity(func, sink.dest_vn, caller_ctx, global_field_caps)
     if caller_cap is not None:
-        return caller_cap
+        c_size, c_src = caller_cap[0], caller_cap[1]
+        if _is_pointer_slot(c_size, c_src):
+            log.debug("pointer-slot cap=%d suppressed (caller-%s) %s", c_size, c_src, func.name)
+        else:
+            return caller_cap
 
     # 3. Heap, unmatched — fall back to a single / smallest allocation.
     if len(allocs) == 1:
