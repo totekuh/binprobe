@@ -11,8 +11,18 @@ the allocation IS the bound -- the finding is tagged and downgraded, not dropped
 
 from ..analysis.allocs import alloc_size_vns, find_alloc_for_dest
 from ..candidate import Candidate
+from ..solving.bounds import value_upper_bound
 from ..solving.helpers import addr_int
 from . import CheckContext, Checker
+
+_SELF_LIMITING_SINKS = frozenset(
+    {
+        "snprintf",
+        "vsnprintf",
+        "__snprintf_chk",
+        "__vsnprintf_chk",
+    }
+)
 
 
 class UnguardedCopyChecker(Checker):
@@ -36,8 +46,26 @@ class UnguardedCopyChecker(Checker):
                 break
         if has_touching and ctx.solver_found_upper_bound:
             return []
+        # Static length bound: suppress when provable upper bound fits capacity.
+        if _length_fits_capacity(ctx):
+            return []
+        # Self-limiting sinks (snprintf): length arg IS the write bound.
+        if getattr(ctx.sink, "callee", None) in _SELF_LIMITING_SINKS:
+            return []
         # Unguarded: check for alloc-bounded suppression before emitting.
         return [_maybe_tag_alloc_bounded(ctx)]
+
+
+def _length_fits_capacity(ctx):
+    """True when the length's static upper bound is at most the capacity."""
+    cap = ctx.capacity
+    if cap is None or cap <= 0 or ctx.sink.length_vn is None:
+        return False
+    ub = value_upper_bound(ctx.func, ctx.sink.length_vn, ctx.width_bytes * 8)
+    if ub is None:
+        return False
+    effective_cap = cap // ctx.length_multiplier if ctx.length_multiplier > 1 else cap
+    return ub <= effective_cap
 
 
 def _is_alloc_bounded(ctx):

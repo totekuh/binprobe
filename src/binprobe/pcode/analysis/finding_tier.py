@@ -70,7 +70,8 @@ def classify_tier(candidate: dict) -> str:
         # "No bounds check" at det=high with known capacity: the absence of a
         # guard proves the overflow. Without capacity, the guard absence is
         # still a strong signal — confirmed-local (medium).
-        if is_unguarded and has_cap:
+        cap_low_plausible = cap_conf == Confidence.low and candidate.get("alloc_size", 0) > 8
+        if is_unguarded and has_cap and not cap_low_plausible:
             return "confirmed-bounded"
         if is_unguarded:
             return "confirmed-local"

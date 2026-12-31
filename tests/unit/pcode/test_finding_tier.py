@@ -59,6 +59,24 @@ class TestConfirmedLocal:
         }
         assert classify_tier(c) == "confirmed-local"
 
+    def test_unguarded_cap_low_large_alloc_demoted(self):
+        c = {
+            "detection_confidence": "high",
+            "capacity_confidence": "low",
+            "guard_type": "none",
+            "alloc_size": 128,
+        }
+        assert classify_tier(c) == "confirmed-local"
+
+    def test_unguarded_cap_low_tiny_alloc_stays_bounded(self):
+        c = {
+            "detection_confidence": "high",
+            "capacity_confidence": "low",
+            "guard_type": "none",
+            "alloc_size": 2,
+        }
+        assert classify_tier(c) == "confirmed-bounded"
+
 
 class TestSuspected:
     def test_det_high_cap_low_no_alloc(self):
