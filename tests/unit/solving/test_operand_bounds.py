@@ -201,3 +201,28 @@ class TestTreeWalk:
             ]
         )
         assert operand_upper_bound(f, "a", W) is None
+
+
+class TestCyclicPhi:
+    """MULTIEQUAL cycles through two phi nodes must terminate, not RecursionError."""
+
+    def test_cyclic_phi_pair_terminates(self):
+        """phi_A -> INT_ADD -> phi_B -> phi_A: must return None, not crash."""
+        f = mkfunc(
+            ops=[
+                op(0, "MULTIEQUAL", out="phiA", ins=[const(10), vn("addB")]),
+                op(1, "INT_ADD", out="addB", ins=[vn("phiB"), const(5)]),
+                op(2, "MULTIEQUAL", out="phiB", ins=[const(20), vn("phiA")]),
+            ]
+        )
+        assert operand_upper_bound(f, "phiA", W) is None
+
+    def test_cyclic_phi_with_bounded_const_path(self):
+        """One phi input is const (bounded), other leads to cycle: still None."""
+        f = mkfunc(
+            ops=[
+                op(0, "MULTIEQUAL", out="phiA", ins=[const(42), vn("phiB")]),
+                op(1, "MULTIEQUAL", out="phiB", ins=[const(99), vn("phiA")]),
+            ]
+        )
+        assert operand_upper_bound(f, "phiA", W) is None

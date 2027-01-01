@@ -162,7 +162,7 @@ def operand_upper_bound(func, vn_id, width, _visited=None, caller_ctx=None):
             if cc is not None:
                 best = max(best, cc)
             else:
-                branch_visited = {vn_id}
+                branch_visited = _visited | {vn_id}
                 b = operand_upper_bound(func, input_vn(i), width, branch_visited, caller_ctx)
                 if b is None:
                     return None
