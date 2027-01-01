@@ -250,6 +250,7 @@ def check_guard_overflow(
     len_idx_map,
     resolve_callee=None,
     resolve_param=None,
+    dom=None,
 ):
     """Ask Z3 whether a length exists that passes the guard and overflows.
 
@@ -348,7 +349,7 @@ def check_guard_overflow(
     opt.add(branch_expr)
     # Constrain len_bv to a provably non-negative length's upper bound so the
     # signed-wrap bypass isn't reported where the length genuinely can't wrap.
-    ub = length_operand_bound(func, cmp_op, len_idx, width)
+    ub = length_operand_bound(func, cmp_op, len_idx, width, dom)
     if ub is not None:
         opt.add(ULE(len_bv, BitVecVal(ub, width)))
     opt.maximize(len_bv)

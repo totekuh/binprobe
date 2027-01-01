@@ -240,16 +240,28 @@ def value_upper_bound(func, vn_id, width):
     return rec(vn_id, 0)
 
 
-def length_operand_bound(func, cmp_op, len_idx, width):
+def length_operand_bound(func, cmp_op, len_idx, width, dom=None):
     """Upper bound on the compare's length operand, or ``None`` (see
     :func:`value_upper_bound`). ``None`` when no tightening below the full
-    bitvector range is provable."""
+    bitvector range is provable.
+
+    When ``dom`` is supplied, a search-function pointer difference
+    (``strchr(h, c) - h``) with a dominating NULL check is recognised as
+    provably non-negative (top bit 0), suppressing the signed-wrap artifact."""
     ci = cmp_op.get("inputs", [])
     len_vn = input_vn(ci[len_idx]) if len_idx < len(ci) else None
     if len_vn is None:
         return None
     ub = value_upper_bound(func, len_vn, width)
-    return ub if ub is not None and ub < (1 << width) - 1 else None
+    if ub is not None and ub < (1 << width) - 1:
+        return ub
+    if dom is not None:
+        from .ptr_bounds import pointer_diff_nonneg
+
+        gblk = func.block_of_seq.get(cmp_op.get("seq"))
+        if pointer_diff_nonneg(func, len_vn, dom, gblk):
+            return (1 << (width - 1)) - 1
+    return None
 
 
 def _fold_const_partial(func, vn_id, visited):
