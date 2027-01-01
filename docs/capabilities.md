@@ -21,6 +21,9 @@
 - **Pointer-slot capacity downgrade** — when a destination's def chain crosses a LOAD (pointer dereference) and the capacity equals the architecture's pointer width, the capacity is likely the pointer's storage size, not the buffer. Confidence downgraded to low.
 - **Operand-bounded int-overflow suppression** — when every variable operand in an allocator's size expression can be bounded (strlen of a known-capacity buffer, constants, masked values), and the combined bound is below the bitvector width, the wrap is physically impossible and the finding is dropped.
 - **Entry-point reachability filtering** — `--entry-point NAME` restricts findings to functions reachable (forward callgraph walk) from named entry points. Eliminates findings on code paths the attacker cannot reach (outbound handlers, internal utility paths).
+- **Self-limiting sink suppression** — sinks that bound writes by their length argument (snprintf, vsnprintf) cannot overflow the destination by definition. The unguarded checker skips these.
+- **Value upper bound suppression** — when an unguarded copy's length has a provable static upper bound (zero-extension, AND mask, byte assembly) that fits within the destination capacity, the finding is suppressed.
+- **Zero-evidence verifier gate** — unguarded findings with no allocation evidence (alloc_size=0, capacity_source=unknown) stay unconfirmed. Without knowing the buffer size, an overflow cannot be confirmed.
 
 ## How Z3 fits in
 
@@ -40,7 +43,7 @@ The solver runs in QF_BV (quantifier-free bitvector logic) — the fragment that
 
 ## Validation
 
-- **CVE-tested** — 17 real CVEs, 15 passing with 17 pass assertions (CVE-2020-8597 and CVE-2022-27114 each test 2 functions), all at high confidence; 2 xfail (CVE-2015-5297 needs 32-bit build, CVE-2026-53921 coverage gap from store-extent removal): dnsmasq, pppd, wpa_supplicant, BleedingTooth, mwifiex, WavPack, KissFFT, HTMLDoc, libcurl SOCKS5, odhcpd, GoAhead, TP-Link Archer C20, pixman, stb_image_write
+- **CVE-tested** — 17 real CVEs with 18 pass assertions (CVE-2020-8597 and CVE-2022-27114 each test 2 functions), all at high confidence; 2 xfail (CVE-2015-5297 needs 32-bit build, CVE-2026-53921 coverage gap from store-extent removal): dnsmasq, pppd, wpa_supplicant, BleedingTooth, mwifiex, WavPack, KissFFT, HTMLDoc, libcurl SOCKS5, odhcpd, GoAhead, TP-Link Archer C20, pixman, stb_image_write
 - **Multi-arch** — 9 architectures (MIPS LE/BE, ARM, ARM64, x86-64, i686, PowerPC 32, MIPS64, RISC-V 64)
 - **SARIF output** — findings drop into code-scanning dashboards and IDEs
 - **Caching** — decompilation results cached by SHA-256; re-runs are instant
