@@ -67,9 +67,9 @@ binprobe decompiles the binary via Ghidra, extracts high-pcode, runs sink-anchor
 ## Installation
 
 ```bash
-pipx install binprobe          # from a local clone
-# or, once published to PyPI:
-# pip install binprobe
+pipx install binprobe       # from PyPI
+# or from a local clone:
+pipx install .
 ```
 
 ## Documentation
