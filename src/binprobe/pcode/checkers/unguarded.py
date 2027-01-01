@@ -1,6 +1,9 @@
-"""Unguarded-copy checker: a sink with known capacity but no guard on the length.
+"""Unguarded-copy checker: a sink with no guard on the length.
 
 No solver needed: this is a set-intersection check on the backward slices.
+Does NOT require capacity — "no bounds check" is true regardless of buffer size.
+Capacity is used only for reporting metadata, not detection logic.
+
 Alloc-bounded suppression: when the destination was just allocated with the same
 variable size as the copy length (``ptr = malloc(n); memcpy(ptr, src, n)``),
 the allocation IS the bound -- the finding is tagged and downgraded, not dropped.
@@ -8,8 +11,18 @@ the allocation IS the bound -- the finding is tagged and downgraded, not dropped
 
 from ..analysis.allocs import alloc_size_vns, find_alloc_for_dest
 from ..candidate import Candidate
+from ..solving.bounds import value_upper_bound
 from ..solving.helpers import addr_int
 from . import CheckContext, Checker
+
+_SELF_LIMITING_SINKS = frozenset(
+    {
+        "snprintf",
+        "vsnprintf",
+        "__snprintf_chk",
+        "__vsnprintf_chk",
+    }
+)
 
 
 class UnguardedCopyChecker(Checker):
@@ -19,7 +32,7 @@ class UnguardedCopyChecker(Checker):
     scope = "sink"
 
     def check(self, ctx: CheckContext) -> list:
-        dom, sliced, _, len_vns, _ = ctx.require_sink_fields()
+        dom, sliced, len_vns, _ = ctx.require_sink_fields_no_cap()
         has_touching = False
         for cbr_block, _, _, cond_vn in ctx.branches:
             if not dom.dominates(cbr_block, ctx.sink_block):
@@ -33,8 +46,26 @@ class UnguardedCopyChecker(Checker):
                 break
         if has_touching and ctx.solver_found_upper_bound:
             return []
+        # Static length bound: suppress when provable upper bound fits capacity.
+        if _length_fits_capacity(ctx):
+            return []
+        # Self-limiting sinks (snprintf): length arg IS the write bound.
+        if getattr(ctx.sink, "callee", None) in _SELF_LIMITING_SINKS:
+            return []
         # Unguarded: check for alloc-bounded suppression before emitting.
         return [_maybe_tag_alloc_bounded(ctx)]
+
+
+def _length_fits_capacity(ctx):
+    """True when the length's static upper bound is at most the capacity."""
+    cap = ctx.capacity
+    if cap is None or cap <= 0 or ctx.sink.length_vn is None:
+        return False
+    ub = value_upper_bound(ctx.func, ctx.sink.length_vn, ctx.width_bytes * 8)
+    if ub is None:
+        return False
+    effective_cap = cap // ctx.length_multiplier if ctx.length_multiplier > 1 else cap
+    return ub <= effective_cap
 
 
 def _is_alloc_bounded(ctx):
@@ -64,17 +95,19 @@ def _maybe_tag_alloc_bounded(ctx):
 
 def _unguarded_candidate(ctx):
     sa = addr_int(ctx.func.op(ctx.sink.seq).get("addr"))
+    cap = ctx.capacity or 0
+    cap_conf = ctx.cap_conf.name if ctx.cap_conf else "low"
     return Candidate.from_func(
         ctx.func,
         sink_addr=sa,
-        alloc_size=ctx.capacity,
-        alloc_hex=hex(ctx.capacity),
+        alloc_size=cap,
+        alloc_hex=hex(cap),
         alloc_line=ctx.alloc_line,
-        alloc_call=ctx.cap_detail,
+        alloc_call=ctx.cap_detail or "unknown",
         guard_check="no bounds check",
         sink=ctx.sink.callee,
         width_bits=ctx.width_bytes * 8,
-        capacity_source=ctx.cap_source,
-        capacity_confidence=ctx.cap_conf.name,
+        capacity_source=ctx.cap_source or "unknown",
+        capacity_confidence=cap_conf,
         guard_type="none",
     )

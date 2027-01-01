@@ -24,7 +24,12 @@ from typing import NamedTuple
 from ..confidence import Confidence
 from .analysis.alloc_map import load_field_caps
 from .analysis.allocs import find_allocations
-from .analysis.call_chain import enrich_candidates, load_function_names, read_callgraph_json
+from .analysis.call_chain import (
+    _norm_addr,
+    enrich_candidates,
+    load_function_names,
+    read_callgraph_json,
+)
 from .analysis.callers import load_callgraph
 from .analysis.capacity import recover_capacity
 from .analysis.cmd_enrich import enrich_cmd_templates
@@ -41,6 +46,7 @@ from .checkers import (
 )
 from .ir.cfg import Dominators
 from .ir.model import Func
+from .resolvers import make_resolve_callee, make_resolve_param
 from .solving.caller_constraints import caller_suppresses_overflow, width_suppresses_overflow
 from .solving.helpers import addr_int, build_branches, dispatch_variables, make_slice_cache
 from .solving.path_verify import verify_path
@@ -71,6 +77,7 @@ def detect_in_func(
     sliced = make_slice_cache(func, resolve_callee=resolve_callee)
     branches = build_branches(func)
     dv = dispatch_variables(func, cmp_list)
+    resolve_param = make_resolve_param(func, caller_ctx)
 
     base_ctx = CheckContext(
         func=func,
@@ -82,6 +89,7 @@ def detect_in_func(
         global_field_caps=global_field_caps,
         caller_ctx=caller_ctx,
         resolve_callee=resolve_callee,
+        resolve_param=resolve_param,
         dispatch_vars=dv,
     )
 
@@ -100,7 +108,9 @@ def detect_in_func(
             c.setdefault("checker", checker.name)
             out.append(c)
 
-    # Per-sink checkers (need capacity recovery)
+    # Per-sink checkers. Capacity recovery runs first; guard-mismatch needs it,
+    # but the unguarded checker fires on the absence of a guard regardless of
+    # buffer size, so it runs even when capacity is unknown.
     for sink in sinks:
         capacity, cap_source, cap_conf, cap_detail = recover_capacity(
             func,
@@ -109,8 +119,6 @@ def detect_in_func(
             global_field_caps=global_field_caps,
             caller_ctx=caller_ctx,
         )
-        if capacity is None:
-            continue
 
         len_vns = sliced(sink.length_vn)
         if len_vns is None:
@@ -146,7 +154,16 @@ def detect_in_func(
             solver_found_upper_bound=False,
         )
 
-        active = [c for c in sink_checkers() if not enabled_checkers or c.name in enabled_checkers]
+        all_sink = [
+            c for c in sink_checkers() if not enabled_checkers or c.name in enabled_checkers
+        ]
+        # Guard-mismatch needs capacity; unguarded does not.
+        if capacity is None:
+            active = [c for c in all_sink if c.name != "guard-mismatch"]
+        else:
+            active = all_sink
+        if not active:
+            continue
         raw, checker_name = run_sink_checkers(active, ctx)
         candidates = [c.to_dict() if hasattr(c, "to_dict") else c for c in raw]
         estimated = cap_conf is not None and cap_conf != Confidence.high
@@ -157,7 +174,7 @@ def detect_in_func(
             if caller_suppresses_overflow(func, cand, caller_ctx, sink):
                 log.debug("caller constraint suppressed %s/%s", func.name, sink.callee)
                 continue
-            pv = verify_path(func, sink, capacity, width_bytes * 8, dom=dom)
+            pv = verify_path(func, sink, capacity or 0, width_bytes * 8, dom=dom)
             if pv is False:
                 log.debug("path verify UNSAT, dropping %s/%s", func.name, sink.callee)
                 continue
@@ -241,24 +258,6 @@ def _init_worker(state: _WorkerState) -> None:
     _global_enabled_checkers = state.enabled_checkers
 
 
-def _make_resolve_callee(decomp_dir):
-    """Build a resolve_callee callback for interprocedural constant recovery."""
-    from .analysis.callers import find_caller_pcode, load_func
-
-    _cache = {}
-
-    def resolve(callee_name, callee_addr):
-        if callee_addr in _cache:
-            return _cache[callee_addr]
-        paths = find_caller_pcode(decomp_dir, [callee_addr])
-        path = paths.get(callee_addr)
-        result = load_func(path) if path else None
-        _cache[callee_addr] = result
-        return result
-
-    return resolve
-
-
 def _detect_file(pf):
     """Analyse one ``*.pcode.json``. Module-level so it pickles to workers."""
     try:
@@ -273,7 +272,7 @@ def _detect_file(pf):
             ctx = {**_global_caller_ctx, "func_addr": func.entry}
         resolve = None
         if _global_caller_ctx and _global_caller_ctx.get("decomp_dir"):
-            resolve = _make_resolve_callee(_global_caller_ctx["decomp_dir"])
+            resolve = make_resolve_callee(_global_caller_ctx["decomp_dir"])
         cands = detect_in_func(
             func,
             sinks=sinks,
@@ -295,12 +294,16 @@ def _detect_file(pf):
     return (True, len(sinks), cands, None)
 
 
-def detect(decomp_dir, jobs=1, enabled_checkers=None, function_filter=None):
+def detect(decomp_dir, jobs=1, enabled_checkers=None, function_filter=None, entry_points=None):
     """Scan ``*.pcode.json`` under ``decomp_dir``.
 
     When *function_filter* is given, only pcode files whose name ends with
     ``_<function_filter>.pcode.json`` are analysed.  Raises ``SystemExit``
     if the function is not found.
+
+    When *entry_points* is a list of function names, only candidates in
+    functions reachable (forward callgraph walk) from those entries are
+    returned.
 
     Returns ``(candidates, n_funcs, n_sinks, failures)``.
     """
@@ -373,4 +376,14 @@ def detect(decomp_dir, jobs=1, enabled_checkers=None, function_filter=None):
     propagate_jni_boundary(candidates, callgraph, names_map)
     enrich_tiers(candidates)
     enrich_confidence(candidates)
+    if entry_points:
+        from .analysis.reachability import reachable_functions
+
+        reachable = reachable_functions(str(decomp_dir), entry_points)
+        if reachable is not None:
+            before = len(candidates)
+            candidates = [
+                c for c in candidates if _norm_addr(c.get("func_addr_hex", "")) in reachable
+            ]
+            log.info("entry-point filter: %d → %d candidates", before, len(candidates))
     return candidates, n_funcs, n_sinks, failures

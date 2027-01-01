@@ -20,6 +20,7 @@ from ..ir.cfg import Dominators
 from ..ir.model import input_const, input_vn
 from .helpers import build_branches, build_len_idx_map, determine_polarity, make_slice_cache
 from .int_overflow_prove import _prove_wrap, build_candidate
+from .operand_bounds import operand_upper_bound
 from .solver import _build_condition, compare_ops
 
 log = logging.getLogger(__name__)
@@ -175,6 +176,7 @@ def _find_alloc_with_arith(func):
                     "seq": call["seq"],
                     "addr": addr,
                     "arith_op": None,
+                    "size_vn": var_vn,
                     "var_vn": var_vn,
                     "var_vn2": None,
                     "const_factor": const_factor,
@@ -208,6 +210,7 @@ def _find_alloc_with_arith(func):
                 "seq": call["seq"],
                 "addr": addr,
                 "arith_op": arith_op,
+                "size_vn": size_vn,
                 "var_vn": var_vn,
                 "var_vn2": var_vn2,
                 "const_factor": const_factor,
@@ -306,7 +309,7 @@ def _check_guard_on_var(
     return False
 
 
-def check_int_overflow(func, dom=None) -> list[dict]:
+def check_int_overflow(func, dom=None, caller_ctx=None) -> list[dict]:
     """Detect integer overflow in allocation sizes.
 
     Returns a list of candidate dicts, or an empty list.
@@ -324,8 +327,23 @@ def check_int_overflow(func, dom=None) -> list[dict]:
 
     candidates = []
     for info in alloc_infos:
-        proof = _prove_wrap(info["arith_kind"], info["const_factor"], info["width"])
+        w = info["width"]
+        proof = _prove_wrap(info["arith_kind"], info["const_factor"], w)
         if proof is None:
+            continue
+        # Walk the full arithmetic tree from the allocator's size arg.  If every
+        # leaf is bounded (strlen of a known-capacity buffer, constant, zext,
+        # masked value) and the combined bound is below 2^width, the wrap is
+        # physically impossible regardless of what Z3 says about the type range.
+        size_bound = operand_upper_bound(func, info["size_vn"], w, caller_ctx=caller_ctx)
+        if size_bound is not None and size_bound < (1 << w):
+            log.debug(
+                "operand bound %d < 2^%d suppresses %s/%s",
+                size_bound,
+                w,
+                func.name,
+                info["callee"],
+            )
             continue
         if branches and cmp_list:
             if _guard_prevents_wrap(func, info, dom, branches, cmp_list, sliced):

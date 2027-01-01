@@ -138,6 +138,40 @@ class TestUnguardedCopyVerifier:
         r2 = verify_all([without_gc])["confirmed"][0]["z3"]
         assert r1 == r2
 
+    def test_unguarded_no_capacity_evidence_not_confirmed(self):
+        c = _cand(
+            z3_status="not_applicable",
+            z3_witness=None,
+            guard_const=None,
+            alloc_size=0,
+            capacity_source="unknown",
+        )
+        results = verify_all([c])
+        assert results["summary"]["confirmed_overflows"] == 0
+        assert results["summary"]["unconfirmed"] == 1
+
+    def test_unguarded_with_capacity_still_confirmed(self):
+        c = _cand(
+            z3_status="not_applicable",
+            z3_witness=None,
+            guard_const=None,
+            alloc_size=128,
+            capacity_source="heap",
+        )
+        results = verify_all([c])
+        assert results["summary"]["confirmed_overflows"] == 1
+
+    def test_unguarded_zero_alloc_known_source_still_confirmed(self):
+        c = _cand(
+            z3_status="not_applicable",
+            z3_witness=None,
+            guard_const=None,
+            alloc_size=0,
+            capacity_source="stack",
+        )
+        results = verify_all([c])
+        assert results["summary"]["confirmed_overflows"] == 1
+
 
 class TestIntOverflowVerifier:
     """The guard_type == "int_overflow" path."""

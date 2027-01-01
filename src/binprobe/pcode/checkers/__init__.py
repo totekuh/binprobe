@@ -37,6 +37,7 @@ class CheckContext:
     global_field_caps: dict | None = None
     caller_ctx: dict | None = None
     resolve_callee: Callable | None = None
+    resolve_param: Callable | None = None
     dispatch_vars: frozenset = field(default_factory=frozenset)
     # Sink-level (None for function-level checkers)
     sink: object = None
@@ -64,6 +65,19 @@ class CheckContext:
         ):
             raise ValueError(f"{self.func.name}: sink checker missing required context")
         return self.dom, self.sliced, self.capacity, self.len_vns, self.width_bytes
+
+    def require_sink_fields_no_cap(
+        self,
+    ) -> tuple[Dominators, Callable, set, int]:
+        """Like :meth:`require_sink_fields` but capacity may be None."""
+        if (
+            self.dom is None
+            or self.sliced is None
+            or self.len_vns is None
+            or self.width_bytes is None
+        ):
+            raise ValueError(f"{self.func.name}: sink checker missing required context")
+        return self.dom, self.sliced, self.len_vns, self.width_bytes
 
 
 class Checker:

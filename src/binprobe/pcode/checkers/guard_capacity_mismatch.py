@@ -120,6 +120,8 @@ class GuardCapacityMismatchChecker(Checker):
                     width_bytes * 8,
                     len_idx_map,
                     resolve_callee=ctx.resolve_callee,
+                    resolve_param=ctx.resolve_param,
+                    dom=ctx.dom,
                 )
                 if result == "no_upper_bound":
                     continue

@@ -112,6 +112,24 @@ SINK_SPECS = {
 
 WCHAR_SINKS = {"wmemcpy", "wmemmove", "wmemset", "wcsncpy", "wcsncat"}
 
+# Search functions that return a pointer INTO their haystack argument (or NULL).
+# A length computed as ``strchr(h, c) - h`` is therefore non-negative whenever
+# the NULL return is excluded — used by the guard solver to suppress the
+# signed-wrap artifact on pointer-difference lengths. Value = haystack arg index
+# (0-based, as it appears in ``calls[].args`` with the call target stripped).
+SEARCH_SINKS = {
+    "strchr": 0,
+    "strrchr": 0,
+    "strchrnul": 0,
+    "index": 0,
+    "rindex": 0,
+    "strstr": 0,
+    "strcasestr": 0,
+    "strpbrk": 0,
+    "memchr": 0,
+    "memrchr": 0,
+}
+
 READ_OOB_SINKS = {
     "memcmp",
     "strncmp",

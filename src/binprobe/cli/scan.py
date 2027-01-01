@@ -123,6 +123,7 @@ def run_scan(
     gdt=None,
     enabled_checkers=None,
     force_rescan=False,
+    entry_points=None,
     deep=False,
 ):
     target = Path(target).resolve()
@@ -181,14 +182,31 @@ def run_scan(
             cached_cands = read_candidates(rdir)
             cached_results = read_verified(rdir)
             if cached_cands is not None and cached_results is not None:
-                log.info("results cache hit (v%s, %d candidates)", __version__, len(cached_cands))
+                log.info(
+                    "results cache hit (v%s, %d candidates) — use --force-rescan to re-analyse",
+                    __version__,
+                    len(cached_cands),
+                )
                 results = cached_results
                 confirmed = results.get("confirmed", [])
+                if entry_points:
+                    from ..pcode.analysis.call_chain import _norm_addr
+                    from ..pcode.analysis.reachability import reachable_functions
+
+                    reachable = reachable_functions(str(decomp), entry_points)
+                    if reachable is not None:
+                        before = len(confirmed)
+                        confirmed = [
+                            c
+                            for c in confirmed
+                            if _norm_addr(c.get("func_addr_hex", "")) in reachable
+                        ]
+                        log.info("entry-point filter: %d → %d confirmed", before, len(confirmed))
                 if enabled_checkers:
                     confirmed = [c for c in confirmed if c.get("checker") in enabled_checkers]
                 if confidence or min_gap is not None:
                     confirmed = _apply_filters(confirmed, confidence, min_gap)
-                if enabled_checkers or confidence or min_gap is not None:
+                if entry_points or enabled_checkers or confidence or min_gap is not None:
                     results = {**results, "confirmed": confirmed}
                 if sarif_out:
                     sarif = to_sarif(results, artifact_uri=str(target))
@@ -203,11 +221,14 @@ def run_scan(
 
     # Step 2: Sink-anchored data-flow detection over high-pcode
     log.info("detecting overflow candidates (pcode data-flow)...")
+    if entry_points:
+        log.info("entry-point filter: %s", ", ".join(entry_points))
     candidates, n_funcs, n_sinks, failures = detect(
         decomp,
         jobs=jobs,
         enabled_checkers=enabled_checkers,
         function_filter=function,
+        entry_points=entry_points,
     )
     log.info("%d functions, %d write sinks, %d candidates", n_funcs, n_sinks, len(candidates))
 

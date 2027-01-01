@@ -56,3 +56,6 @@ tests/e2e/cve/CVE-2026-75616/libcmm.so
 # OS
 .DS_Store
 Thumbs.db
+
+# Local scan targets (firmware binaries, not redistributable)
+targets/

@@ -52,7 +52,11 @@ def _z3_result(candidate):
         }
 
     # Unguarded copies: confirmed by construction, no Z3 involved.
-    if status == "not_applicable":
+    # Exception: zero capacity with unknown source means no allocation evidence
+    # at all (param buffer, variable-sized alloc) — speculative, not confirmed.
+    if status == "not_applicable" and not (
+        capacity == 0 and candidate.get("capacity_source") == "unknown"
+    ):
         trivial_witness = capacity + 1
         return {
             "status": "sat",
